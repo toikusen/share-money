@@ -54,7 +54,9 @@ export default function DemoPage() {
         十筆費用、日圓與台幣並列、每個人的結餘，以及最後只需要三次的轉帳清單。
       </p>
       <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5 mb-9">
-        以下全部是示範資料，不是真實的人或消費紀錄。想真的記一本，
+        以下全部是示範資料，不是真實的人或消費紀錄。
+        <Link href="/calculator" className="text-accent underline mx-1">前往計算機，按「載入日本旅行試算案例」修改金額並重新結算</Link>。
+        想記錄逐筆費用，
         <Link href="/login" className="text-accent hover:underline mx-1">登入就能開</Link>。
       </p>
 

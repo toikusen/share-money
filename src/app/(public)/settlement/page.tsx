@@ -3,7 +3,7 @@ import Link from 'next/link'
 
 export const metadata: Metadata = {
   title: '結算原理 | ShareMoney 分帳',
-  description: 'ShareMoney 如何計算每個人該收該付的金額，以及如何用最少的轉帳次數把一群人的帳結清。',
+  description: 'ShareMoney 如何計算每個人該收該付的金額，以及如何用較少的轉帳次數把一群人的帳結清。',
   alternates: { canonical: '/settlement' },
 }
 
@@ -28,7 +28,7 @@ export default function SettlementPage() {
       <h1 className="text-xl font-bold text-ink mb-2">結算是怎麼算出來的</h1>
       <p className="text-sm text-ink-3 mb-8">
         分帳最容易吵架的地方，是「每一筆各自還」——十筆費用就要轉十次帳。
-        ShareMoney 的作法是先把所有費用壓成每個人的一個淨額，再用最少的轉帳次數把淨額清掉。
+        ShareMoney 的作法是先把所有費用壓成每個人的一個淨額，再用較少的轉帳次數把淨額清掉。
       </p>
 
       <Section title="第一步：算出每個人的淨額">
@@ -81,7 +81,7 @@ export default function SettlementPage() {
         </p>
       </Section>
 
-      <Section title="第二步：把轉帳次數壓到最少">
+      <Section title="第二步：把減少轉帳次數">
         <p>
           把所有淨額為正的人排成一列（收款方，由大到小），淨額為負的人排成另一列（付款方，欠最多的排前面），
           然後每次都讓「欠最多的人」轉給「該收最多的人」，金額取兩者的較小值。
@@ -93,7 +93,7 @@ export default function SettlementPage() {
         </p>
         <p className="text-ink-3">
           補充一句實話：求「理論上絕對最少的轉帳筆數」在數學上是 NP-hard 的問題（要枚舉所有能互相抵銷的子集合）。
-          ShareMoney 用的是上面這個貪婪配對法，保證不超過 N−1 筆，在實際的三五人團體幾乎都等於最佳解，
+          ShareMoney 用的是上面這個貪婪配對法，對淨額加總為零的帳目，不超過 N−1 筆，
           但在刻意構造的特殊金額組合下，理論上可能存在再少一筆的解法。我們選擇了可預測、算得快、
           而且結果穩定的作法，而不是為了極少數情況去跑指數級的搜尋。
         </p>

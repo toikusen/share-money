@@ -14,13 +14,13 @@ const reviewedAt = '2026-08-31'
 
 export const ARTICLE_EVIDENCE = {
   'japan-trip-split-example': {
-    reviewedAt,
+    reviewedAt: '2026-09-14',
     methodology:
       '逐列重算文中的 10 筆費用、四人墊付與應攤金額，再把 3 筆轉帳回填；四人的期末餘額皆為 0。匯率比較使用同一組日圓支出分別代入 0.22 與 0.2245，情境與姓名均為示範資料。',
     sources: [],
   },
   'credit-card-fx-rate': {
-    reviewedAt,
+    reviewedAt: '2026-09-14',
     methodology:
       '以 Visa 與 Mastercard 官方換算工具核對「卡組織匯率、授權或處理日期、發卡行額外費用、DCC 不適用卡組織換算」四項；文中費率只作試算，實際金額仍以持卡人的發卡行約定與帳單為準。',
     sources: [
@@ -37,7 +37,7 @@ export const ARTICLE_EVIDENCE = {
     ],
   },
   'roommate-utilities-split': {
-    reviewedAt,
+    reviewedAt: '2026-09-14',
     methodology:
       '電價結構以台電住宅用電說明核對累進級距與夏月期間；5,760 元案例則逐項重算三人的墊付、應攤與兩筆轉帳。案例是算法示範，不代表任何特定住戶的實際帳單。',
     sources: [
@@ -55,13 +55,13 @@ export const ARTICLE_EVIDENCE = {
     sources: [],
   },
   'restaurant-bill-split': {
-    reviewedAt,
+    reviewedAt: '2026-09-14',
     methodology:
       '將 3,400 元餐點拆成共享菜與酒，再逐人乘上 10% 服務費；四人應付 1,155、1,155、715、715 元，加總回到帳單總額 3,740 元。其他分法是情境建議，應以現場共識為準。',
     sources: [],
   },
   'large-group-trip': {
-    reviewedAt,
+    reviewedAt: '2026-09-14',
     methodology:
       '用 12 人各預收 8,000 元建立 96,000 元公費，逐筆扣除包車、住宿與團體餐後核對結餘 4,500 元；退款與取消規則是可直接改寫的操作範例，不代替旅宿業者條款或團體自行約定。',
     sources: [],
@@ -79,7 +79,7 @@ export const ARTICLE_EVIDENCE = {
     ],
   },
   'spreadsheet-vs-app': {
-    reviewedAt,
+    reviewedAt: '2026-09-14',
     methodology:
       '依文中欄位設計逐步檢查付款人、分攤名單、單一匯率與淨額守恆四個條件；公式範例以四人旅行為範圍，沒有把個人使用經驗包裝成速度或錯誤率統計。',
     sources: [],

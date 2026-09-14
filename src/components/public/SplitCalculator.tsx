@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { previewEqualSplit } from '@/lib/utils/split-preview'
+import { parseWholeAmount, previewCustomSplit, previewEqualSplit } from '@/lib/utils/split-preview'
 
-type Row = { name: string; paid: string }
+type Row = { name: string; paid: string; owed?: string }
 
 const INITIAL: Row[] = [
   { name: '小明', paid: '3000' },
@@ -14,26 +14,47 @@ const INITIAL: Row[] = [
 
 const twd = (n: number) => `NT$${n.toLocaleString('zh-TW')}`
 
-/** Digits only — the calculator settles whole TWD, matching the app's ledger. */
-const toAmount = (raw: string) => {
-  const n = Number(raw.replace(/[^\d]/g, ''))
-  return Number.isFinite(n) ? n : 0
-}
-
 export function SplitCalculator() {
   const [rows, setRows] = useState(INITIAL)
+  const [custom, setCustom] = useState(false)
 
   const update = (index: number, patch: Partial<Row>) =>
     setRows(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
 
   const payers = useMemo(
-    () => rows.map((row, i) => ({ name: row.name.trim() || `成員 ${i + 1}`, paid: toAmount(row.paid) })),
+    () => rows.map((row, i) => ({ name: row.name.trim() || `成員 ${i + 1}`, paid: parseWholeAmount(row.paid) ?? 0 })),
     [rows]
   )
-  const { total, shares, nets, transfers } = useMemo(() => previewEqualSplit(payers), [payers])
+  const calculation = useMemo(() => {
+    if (rows.some(r => parseWholeAmount(r.paid) === null || (custom && parseWholeAmount(r.owed ?? '') === null))) {
+      return { error: '請填入 0 至 100,000,000 的整數台幣金額；不接受小數、負數或空白。' }
+    }
+    try {
+      return { result: custom ? previewCustomSplit(payers, rows.map(r => parseWholeAmount(r.owed ?? '')!)) : previewEqualSplit(payers) }
+    } catch (error) {
+      return { error: (error as Error).message }
+    }
+  }, [rows, payers, custom])
+  const { total, shares, nets, transfers } = calculation.result ?? { total: 0, shares: [], nets: [], transfers: [] }
 
   return (
     <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3 text-sm">
+        <label><input type="checkbox" checked={custom} onChange={e => {
+          setCustom(e.target.checked)
+          setRows(rows.map((r, i) => ({ ...r, owed: r.owed ?? String(shares[i] ?? 0) })))
+        }} /> 自訂每人應攤金額（有人缺席、按比例分攤時使用）</label>
+        <p>金額使用整數台幣。自訂模式請先逐筆加總每人的應攤金額；修改後，已付與應攤總額須一致。</p>
+        <button type="button" className="text-accent underline text-left" onClick={() => {
+          setCustom(true)
+          setRows([
+            { name: '阿凱', paid: '48740', owed: '27916' },
+            { name: '小婕', paid: '37630', owed: '29126' },
+            { name: '宗翰', paid: '8376', owed: '24616' },
+            { name: 'Yuki', paid: '10868', owed: '23956' },
+          ])
+        }}>載入日本旅行試算案例（會取代目前輸入）</button>
+      </div>
       <section>
         <div className="flex items-baseline justify-between mb-3">
           <h2 className="text-base font-bold text-ink">誰付了多少</h2>
@@ -42,7 +63,7 @@ export function SplitCalculator() {
 
         <div className="flex flex-col gap-2">
           {rows.map((row, i) => (
-            <div key={i} className="flex items-center gap-2">
+            <div key={i} className="flex flex-wrap items-center gap-2">
               <input
                 aria-label={`第 ${i + 1} 位成員的名字`}
                 value={row.name}
@@ -57,12 +78,19 @@ export function SplitCalculator() {
                 <input
                   aria-label={`${row.name.trim() || `成員 ${i + 1}`} 付了多少`}
                   value={row.paid}
-                  onChange={e => update(i, { paid: e.target.value.replace(/[^\d]/g, '') })}
+                  onChange={e => update(i, { paid: e.target.value })}
+                  aria-invalid={parseWholeAmount(row.paid) === null}
                   inputMode="numeric"
                   placeholder="0"
                   className="w-full bg-fill rounded-xl pl-7 pr-3 py-2.5 text-sm text-ink text-right tabular-nums placeholder:text-ink-4 outline-none focus:ring-2 focus:ring-accent/30"
                 />
               </div>
+              {custom && <label className="text-xs text-ink-2">應攤
+                <input aria-label={`${row.name.trim() || `成員 ${i + 1}`} 應攤多少`} value={row.owed ?? ''}
+                  onChange={e => update(i, { owed: e.target.value })} inputMode="numeric"
+                  aria-invalid={parseWholeAmount(row.owed ?? '') === null}
+                  className="ml-2 w-28 bg-fill rounded-xl px-3 py-2.5 text-sm text-ink" />
+              </label>}
               <button
                 type="button"
                 onClick={() => setRows(rows.filter((_, index) => index !== i))}
@@ -80,7 +108,7 @@ export function SplitCalculator() {
 
         <button
           type="button"
-          onClick={() => setRows([...rows, { name: '', paid: '' }])}
+          onClick={() => setRows([...rows, { name: '', paid: '0', owed: '0' }])}
           className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent hover:text-accent-deep transition-colors"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
@@ -90,7 +118,8 @@ export function SplitCalculator() {
         </button>
       </section>
 
-      <section className="bg-white rounded-2xl shadow-card p-5">
+      {calculation.error && <p role="alert" className="text-owe text-sm">{calculation.error}</p>}
+      {calculation.result && <section className="bg-white rounded-2xl shadow-card p-5">
         <div className="flex items-baseline justify-between pb-3 border-b border-line">
           <h2 className="text-base font-bold text-ink">結算結果</h2>
           <span className="text-sm text-ink-2 tabular-nums">
@@ -143,12 +172,12 @@ export function SplitCalculator() {
             ))}
           </ul>
         )}
-      </section>
+      </section>}
 
       <p className="text-xs text-ink-3 leading-relaxed">
-        這頁只做均攤試算，算完不會留存任何資料。需要自訂每個人分攤多少、記錄多筆費用、外幣換算或讓同行的人一起確認，
+        這頁支援均攤或自訂應攤總額，算完不會留存任何資料。需要記錄多筆費用、外幣換算或讓同行的人一起確認，
         <Link href="/login" className="text-accent hover:underline mx-1">登入開一本帳</Link>
-        就有完整版；計算方式與這裡完全相同，說明見
+        就有完整版；結算以已付減應攤為基礎。本頁均攤的餘數逐元分給前面的成員，說明見
         <Link href="/settlement" className="text-accent hover:underline mx-1">結算原理</Link>。
       </p>
     </div>

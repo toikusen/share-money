@@ -6,7 +6,7 @@ import { CANONICAL_SITE_URL } from '@/lib/site-url'
 
 export const metadata: Metadata = {
   title: 'ShareMoney 分帳｜旅遊、聚餐、合租的共同費用記帳與結算',
-  description: '一群人一起花錢，最麻煩的是事後算錢。ShareMoney 幫你記下誰付了什麼、誰該分攤，最後用最少的轉帳次數結清。支援外幣匯率、分帳確認與即時同步，免費使用。',
+  description: '一群人一起花錢，最麻煩的是事後算錢。ShareMoney 幫你記下誰付了什麼、誰該分攤，最後用較少的轉帳次數結清。支援外幣匯率、分帳確認與即時同步，免費使用。',
   alternates: { canonical: '/' },
 }
 
@@ -28,7 +28,7 @@ const FEATURES = [
     '被列為分攤對象的人會收到待確認項目，可以確認、也可以提出異議。帳目上看得出哪幾筆還沒獲得所有人同意。',
   ],
   [
-    '一鍵結算，轉帳筆數壓到最少',
+    '一鍵結算，轉帳筆數減少',
     '結算頁算出每個人的淨額，再推導出誰該轉給誰。三個人互相欠來欠去，通常兩筆轉帳就能結清。轉完按「記錄還款」餘額歸零，原本的費用紀錄完整保留。',
   ],
   [
@@ -51,11 +51,11 @@ const STEPS = [
   ],
   [
     '當下就記，一筆一筆記',
-    '花錢的當下花十秒記一筆：名稱、金額、誰付的、由誰分攤。其他成員的畫面會即時更新，不會有人不知道發生了什麼。',
+    '花錢的當下記一筆：名稱、金額、誰付的、由誰分攤。其他成員的畫面會即時更新，不會有人不知道發生了什麼。',
   ],
   [
     '結算，照著轉帳',
-    '結束後打開結算頁，直接告訴你誰該轉給誰、轉多少，而且是最少的筆數。轉完按「記錄還款」，餘額歸零。',
+    '結束後打開結算頁，直接告訴你誰該轉給誰、轉多少，並列出精簡的轉帳清單。轉完按「記錄還款」，餘額歸零。',
   ],
 ] as const
 
@@ -98,7 +98,7 @@ export default function HomePage() {
           operatingSystem: 'Web, Android',
           inLanguage: 'zh-TW',
           description:
-            '共同費用的記帳與結算工具：記下誰付了什麼、誰該分攤，支援外幣匯率換算，最後用最少的轉帳次數結清。',
+            '共同費用的記帳與結算工具：記下誰付了什麼、誰該分攤，支援外幣匯率換算，最後用較少的轉帳次數結清。',
           author: { '@type': 'Person', name: SITE_AUTHOR.name },
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'TWD' },
           featureList: FEATURES.map(([title]) => title),
@@ -124,7 +124,7 @@ export default function HomePage() {
         </h1>
         <p className="text-[15px] text-ink-2 leading-relaxed mb-7">
           ShareMoney 是一個共同費用的記帳與結算工具。旅遊、聚餐、社團活動、室友公費都能開一本帳：
-          記下誰付了什麼、誰該分攤多少，支援外幣匯率換算，最後用最少的轉帳次數一次結清。完全免費，沒有付費牆。
+          記下誰付了什麼、誰該分攤多少，支援外幣匯率換算，最後用較少的轉帳次數一次結清。完全免費，沒有付費牆。
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Link
@@ -186,7 +186,7 @@ export default function HomePage() {
           每一步的細節寫在<Link href="/guide" className="text-accent hover:underline mx-1">使用教學</Link>，
           實際跑過一趟的完整例子在
           <Link href="/articles/japan-trip-split-example" className="text-accent hover:underline mx-1">
-            四人日本自由行的分帳實錄
+            四人日本自由行的分帳試算案例
           </Link>
           。
         </p>
@@ -240,7 +240,7 @@ export default function HomePage() {
       <section className="max-w-2xl mx-auto px-5 py-14 text-center">
         <h2 className="text-lg font-bold text-ink mb-2">下一趟出門前先開好一本帳</h2>
         <p className="text-sm text-ink-2 leading-relaxed mb-6">
-          花十秒建立，把連結丟到群組，剩下的邊玩邊記就好。
+          建立帳本，把連結丟到群組，剩下的邊玩邊記就好。
         </p>
         <Link
           href="/login"

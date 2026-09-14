@@ -19,7 +19,7 @@ export const article: Article = {
   slug: 'restaurant-bill-split',
   title: '一桌人吃飯的帳怎麼分：服務費、酒錢與那個提早離席的人',
   description:
-    '聚餐分帳的爭議幾乎都不在主菜，在服務費怎麼加、酒錢誰負擔、有人只吃前半場。用一張實際帳單走完計算，並整理主揪代墊與「下次我請」的隱形帳。',
+    '聚餐分帳的爭議幾乎都不在主菜，在服務費怎麼加、酒錢誰負擔、有人只吃前半場。用一張示範帳單走完計算，並整理主揪代墊與「下次我請」的隱形帳。',
   published: '2026-08-19',
   category: '聚餐',
   body: (
@@ -35,7 +35,7 @@ export const article: Article = {
       </p>
 
       <h2>服務費要按比例加，不是均分</h2>
-      <p>看一張實際的帳單，四個人，兩個人喝酒：</p>
+      <p>看一張示範帳單，四個人，兩個人喝酒：</p>
       <div className="figure">
         <table>
           <thead>
@@ -159,7 +159,7 @@ export const article: Article = {
         對策不是變得計較，是<strong>把它變成有紀錄的東西</strong>。
         真的需要開口的時候怎麼講，寫在
         <Link href="/articles/asking-for-money-back">怎麼開口要回代墊的錢</Link>。
-        記一筆帳的成本是十秒，它換來的是「誰還沒付」有一個客觀答案，
+        記下每筆費用，它換來的是「誰還沒付」有一個客觀答案，
         不需要任何人去回想或開口問。
       </p>
       <p>

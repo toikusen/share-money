@@ -137,7 +137,7 @@ export const article: Article = {
       <p>
         外幣帳本的實際操作在<Link href="/guide">使用教學</Link>的「外幣與匯率」一節；
         一趟完整的日本行怎麼記到底，看
-        <Link href="/articles/japan-trip-split-example">四人日本自由行的分帳實錄</Link>。
+        <Link href="/articles/japan-trip-split-example">四人日本自由行的分帳試算案例</Link>。
       </p>
     </>
   ),

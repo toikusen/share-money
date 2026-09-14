@@ -5,7 +5,7 @@ import { SplitCalculator } from '@/components/public/SplitCalculator'
 
 export const metadata: Metadata = {
   title: '免費分帳計算機｜算出誰該轉給誰 | ShareMoney',
-  description: '輸入每個人各自付了多少，立刻算出均攤後誰該付誰、轉多少，並把轉帳筆數壓到最少。免安裝、免註冊、不留存資料。',
+  description: '輸入每個人各自付了多少，立刻算出均攤後誰該付誰、轉多少，並把轉帳筆數減少。免安裝、免註冊、不留存資料。',
   alternates: { canonical: '/calculator' },
 }
 
@@ -20,7 +20,7 @@ const FAQ = [
   ],
   [
     '如果不是每個人都均攤呢？',
-    '這個計算機假設所有費用由填入的所有人平均分攤。如果有人沒參與某幾筆、或每個人分攤的金額不同，需要逐筆記錄的完整版才算得準。',
+    '預設為全員均攤。有人缺席或按比例分攤時，勾選自訂每人應攤金額，填入逐筆加總後的已付與應攤金額；兩邊總額一致才能結算。',
   ],
   [
     '可以算外幣嗎？',
@@ -50,7 +50,7 @@ export default function CalculatorPage() {
       <h1 className="text-xl font-bold text-ink mb-2">免費分帳計算機</h1>
       <p className="text-sm text-ink-3 leading-relaxed mb-8">
         一頓飯、一趟旅行結束，大家輪流付了不同金額，最後誰該補誰多少？
-        把每個人付掉的錢填進去就會算出來，而且會幫你把轉帳筆數壓到最少。不用註冊，也不會留下任何紀錄。
+        把每個人付掉的錢填進去就會算出來，而且會幫你把轉帳筆數減少。不用註冊，也不會留下任何紀錄。
       </p>
 
       <SplitCalculator />
@@ -67,7 +67,7 @@ export default function CalculatorPage() {
             結果是正的代表他墊了錢、該收回來；是負的代表他還沒付夠、該補出去。所有人的結餘加起來一定等於零。
           </p>
           <p>
-            接著把該收錢的人和該付錢的人配對，每次都讓其中一方直接歸零，這樣需要的轉帳筆數最少。
+            接著把該收錢的人和該付錢的人配對，每次都讓其中一方直接歸零，這樣可以減少轉帳筆數，但不保證是理論最少筆數。
             三個人互相欠來欠去，通常兩筆就能結清；十個人的旅行，多半也只要八九筆。
             完整推導寫在<Link href="/settlement" className="text-accent hover:underline mx-1">結算原理</Link>。
           </p>
@@ -97,10 +97,10 @@ export default function CalculatorPage() {
             <h3 className="text-sm font-bold text-ink mb-1.5">旅行結束，每個人都墊了一些</h3>
             <p className="text-sm text-ink-2 leading-relaxed">
               這是計算機最能發揮的場景。四個人的旅行，阿凱刷了機票和一晚燒肉、小婕訂了住宿和門票、
-              宗翰付了交通和網卡、Yuki 付了居酒屋和藥妝店——把四個人各自付掉的總額填進去，
-              直接得到轉帳清單。完整的例子在
+              宗翰付了交通和網卡、Yuki 付了居酒屋和藥妝店。因為有人缺席部分活動，
+              請使用自訂模式，填入四人的已付與應攤總額，再產生轉帳清單。完整的例子在
               <Link href="/articles/japan-trip-split-example" className="text-accent hover:underline mx-1">
-                四人日本自由行的分帳實錄
+                四人日本自由行的分帳試算案例
               </Link>
               。
             </p>
@@ -109,7 +109,7 @@ export default function CalculatorPage() {
             <h3 className="text-sm font-bold text-ink mb-1.5">室友這期的公費</h3>
             <p className="text-sm text-ink-2 leading-relaxed">
               電費和瓦斯是 A 代繳、網路是 B 繳、消耗品是 C 買的。填三個人各自墊付的金額，
-              算出誰該補誰多少。合租的分攤方式不只一種，
+              全員均攤時即可算出誰該補誰多少；按房間或用量分攤時，請另填每人的應攤總額。合租的分攤方式不只一種，
               <Link href="/articles/roommate-utilities-split" className="text-accent hover:underline mx-1">
                 按人頭、按房間、按用量各有適用的場合
               </Link>
@@ -127,7 +127,7 @@ export default function CalculatorPage() {
             而且很少剛好每個人都均攤——有人沒吃那餐、有人多住一晚、機票是一個人刷卡代訂的。
           </p>
           <p>
-            這些情況需要逐筆記錄、指定每筆的付款人與分攤對象，甚至自訂每個人分多少。
+            這些情況需要先逐筆記錄、指定付款人與分攤對象，再把每人的已付與應攤加總輸入本頁自訂模式。
             出國還會遇到外幣：日圓計價、台幣結算，匯率還要對得上信用卡帳單。
             這些是<Link href="/login" className="text-accent hover:underline mx-1">登入後的完整版</Link>在做的事，
             流程說明看<Link href="/guide" className="text-accent hover:underline mx-1">使用教學</Link>，

@@ -135,7 +135,7 @@ export const article: Article = {
         <li>
           <strong>不要中途結算。</strong>
           第三天有人提議「先把目前的帳結一下」，聽起來很體貼，實際上會憑空多出十幾筆轉帳。
-          等回國一次算完永遠是最少筆數。
+          等回國一起結算，可以減少重複轉帳。
         </li>
         <li>
           <strong>指定一張卡刷海外大額。</strong>
@@ -153,7 +153,7 @@ export const article: Article = {
       </ul>
       <p>
         一趟小團的完整記帳過程在
-        <Link href="/articles/japan-trip-split-example">四人日本自由行的分帳實錄</Link>，
+        <Link href="/articles/japan-trip-split-example">四人日本自由行的分帳試算案例</Link>，
         建立帳本與邀請成員的步驟在<Link href="/guide">使用教學</Link>。
       </p>
     </>

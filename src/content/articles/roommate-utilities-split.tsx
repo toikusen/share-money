@@ -99,7 +99,7 @@ export const article: Article = {
         重點不是找到完美公平的公式，是在六月之前就談好。
       </p>
 
-      <h2>算一期實際的帳</h2>
+      <h2>算一期示範帳目</h2>
       <p>三人合租，一期兩個月，公費照人頭均分：</p>
       <div className="figure">
         <table>
