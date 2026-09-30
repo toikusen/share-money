@@ -29,6 +29,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
       description: article.description,
       publishedTime: article.published,
       modifiedTime: evidence?.reviewedAt ?? article.updated ?? article.published,
+      // A page-level openGraph object drops the root opengraph-image, so re-attach it.
+      images: '/opengraph-image.png',
     },
   }
 }

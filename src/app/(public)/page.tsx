@@ -5,8 +5,8 @@ import { SITE_AUTHOR, SITE_NAME } from '@/lib/site'
 import { CANONICAL_SITE_URL } from '@/lib/site-url'
 
 export const metadata: Metadata = {
-  title: 'ShareMoney 分帳｜旅遊、聚餐、合租的共同費用記帳與結算',
-  description: '一群人一起花錢，最麻煩的是事後算錢。ShareMoney 幫你記下誰付了什麼、誰該分攤，最後用較少的轉帳次數結清。支援外幣匯率、分帳確認與即時同步，免費使用。',
+  title: 'ShareMoney 分帳｜免費分帳 App：旅遊、聚餐、合租記帳與結算',
+  description: 'ShareMoney（Share Money）是免費的分帳 App 與線上分帳工具：記下誰付了什麼、誰該分攤，最後用較少的轉帳次數結清。旅遊外幣分帳、聚餐、室友合租都能用，不用註冊也能先試分帳計算機。',
   alternates: { canonical: '/' },
 }
 
@@ -82,7 +82,7 @@ export default function HomePage() {
           '@context': 'https://schema.org',
           '@type': 'WebSite',
           name: SITE_NAME,
-          alternateName: 'ShareMoney 分帳',
+          alternateName: ['ShareMoney 分帳', 'Share Money', 'sharemoney.cc'],
           url: CANONICAL_SITE_URL,
           inLanguage: 'zh-TW',
           publisher: { '@type': 'Person', name: SITE_AUTHOR.name },
@@ -118,6 +118,7 @@ export default function HomePage() {
 
       <section className="max-w-2xl mx-auto px-5 pt-14 pb-12">
         <h1 className="text-[28px] leading-tight font-bold tracking-tight text-ink mb-4">
+          <span className="block text-sm font-semibold text-accent mb-2">ShareMoney 免費分帳 App</span>
           一起花的錢，
           <br />
           算清楚不用傷感情
