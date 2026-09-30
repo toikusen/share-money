@@ -107,17 +107,16 @@ const QA: readonly Qa[] = [
       '不會分享或販售。我們蒐集的是登入用的 Email、姓名，以及你自己輸入的費用內容，用途只有讓 app 運作。你的帳目資料不會提供給廣告商，也不會用來做廣告鎖定。',
   },
   {
-    q: '為什麼有廣告？帳本裡也會有嗎？',
+    q: '會有廣告嗎？帳本裡也會有嗎？',
     a: (
       <>
-        ShareMoney 免費、沒有付費牆，目前正在申請 Google AdSense，
-        <strong className="text-ink">審核期間全站不載入廣告，登入後的私人帳本未來也不放廣告</strong>。
-        若審核通過，只會評估在有完整原創內容的公開頁面顯示；相關資料處理原則見
+        ShareMoney 免費、沒有付費牆，未來可能在公開的文章與教學頁面顯示廣告來支應主機成本，
+        <strong className="text-ink">登入後的私人帳本不放廣告</strong>。相關資料處理原則見
         <Link href="/privacy#advertising" className="text-accent hover:underline mx-1">隱私政策的第三方廣告一節</Link>。
       </>
     ),
     plain:
-      'ShareMoney 免費、沒有付費牆，目前正在申請 Google AdSense。審核期間全站不載入廣告，登入後的私人帳本未來也不放廣告；若審核通過，只會評估在有完整原創內容的公開頁面顯示。',
+      'ShareMoney 免費、沒有付費牆，未來可能在公開的文章與教學頁面顯示廣告來支應主機成本，登入後的私人帳本不放廣告。',
   },
   {
     q: '可以刪除我的帳號和資料嗎？',

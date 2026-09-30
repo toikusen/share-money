@@ -7,8 +7,8 @@ export const metadata: Metadata = {
   alternates: { canonical: '/privacy' },
 }
 
-const UPDATED_AT = '2026-08-31'
-const CONTACT_EMAIL = 'sei.tu@neutec.com.tw'
+const UPDATED_AT = '2026-09-30'
+const CONTACT_EMAIL = 'tuyucheng0407@gmail.com'
 
 function Section({ title, id, children }: { title: string; id?: string; children: React.ReactNode }) {
   return (
@@ -68,9 +68,9 @@ export default function PrivacyPage() {
 
       <Section title="第三方廣告" id="advertising">
         <p>
-          ShareMoney 正在申請 Google AdSense。<strong className="text-ink">審核期間不載入廣告程式、
-          不顯示廣告，也不會因本站廣告設定 Cookie</strong>；目前只保留網站所有權驗證標記。
-          未來若啟用，只會評估放在有完整原創內容的公開頁面。登入、邀請、錯誤、法律文件與登入後帳本不放廣告。
+          ShareMoney 未來可能透過 Google AdSense 在公開的文章與教學頁面顯示廣告，
+          <strong className="text-ink">目前尚未載入廣告程式，也不會因廣告設定 Cookie</strong>。
+          登入、邀請、錯誤、法律文件與登入後帳本不放廣告。
         </p>
         <p>未來啟用第三方廣告時，可能涉及以下資料處理：</p>
         <ul className="list-disc pl-5 flex flex-col gap-1.5">

@@ -8,5 +8,5 @@ export const SITE_AUTHOR = {
   name: 'Sei Tu',
   /** 一句話的身分說明，出現在文章署名與關於頁。 */
   role: 'ShareMoney 的開發者與維護者',
-  email: 'sei.tu@neutec.com.tw',
+  email: 'tuyucheng0407@gmail.com',
 } as const

@@ -7,8 +7,8 @@ export const metadata: Metadata = {
   alternates: { canonical: '/terms' },
 }
 
-const UPDATED_AT = '2026-08-31'
-const CONTACT_EMAIL = 'sei.tu@neutec.com.tw'
+const UPDATED_AT = '2026-09-30'
+const CONTACT_EMAIL = 'tuyucheng0407@gmail.com'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
