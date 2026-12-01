@@ -198,5 +198,11 @@ describe('formatActivityText', () => {
         { action: 'member.bound', details: { offline_name: '媽媽', user_id: 'u1', merged: true } }, '王小明', nameOf,
       )).toBe('王小明 合併了「媽媽」的帳目')
     })
+
+    it('formats member.unbound from the name snapshot', () => {
+      expect(formatActivityText(
+        { action: 'member.unbound', details: { offline_name: '媽媽', user_id: 'u1' } }, '王小美', nameOf,
+      )).toBe('王小美 解除了「媽媽」的綁定')
+    })
   })
 })

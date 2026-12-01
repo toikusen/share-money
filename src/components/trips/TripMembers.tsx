@@ -2,10 +2,11 @@
 
 import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
+import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction, unbindMemberAction } from '@/lib/actions/members'
 import { avatarBg, avatarFg, avatarChar } from '@/lib/utils/avatar'
 
 type Member = { id: string; display_name: string; offline_trip_id?: string | null }
+type Binding = { user_id: string; offline_name: string; merged: boolean }
 
 type Props = {
   tripId: string
@@ -13,15 +14,17 @@ type Props = {
   inviteUrl: string
   /** 建立者才能刪除未綁定成員、產生專屬綁定連結(後端也會擋) */
   isOwner: boolean
+  /** 建立者才拿得到(trip_member_bindings) */
+  bindings: Binding[]
 }
 
 const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
 
-type Dialog = { kind: 'add' } | { kind: 'member'; member: Member } | null
+type Dialog = { kind: 'add' } | { kind: 'member'; member: Member } | { kind: 'bound'; member: Member; binding: Binding } | null
 
 /** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 手動新增未綁定成員)+ 未綁定成員小卡 */
-export function TripMembers({ tripId, members, inviteUrl, isOwner }: Props) {
+export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: Props) {
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
@@ -90,12 +93,13 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner }: Props) {
               {avatarChar(m.display_name)}
             </span>
           )
-          return offline ? (
+          const binding = bindings.find(b => b.user_id === m.id)
+          return offline || binding ? (
             <button
               key={m.id}
               type="button"
-              onClick={() => open({ kind: 'member', member: m })}
-              aria-label={`${m.display_name}（未綁定）`}
+              onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
+              aria-label={offline ? `${m.display_name}（未綁定）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
               className="-ml-1.5 first:ml-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {face}
@@ -143,7 +147,71 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner }: Props) {
         )}
       </div>
 
-      {dialog && (
+      {dialog?.kind === 'bound' && (
+        <div
+          className="fixed inset-0 bg-ink/40 flex items-end sm:items-center justify-center z-50 sm:p-4"
+          onClick={() => setDialog(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bound-dialog-title"
+            className="bg-white text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="bound-dialog-title" className="font-bold text-[17px]">{dialog.member.display_name}</h2>
+              <button type="button" onClick={() => setDialog(null)}
+                className="text-[13px] text-ink-4 hover:text-ink-2 p-1 transition-colors">
+                關閉
+              </button>
+            </div>
+            <p className="text-sm text-ink-2">
+              {dialog.binding.merged
+                ? `已把「${dialog.binding.offline_name}」的帳目合併到這個帳號。`
+                : `這個帳號是透過專屬連結綁定為「${dialog.binding.offline_name}」。`}
+            </p>
+            {dialog.binding.merged ? (
+              <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5">這次綁定是合併，無法自動解除。</p>
+            ) : !confirmRemove ? (
+              <button
+                type="button"
+                onClick={() => { setError(null); setConfirmRemove(true) }}
+                className="w-full rounded-xl text-sm font-semibold py-2.5 text-owe hover:bg-owe/5 transition-colors"
+              >
+                解除綁定
+              </button>
+            ) : (
+              <div role="group" aria-label="確認解除綁定" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
+                <p className="text-sm text-ink">
+                  解除後，帳目會回到未綁定成員「{dialog.binding.offline_name}」，{dialog.member.display_name} 會被移出帳本，他建立的費用改由你管理。
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => setConfirmRemove(false)}
+                    className="flex-1 rounded-lg text-sm font-medium py-2 text-ink-2 bg-white hover:bg-fill transition-colors disabled:opacity-50"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => run(() => unbindMemberAction(tripId, dialog.member.id))}
+                    className="flex-1 rounded-lg text-sm font-semibold py-2 text-white bg-owe hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    {isPending ? '處理中…' : '確定解除'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {error && <p role="alert" className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>}
+          </div>
+        </div>
+      )}
+
+      {dialog && dialog.kind !== 'bound' && (
         <div
           className="fixed inset-0 bg-ink/40 flex items-end sm:items-center justify-center z-50 sm:p-4"
           onClick={() => setDialog(null)}

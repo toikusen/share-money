@@ -105,6 +105,8 @@ export type ActivityEvent =
   | { action: 'member.renamed_offline'; details: { offline_id: string; old_name: string; name: string } }
   // actor = the account that bound; merged = it was already a member (0025+)
   | { action: 'member.bound'; details: { offline_name: string; user_id: string; merged: boolean } }
+  // actor = trip creator; user_id = the account that was removed (0026+)
+  | { action: 'member.unbound'; details: { offline_name: string; user_id: string } }
 
 export type ActivityAction = ActivityEvent['action']
 

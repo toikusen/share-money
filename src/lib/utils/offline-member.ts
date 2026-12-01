@@ -25,11 +25,13 @@ const CLAIM_MESSAGES: Record<string, string> = {
   ALREADY_BOUND: '這位成員已經被綁定了',
   INVALID_CLAIM: '連結已失效，請向帳本建立者要新的連結',
   INVALID_ACCOUNT: '這個帳號無法綁定成員',
-  NOT_OWNER: '只有帳本建立者可以產生專屬連結',
+  NOT_OWNER: '只有帳本建立者可以管理成員綁定',
   NOT_MEMBER: '你不是此帳本成員',
+  MERGED_BINDING: '這次綁定是合併，無法自動解除',
+  NOT_BOUND: '這位成員沒有綁定紀錄',
 }
 
-/** Maps a claim-link RPC error (create / claim) to display text. */
+/** Maps a claim-link / unbind RPC error to display text. */
 export function claimErrorMessage(message: string): string {
   const key = Object.keys(CLAIM_MESSAGES).find(k => message.includes(k))
   return key ? CLAIM_MESSAGES[key] : message

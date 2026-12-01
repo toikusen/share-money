@@ -70,6 +70,10 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const foreignRates = currencyEditable ? await fetchForeignRates() : null
   const inviteUrl = `${siteUrl}/join/${trip.invite_token}`
   const canDeleteTrip = trip.created_by === user!.id
+  // Only the creator manages bindings; the RPC refuses everyone else.
+  const { data: bindings } = canDeleteTrip
+    ? await supabase.rpc('trip_member_bindings', { p_trip_id: id })
+    : { data: null }
 
   // 你的目前淨額 — 結算入口直接預告答案。只計入全員審核通過的費用。
   const approvedRows = expenseRows.filter(e => isExpenseApproved(e.expense_splits))
@@ -171,7 +175,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       )}
 
       {/* 成員 + 邀請 / 手動新增 */}
-      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} isOwner={canDeleteTrip} />
+      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} isOwner={canDeleteTrip} bindings={bindings ?? []} />
 
       {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
           有費用後幣別鎖定，只改匯率。 */}

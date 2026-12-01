@@ -89,3 +89,13 @@ export async function claimOfflineMemberAction(token: string) {
   revalidatePath(`/trips/${row.trip_id}`)
   redirect(`/trips/${row.trip_id}`)
 }
+
+/** Trip creator only (RPC enforces); refused for merge bindings. */
+export async function unbindMemberAction(tripId: string, userId: string) {
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('unbind_member', { p_trip_id: tripId, p_user_id: userId })
+  if (error) return { error: claimErrorMessage(error.message) }
+  revalidatePath(`/trips/${tripId}`)
+  revalidatePath(`/trips/${tripId}/balance`)
+  return { success: true }
+}
