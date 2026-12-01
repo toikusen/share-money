@@ -31,9 +31,11 @@ GRANT  EXECUTE ON FUNCTION trip_member_bindings(uuid) TO authenticated;
 -- placeholder id. Expenses the account created are handed to the trip
 -- creator: update_expense_with_splits / delete_expense / expenses_delete
 -- only check created_by, not membership, so leaving them would let the
--- removed account keep editing. Its splits become 'approved' again: the
--- placeholder can't review, and a pending/rejected split would otherwise be
--- stuck forever (same rule as 001b: offline splits are auto-approved).
+-- removed account keep editing. Its pending splits become 'approved': the
+-- placeholder can't review, so they would otherwise be stuck forever (same
+-- rule as 001b / 8-6: offline splits are auto-approved). Rejected splits stay
+-- rejected: that dispute is real history, and the creator fixes it by editing
+-- (or, for a settlement, deleting — allowed with an offline party).
 -- activity_logs.actor_id is history and is left alone.
 -- ============================================================
 
@@ -63,7 +65,8 @@ BEGIN
   WHERE e.trip_id = p_trip_id AND e.paid_by = p_user_id;
   UPDATE expenses e SET created_by = v_owner
   WHERE e.trip_id = p_trip_id AND e.created_by = p_user_id;
-  UPDATE expense_splits s SET user_id = v_b.offline_id, approval_status = 'approved'
+  UPDATE expense_splits s SET user_id = v_b.offline_id,
+    approval_status = CASE WHEN s.approval_status = 'rejected' THEN 'rejected' ELSE 'approved' END
   FROM expenses e
   WHERE e.id = s.expense_id AND e.trip_id = p_trip_id AND s.user_id = p_user_id;
 

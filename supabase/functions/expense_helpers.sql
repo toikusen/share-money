@@ -769,6 +769,8 @@ GRANT  EXECUTE ON FUNCTION peek_member_claim(uuid) TO authenticated;
 -- ponytail: an expense created concurrently with a bind could still land on
 -- the placeholder id after the rewrite (create_expense_with_splits doesn't
 -- lock the trip); lock trips in those RPCs if that ever shows up.
+-- unbind_member has the same race in reverse (a row landing on the account
+-- id after it left); if it happens, re-saving the expense via 「編輯費用」 fixes it.
 -- ============================================================
 
 CREATE OR REPLACE FUNCTION claim_offline_member(p_token uuid)
@@ -882,9 +884,11 @@ GRANT  EXECUTE ON FUNCTION trip_member_bindings(uuid) TO authenticated;
 -- placeholder id. Expenses the account created are handed to the trip
 -- creator: update_expense_with_splits / delete_expense / expenses_delete
 -- only check created_by, not membership, so leaving them would let the
--- removed account keep editing. Its splits become 'approved' again: the
--- placeholder can't review, and a pending/rejected split would otherwise be
--- stuck forever (same rule as 001b: offline splits are auto-approved).
+-- removed account keep editing. Its pending splits become 'approved': the
+-- placeholder can't review, so they would otherwise be stuck forever (same
+-- rule as 001b / 8-6: offline splits are auto-approved). Rejected splits stay
+-- rejected: that dispute is real history, and the creator fixes it by editing
+-- (or, for a settlement, deleting — allowed with an offline party).
 -- activity_logs.actor_id is history and is left alone.
 -- ============================================================
 
@@ -914,7 +918,8 @@ BEGIN
   WHERE e.trip_id = p_trip_id AND e.paid_by = p_user_id;
   UPDATE expenses e SET created_by = v_owner
   WHERE e.trip_id = p_trip_id AND e.created_by = p_user_id;
-  UPDATE expense_splits s SET user_id = v_b.offline_id, approval_status = 'approved'
+  UPDATE expense_splits s SET user_id = v_b.offline_id,
+    approval_status = CASE WHEN s.approval_status = 'rejected' THEN 'rejected' ELSE 'approved' END
   FROM expenses e
   WHERE e.id = s.expense_id AND e.trip_id = p_trip_id AND s.user_id = p_user_id;
 

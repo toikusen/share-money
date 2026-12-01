@@ -87,6 +87,8 @@ GRANT  EXECUTE ON FUNCTION peek_member_claim(uuid) TO authenticated;
 -- ponytail: an expense created concurrently with a bind could still land on
 -- the placeholder id after the rewrite (create_expense_with_splits doesn't
 -- lock the trip); lock trips in those RPCs if that ever shows up.
+-- unbind_member has the same race in reverse (a row landing on the account
+-- id after it left); if it happens, re-saving the expense via 「編輯費用」 fixes it.
 -- ============================================================
 
 CREATE OR REPLACE FUNCTION claim_offline_member(p_token uuid)

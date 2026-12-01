@@ -4,7 +4,8 @@
 --   psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
 --     -v ON_ERROR_STOP=1 -f supabase/tests/member_unbind_smoke.sql
 -- Expected output: NOTICE "member unbind smoke: ALL PASS" and ROLLBACK.
--- Mutation check: drop the "created_by = v_owner" UPDATE from unbind_member
+-- Mutation checks: drop the "created_by = v_owner" UPDATE from unbind_member,
+-- or set approval_status = 'approved' unconditionally,
 -- and re-run; this file must then FAIL.
 
 BEGIN;
@@ -227,6 +228,56 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = 'd0000000-0000-4000-8000-000000000010'
                  AND user_id = 'b0000000-0000-4000-8000-000000000002') THEN
     RAISE EXCEPTION 'FAIL: refused unbind still removed bob';
+  END IF;
+END $$;
+
+-- 5. unbind keeps disputes: rejected stays rejected (expense and settlement,
+--    and the settlement stays deletable); pending becomes approved (8-6)
+DO $$ BEGIN
+  INSERT INTO smoke_ids VALUES ('tok_mom3', create_member_claim((SELECT id FROM smoke_ids WHERE key = 'mom')));
+END $$;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"c0000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT claim_offline_member((SELECT id FROM smoke_ids WHERE key = 'tok_mom3'));
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+DO $$
+DECLARE
+  v_a uuid := 'a0000000-0000-4000-8000-000000000001';
+  v_c uuid := 'c0000000-0000-4000-8000-000000000003';
+  v_t uuid := 'd0000000-0000-4000-8000-000000000010';
+BEGIN
+  INSERT INTO smoke_ids VALUES
+    ('rej_exp', create_expense_with_splits(v_t, 'disputed', 100, 'TWD', v_a, now(),
+      jsonb_build_array(jsonb_build_object('user_id', v_a, 'amount', 50),
+                        jsonb_build_object('user_id', v_c, 'amount', 50)))),
+    ('rej_set', create_settlement(v_t, v_c, 30, 'TWD', now())),
+    ('pend_exp', create_expense_with_splits(v_t, 'unreviewed', 40, 'TWD', v_a, now(),
+      jsonb_build_array(jsonb_build_object('user_id', v_c, 'amount', 40))));
+END $$;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"c0000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT reject_expense((SELECT id FROM smoke_ids WHERE key = 'rej_exp'));
+SELECT reject_expense((SELECT id FROM smoke_ids WHERE key = 'rej_set'));
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+SELECT unbind_member('d0000000-0000-4000-8000-000000000010', 'c0000000-0000-4000-8000-000000000003');
+DO $$
+DECLARE v_mom uuid := (SELECT id FROM smoke_ids WHERE key = 'mom'); v_s text;
+BEGIN
+  SELECT approval_status INTO v_s FROM expense_splits
+  WHERE expense_id = (SELECT id FROM smoke_ids WHERE key = 'rej_exp') AND user_id = v_mom;
+  IF v_s IS DISTINCT FROM 'rejected' THEN RAISE EXCEPTION 'FAIL: rejected expense split became %', v_s; END IF;
+  SELECT approval_status INTO v_s FROM expense_splits
+  WHERE expense_id = (SELECT id FROM smoke_ids WHERE key = 'rej_set') AND user_id = v_mom;
+  IF v_s IS DISTINCT FROM 'rejected' THEN RAISE EXCEPTION 'FAIL: rejected settlement split became %', v_s; END IF;
+  SELECT approval_status INTO v_s FROM expense_splits
+  WHERE expense_id = (SELECT id FROM smoke_ids WHERE key = 'pend_exp') AND user_id = v_mom;
+  IF v_s IS DISTINCT FROM 'approved' THEN RAISE EXCEPTION 'FAIL: pending split became %', v_s; END IF;
+
+  PERFORM delete_expense((SELECT id FROM smoke_ids WHERE key = 'rej_set'));
+  IF EXISTS (SELECT 1 FROM expenses WHERE id = (SELECT id FROM smoke_ids WHERE key = 'rej_set')) THEN
+    RAISE EXCEPTION 'FAIL: rejected settlement not deletable after unbind';
   END IF;
 END $$;
 
