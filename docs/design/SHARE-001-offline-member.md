@@ -1,0 +1,337 @@
+# SHARE-001：手動新增成員（未綁定成員）＋之後用連結綁定
+
+- 狀態：設計草案，待 owner 決定第 8 節的事項
+- 範圍：只有設計；沒有改任何產品程式
+- 名詞：
+  - **未綁定成員**（offline member）：只有名字、沒有帳號的成員，例如「媽媽」。
+  - **綁定**（bind）：某個帳號接手一個未綁定成員，沿用他的所有帳目。
+  - **建立者**：`trips.created_by`。
+
+---
+
+## 1. 現況（證據）
+
+### 1.1 技術棧
+- Next.js 16.2.9＋React 19.2.4，部署到 Cloudflare（opennextjs）：`package.json:18-21,26`、`wrangler.toml`。
+- 後端用 Supabase（Postgres＋RLS＋SECURITY DEFINER RPC），所有寫入都走 RPC：`src/lib/actions/*.ts`。
+- 測試：vitest，只測純 TS 函式（`tests/utils/*.test.ts`、`vitest.config.ts`）；SQL 有手動跑的 smoke test（`supabase/tests/*_smoke.sql`，用 `BEGIN … ROLLBACK` 包起來，例如 `supabase/tests/ledger_types_smoke.sql:1-9`）。
+- `supabase/functions/expense_helpers.sql` 是「最新版 RPC」的鏡像檔，要跟 migration 一起更新（`supabase/migrations/0018_lock_confirmed_settlements.sql:10`）。
+
+### 1.2 資料模型
+| 表 | 重點 | 證據 |
+|---|---|---|
+| `profiles` | `id` 原本 FK 到 `auth.users`；**0011 已經拿掉 FK**，讓 profile 可以在沒有 auth user 的情況下存在（刪帳號時留下的墓碑資料） | `0001_init.sql:8-13`、`0011_account_deletion.sql:6-9` |
+| `trips` | `invite_token uuid UNIQUE`，整個帳本共用一個 | `0001_init.sql:16-23` |
+| `trip_members` | PK `(trip_id, user_id)`，`user_id → profiles(id)`；沒有 member id、也沒有暱稱 | `0001_init.sql:26-31` |
+| `expenses` | `paid_by`、`created_by` 都指向 `profiles(id)`；`kind` 區分一般費用和還款（`'expense' \| 'settlement'`） | `0001_init.sql:34-44`、`0015_settlements.sql:12` |
+| `expense_splits` | PK `(expense_id, user_id)`，`user_id → profiles(id)`，`approval_status` | `0001_init.sql:47-52`、`0009_expense_approval.sql:12` |
+| `activity_logs` | `actor_id → profiles(id)`；`details` jsonb 裡有 user id（`to_user`、`from_user`、`paid_by`、`splits[].user_id`） | `0005_activity_logs.sql:9-19`、`src/types/database.ts:89-99` |
+| `payment_accounts`、`push_subscriptions` | 以 `user_id → profiles(id)` 為鍵 | `0016_payment_accounts.sql:15-16`、`0010_push_notifications.sql:8-10` |
+
+**結論：帳目用 profile id（＝auth user id）參照成員，沒有獨立的 member id。** 前端也是這樣：`ExpenseForm` 用 `Profile.id` 當付款人和分攤者（`src/components/expenses/ExpenseForm.tsx:41,50,107`）。
+
+### 1.3 邀請連結
+- 連結格式是 `${siteUrl}/join/${trip.invite_token}`（`src/app/(app)/trips/[id]/page.tsx:72`），由 `InviteCard` 複製（`src/components/trips/InviteCard.tsx:8-35`）。
+- `/join/[token]` 沒登入就導去登入頁，登入後按「確認加入」（`src/app/(auth)/join/[token]/page.tsx:10-41`），接著呼叫 `joinTripAction`，再呼叫 RPC `join_trip`（`src/lib/actions/members.ts:8-27`）。
+- `join_trip`：用 token 找到 trip，`INSERT trip_members … ON CONFLICT DO NOTHING`，第一次加入會記 `member.joined`（`supabase/functions/expense_helpers.sql:33-61`）。
+- token 不會過期、也沒有重產的功能（找不到任何更新 `invite_token` 的程式）。
+
+### 1.4 權限檢查
+- RLS：成員才能讀 trip、成員、費用、分攤（`0002_fix_trip_member_rls_recursion.sql:4-54`）；`trip_members` 沒有 INSERT policy，只能經由 RPC 寫入（`0001_init.sql:78`）。
+- **`profiles_select` 是 `USING (true)`**：任何登入的使用者都能讀所有 profile（`0001_init.sql:66`）。這點影響綁定 token 要放在哪裡（見 5.2）。
+- 建立費用的 RPC 會檢查呼叫者、付款人、每個分攤者都是成員（`0019_ledger_types.sql:136-201`）；編輯只限 `created_by = auth.uid()`（`0019_ledger_types.sql:230-233`）；刪帳本只限建立者（`src/lib/actions/trips.ts:133-145`）。
+
+### 1.5 審核機制（影響最大）
+- 新增或編輯費用時，**只有建立者自己的分攤會自動 approved，其他人都是 pending**（`0019_ledger_types.sql:192,307`）。
+- 還款：付款人一定是呼叫者（`paid_by = auth.uid()`），收款人的分攤是 pending，要收款人確認才算數（`0019_ledger_types.sql:318-372`，第 366 行）。
+- `approve_expense` 只會改 `user_id = auth.uid()` 的分攤（`0017_review_action_logs.sql:25-70`）。
+- 結算**只算所有分攤都 approved 的費用**（`src/app/(app)/trips/[id]/balance/page.tsx:70-73`、`src/lib/utils/expenses.ts:18-27`）。
+- 已確認的還款不能刪除（`0018_lock_confirmed_settlements.sql:27-33,55-68`）。
+
+**後果：未綁定成員沒辦法登入審核。如果照現在的規則，只要帳目有分攤給他，就會永遠 pending，永遠不進結算。** 這是本設計一定要改的地方。
+
+### 1.6 結算計算
+- 每次進結算頁都從 `expenses`＋`expense_splits` 即時算出來，**沒有存任何累計餘額**（`src/lib/utils/balance.ts:17-98`、`balance/page.tsx:78-80`）。所以改寫參照之後，結算自然就是對的，不需要重算或回填。
+- 成員名字用 `trip_members → profiles` 建 map，找不到就顯示「未知成員」（`balance/page.tsx:54-60`；活動頁也一樣，`src/app/(app)/trips/[id]/activity/page.tsx:53-59`）。
+
+### 1.7 離開／刪除成員
+- **目前沒有「離開帳本」或「移除成員」的功能**（在 `src`、`supabase` 都找不到 leave/remove member）。
+- 刪除帳號：刪掉 auth user，profile 改成墓碑「已刪除使用者」，帳目保留（`src/lib/actions/profile.ts:85-135`、`0011_account_deletion.sql`）。這證明「profile 不一定對應一個能登入的帳號」在現有系統裡已經能正常運作。
+
+### 1.8 既有測試
+- TS：`tests/utils/balance.test.ts`、`expenses.test.ts`、`activity.test.ts`、`notify.test.ts`、`split-preview.test.ts` 等。
+- SQL smoke：`supabase/tests/settlement_smoke.sql`、`payment_accounts_smoke.sql`、`ledger_types_smoke.sql`（手動用 psql 對本機 DB 跑）。
+- 沒有 E2E 測試。
+
+---
+
+## 2. 資料模型方案
+
+### 方案 A（建議）：未綁定成員＝一筆沒有帳號的 profile（佔位 profile）
+在 `profiles` 新增一筆，把它當作一般成員放進 `trip_members`。所有帳目照舊用 profile id。綁定時，在單一交易裡把這個帳本中所有指向佔位 id 的參照，**改指到使用者的 id**。
+
+```sql
+-- migration 0023_offline_members.sql（只新增，不轉換舊資料）
+ALTER TABLE profiles ADD COLUMN offline_trip_id uuid REFERENCES trips(id) ON DELETE SET NULL;
+-- 非 null = 未綁定成員，而且只屬於這個帳本。一般使用者永遠是 null。
+-- ponytail: 刪除帳本後，佔位 profile 會變成 offline_trip_id = null 的孤兒資料（不影響功能）；量大再加清理排程。
+
+CREATE TABLE member_claims (            -- 專屬綁定連結；不能放在 profiles（profiles_select 是 USING(true)）
+  offline_id  uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+  token       uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+  created_by  uuid NOT NULL REFERENCES profiles(id),
+  expires_at  timestamptz NOT NULL
+);
+ALTER TABLE member_claims ENABLE ROW LEVEL SECURITY;   -- 不開任何 policy，只能透過 RPC 存取
+
+CREATE TABLE member_bindings (          -- 綁定紀錄；用來做唯一性檢查和解除綁定
+  trip_id          uuid NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  offline_id       uuid NOT NULL REFERENCES profiles(id),
+  user_id          uuid NOT NULL REFERENCES profiles(id),
+  offline_name     text NOT NULL,       -- 綁定當下的名字，解除綁定時還原用
+  merged_existing  boolean NOT NULL,    -- 綁定前這個帳號已經是成員（合併）
+  bound_at         timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (trip_id, user_id),       -- 一個帳號在同一帳本只能綁一個成員
+  UNIQUE (offline_id)                   -- 一個未綁定成員只能被綁一次
+);
+```
+
+`activity_logs.action` 的 CHECK 要加上：`member.added_offline`、`member.removed_offline`、`member.renamed_offline`、`member.bound`、`member.unbound`。
+
+**需要 migration，但不用轉換舊資料**：只有新增欄位和表，現有帳本、帳目都不受影響。
+
+為什麼選 A：
+- `expenses`、`expense_splits`、結算、審核頁、活動頁、通知、收款帳戶，這些讀取路徑**都不用改**。佔位 profile 對它們來說就是一個普通成員。
+- 系統已經在處理「沒有 auth user 的 profile」（刪帳號留下的墓碑，1.7 節），已經在正式環境跑過。
+- 綁定只是一個 RPC 裡的 UPDATE。要改的欄位很有限：`trip_members.user_id`、`expenses.paid_by`、`expense_splits.user_id`、`activity_logs.details`。佔位成員不會有 `created_by` 或 `actor_id`，因為他不能登入。
+
+### 方案 B（不選）：引入 member id，帳號和成員分離
+`trip_members` 加上 surrogate `id`，`user_id` 改成可為 null；`paid_by` 和 `splits` 改參照 member id。
+- 不選的原因：要改寫 9 個以上的 RPC（`0019`、`0017`、`0018`）、RLS helper、結算頁、審核頁、活動頁、通知、收款帳戶、TS 型別。還要遷移每一筆 `expenses` 和 `expense_splits`，以及 `activity_logs.details` 裡的 JSON。審核邏輯原本用 `auth.uid()` 直接比對，也都要改成先查 member。風險和工作量都遠超過這個功能需要的程度。
+- 長期來看比較乾淨（例如以後要做「每個帳本不同暱稱」）。如果真的走到那一步，方案 A 的佔位 profile 也可以一起遷移，不會擋路。
+
+### 方案 C（不選）：別名表，讀取時再解析
+用「佔位 id → user id」的對照表，在每個讀取路徑做 resolve。
+- 不選的原因：每個查詢都要 resolve（結算、審核、RLS、`approve_expense` 用 `auth.uid()` 比對），很容易漏改，等於把方案 B 的成本換個地方付。
+
+---
+
+## 3. 新增未綁定成員
+
+### 3.1 流程與畫面
+- 帳本頁的成員頭像列旁邊，目前有一個「＋ 邀請成員」（`InviteCard`）。改成點下去出現兩個選項：
+  1. **複製邀請連結**（現有行為）
+  2. **手動新增成員**：輸入名字，送出
+- 未綁定成員的頭像加一個小標記「未綁定」（例如虛線邊框）。付款人和分攤的選單照常列出他。
+- 點未綁定成員會打開成員小卡，裡面有：改名、刪除、產生專屬綁定連結（權限見 3.2 和第 4 節）。
+
+### 3.2 規則（RPC `add_offline_member(p_trip_id, p_name)`，SECURITY DEFINER）
+- **誰可以新增**：帳本的任何成員（建議）。和長輩分帳的通常不是建立者本人，而是同一個家族的人。這點列入 owner 決定，見 8-1。
+- 名字：去掉前後空白後要有 1–20 個字，否則回傳 `INVALID_NAME`。
+- **名字重複**：如果和帳本現有成員（含已綁定的帳號）的 `display_name` 在去空白、不分大小寫後相同，就拒絕，回傳 `DUPLICATE_NAME`，前端顯示「帳本裡已經有『媽媽』，請加上區別，例如『媽媽（台中）』」。原因：付款人和分攤選單只顯示名字，同名就分不出是誰。
+  - 已知限制：真人之後在設定頁改名，還是可能撞名。這只是盡力檢查，不擋這種情況。
+- 上限：每個帳本最多 20 個未綁定成員（`TOO_MANY_OFFLINE`），防止被拿來亂塞資料。
+- 會寫一筆 `member.added_offline` 活動紀錄，`details = {offline_id, name}`。
+
+### 3.3 未綁定成員在帳目中的行為（要修改既有 RPC）
+1. **分攤自動 approved**：`create_expense_with_splits` 和 `update_expense_with_splits` 的 CASE 改成
+   `WHEN user_id = auth.uid() OR is_offline_member(user_id) THEN 'approved'`（`0019_ledger_types.sql:192,307`）。
+   理由：長輩本來就沒辦法審核；由記帳的人代為負責，活動紀錄會留下是誰記的（見 8-6）。
+2. **付款人可以是未綁定成員**（例如媽媽付了晚餐）：現有的 `PAID_BY_NOT_MEMBER` 檢查已經允許，不用改。
+3. **還款**：`create_settlement` 加一個參數 `p_from_user uuid DEFAULT NULL`（null 代表呼叫者）。
+   - 我 → 未綁定成員：收款人的分攤自動 approved（我拿現金給媽媽）。
+   - 未綁定成員 → 我：`paid_by = 未綁定成員`，`created_by = 我`，我的分攤 approved（我是收款人，等於自己確認）。
+   - 規則：呼叫者一定要是其中一方；兩方都是未綁定成員時拒絕，回傳 `SETTLE_OFFLINE_BOTH`。
+   - 刪除：`delete_expense` 和 `expenses_delete` policy 的「已確認還款不能刪」規則，改成**只要任一方仍是未綁定成員就可以刪**。因為這筆不是雙方都同意的紀錄，記錯了要能修。綁定之後就鎖定。
+4. 推播：`pendingRecipients` 要排除未綁定成員。不排除也不會出錯（他沒有訂閱），排除只是少做無謂的查詢。
+
+### 3.4 刪除與改名
+- **改名**：`rename_offline_member`，任何成員都可以，會記活動紀錄。同樣要做重複名字檢查。
+- **刪除**：`remove_offline_member`，只有建立者可以（建議）。
+  - 沒有任何帳目參照他（`paid_by` 和 `splits` 都沒有）：直接刪掉 membership 和佔位 profile。
+  - 有帳目參照：拒絕，回傳 `MEMBER_HAS_EXPENSES`，前端顯示「媽媽還有 N 筆帳目，請先修改或刪除這些帳目」。不提供「帶著帳目一起刪」，那樣會讓結算靜靜地變掉。
+
+---
+
+## 4. 綁定流程
+
+### 4.1 兩個方案比較
+
+| | 方案 1：通用連結＋自己選「我是媽媽」＋建立者確認 | 方案 2（建議）：建立者針對某個成員產生**專屬綁定連結** |
+|---|---|---|
+| 流程 | 打開通用邀請連結 → 列出未綁定成員 → 選「我是媽媽」→ 進入「待確認」→ 建立者收到推播並核准 → 完成綁定 | 建立者在媽媽的小卡按「產生專屬連結」→ 用 LINE 傳給媽媽（或幫她操作的家人）→ 對方打開、登入、按確認 → 立即綁定 |
+| 安全性 | 任何拿到通用連結的人都看得到成員名單，也能提出認領。要靠建立者人工判斷「這個帳號真的是媽媽嗎」，但建立者看到的只有帳號的顯示名稱，很容易誤按 | 連結只對應一個成員，由建立者決定傳給誰。連結只能用一次、有期限、可以重產（重產後舊的失效）。安全性等於傳送管道本身，和現有邀請連結的模型一致 |
+| 易用性 | 長輩要自己從清單裡找到自己；之後還要等建立者核准，中間卡在「待確認」狀態 | 長輩只要點連結、登入、按一個按鈕。建立者要多做一次「產生並傳送」 |
+| 實作量 | 要做 pending claim 狀態、核准和拒絕的 UI、推播、過期處理 | 一張 claim 表、兩支 RPC、一個頁面 |
+| 已經用通用連結加入成新成員、事後想合併 | 要另外做一套合併請求的流程 | **同一條連結就能處理**：已經是成員的人打開專屬連結，畫面改成「合併」確認（見 4.3） |
+
+**建議用方案 2。** 通用邀請連結維持「只能加入成新成員」。但如果帳本有未綁定成員，`/join` 頁加一行提示：「帳本裡已經有你的名字嗎？請向帳本建立者要你的專屬連結」。方案 1 先不做；如果之後真的有人反映「找建立者很麻煩」，再加。
+
+### 4.2 專屬連結的規則
+- 產生：RPC `create_member_claim(p_offline_id)`。**只有建立者可以**（建議，見 8-2），回傳 token。前端組出 `${siteUrl}/claim/${token}`。
+  - 同一個成員重新產生時，會覆寫 `member_claims` 那一列（換新 token），舊連結就失效。
+  - 期限 7 天（建議，見 8-4）。
+- 頁面 `/claim/[token]`（放在 `(auth)` 群組，沒登入就導去登入頁，和 `/join` 的處理方式相同）：
+  - 先用唯讀 RPC `peek_member_claim(token)` 取得帳本名稱、成員名字、帳目筆數。token 無效或過期就顯示「連結已失效，請向建立者要新的連結」。
+  - 呼叫者還不是成員：顯示「你將以『媽媽』的身分加入《過年家族帳》，沿用 12 筆帳目」→ 按「確認」。
+  - 呼叫者已經是成員：顯示「你目前在《過年家族帳》是『王小明』。確認後，『媽媽』的 12 筆帳目會合併到你身上，結算金額會改變。」→ 按「確認合併」。
+- 執行：RPC `claim_offline_member(p_token)`。
+
+### 4.3 `claim_offline_member` 的邏輯（一個交易內完成）
+```
+1. 用 token 查 member_claims（FOR UPDATE）；找不到或已過期 → INVALID_CLAIM
+2. 鎖住佔位 profile（FOR UPDATE）；如果 offline_trip_id 是 null，或它已經不在 trip_members → ALREADY_BOUND
+3. 呼叫者不能是未綁定成員，也不能是已刪除帳號（deleted_at 不是 null）
+4. member_bindings 裡已經有 (trip, 呼叫者) → ALREADY_BOUND_ANOTHER（一個帳號只能綁一個）
+5. v_merged := 呼叫者已經是 trip_members
+6. 改寫參照（只限這個 trip）：
+   - expenses.paid_by        offline → user
+   - expense_splits：
+       同一筆費用如果 user 已經有分攤 → 金額加到 user 那一列，再刪掉 offline 那一列（狀態維持 user 原本的）
+       否則直接把 user_id 改成 user
+   - activity_logs.details   ：用 replace(details::text, offline_id::text, user_id::text)::jsonb 改寫
+                               ponytail: uuid 不會跟其他字串撞，所以用文字取代就夠了，不必逐欄解析 JSON
+   - trip_members：還不是成員就 INSERT user；最後刪掉 offline 那一列
+7. 寫入 member_bindings（offline_name 記綁定當時的名字）；刪掉 member_claims 那一列（一次性）
+8. 佔位 profile：把 offline_trip_id 設成 null（保留這一列，解除綁定時還要用回同一個 id）
+9. 記活動紀錄 member.bound，details = {offline_name, user_id, merged}
+10. Server action 推播通知建立者：「王小明 已綁定為『媽媽』」
+```
+
+合併時要注意（`v_merged = true`）：
+- 原本「王小明 ↔ 媽媽」之間的還款，合併後會變成「自己還給自己」。對結算來說淨額是 0（付款 +x、分攤 −x），數字是對的，只是列表上看起來很怪。建議接受，畫面上顯示成「（合併前）王小明 ↔ 媽媽」，或直接不處理，見 8-8。
+- 原本是 approved 的分攤，合併後維持 approved。**不會因為綁定而要求重新審核**（建議，見 8-5）。
+
+### 4.4 解除綁定（綁錯時）
+- RPC `unbind_member(p_trip_id, p_user_id)`，只有建立者可以。
+- **只有在 `merged_existing = false`（綁定前這個帳號不是成員）時才允許**。合併的情況分不清哪些帳目原本屬於誰，所以不支援解除，前端顯示「這次綁定是合併，無法自動解除」，見 8-9。
+- 動作：在這個 trip 裡，把 user 的 `paid_by`、`splits`、`activity_logs.details` 改回佔位 id；`offline_trip_id` 設回這個 trip；`trip_members` 換回佔位 profile；名字還原成 `offline_name`；刪掉 binding；記一筆 `member.unbound`。
+  - 這個 user 建立的費用（`created_by = user`）：`created_by` 改成建立者。否則他離開帳本後，仍然可以編輯這些費用，因為 `update_expense_with_splits` 只檢查 `created_by`，不檢查是不是成員（`0019_ledger_types.sql:230-233`）。這是一個安全漏洞，必須補。
+  - `activity_logs.actor_id` 不動，歷史上誰做了什麼要保持真實。
+  - 被解除的帳號會同時被移出帳本（建議，見 8-7）。
+
+### 4.5 邊界情況一覽
+| 情況 | 處理 |
+|---|---|
+| 已綁定的成員又被綁一次 | 步驟 2 回傳 `ALREADY_BOUND`；而且綁定成功時 claim 就已經刪掉，連結自然失效 |
+| 同一個帳號綁第二個成員 | `member_bindings` PK `(trip_id, user_id)` 加上步驟 4 的檢查，回傳 `ALREADY_BOUND_ANOTHER` |
+| 兩個人同時點同一條連結 | 步驟 1 和 2 有 `FOR UPDATE`，先到的成功，後到的拿到 `INVALID_CLAIM` |
+| 綁錯 | 4.4 解除綁定；合併的情況不能解除 |
+| 未綁定成員有帳目時被刪除 | 拒絕，回傳 `MEMBER_HAS_EXPENSES`（3.4） |
+| 帳號已經用通用連結加入成新成員，想合併到舊的未綁定成員 | 建立者傳專屬連結 → 對方打開後看到合併確認畫面（4.2、4.3） |
+| 結算 | 即時計算，不用回填；綁定後名字直接顯示這個帳號的 `display_name` |
+| 歷史帳目和活動紀錄 | `details` JSON 已經改寫成新 id，所以會顯示新名字；`member.bound` 紀錄會寫「王小明 綁定為『媽媽』」，留下對照 |
+| 綁定後刪除帳號 | 走現有的墓碑流程，顯示「已刪除使用者」，帳目保留 |
+| 刪除帳本 | `trip_members`、`expenses`、`member_bindings` 都會 cascade 刪掉；佔位 profile 的 `offline_trip_id` 變成 null，留下孤兒資料（已在 2 節標 ponytail） |
+
+---
+
+## 5. 權限與安全
+
+### 5.1 RPC 權限表
+| RPC | 誰可以呼叫 | 後端檢查 |
+|---|---|---|
+| `add_offline_member` / `rename_offline_member` | 帳本成員 | `is_trip_member`、名字長度、重複名字、數量上限 |
+| `remove_offline_member` | 建立者 | `trips.created_by = auth.uid()`、沒有帳目參照 |
+| `create_member_claim` | 建立者 | 目標必須是這個帳本的未綁定成員 |
+| `peek_member_claim` | 任何登入者 | 只回傳帳本名稱、成員名字、帳目筆數。**不回傳 trip id 或任何帳目內容** |
+| `claim_offline_member` | 任何登入者，但要有有效 token | 4.3 的每一個步驟 |
+| `unbind_member` | 建立者 | `merged_existing = false` |
+| `create_settlement`（擴充） | 帳本成員 | 呼叫者必須是其中一方；`p_from_user` 不是呼叫者時，它必須是未綁定成員 |
+
+所有新 RPC 都要 `REVOKE … FROM public, anon` 再 `GRANT … TO authenticated`，和現有 RPC 的寫法一致（例如 `expense_helpers.sql:59-60`）。
+
+### 5.2 防止陌生人冒充長輩
+- **通用邀請連結不能用來綁定**，只能加入成新成員。拿到群組連結的陌生人最多加入成一個新成員，這和現況的風險一樣。
+- 專屬連結用 UUID v4 當 token（122 bits），一次性、7 天到期、重產後舊的失效。
+- **token 不能放在 `profiles`**，因為 `profiles_select` 是 `USING (true)`（`0001_init.sql:66`），任何登入者都讀得到。所以放在獨立的 `member_claims` 表，而且不開任何 RLS policy。
+- 有人綁定時，會推播通知建立者，也會記活動紀錄。即使連結外流，也會馬上被發現，可以用 4.4 解除。
+- 佔位 profile 不能登入：它沒有 auth user，`auth.uid()` 永遠不會等於它的 id。`profiles_update` 要求 `auth.uid() = id`（`0011_account_deletion.sql:13-14`），所以也沒有人能直接改它的名字，只能透過 RPC。
+
+### 5.3 已知的隱私限制
+- 佔位 profile 的名字（例如「媽媽」）和其他 profile 一樣，任何登入者只要知道 uuid 就讀得到（`profiles_select USING (true)`）。這和現有真人 profile 的暴露程度相同，本單不處理。
+
+---
+
+## 6. 小單拆分（每張都可以單獨驗收）
+
+> 測試原則：錢、資料、綁定規則要有測試；SQL 邏輯用 `supabase/tests/*_smoke.sql` 的模式（`BEGIN … ROLLBACK`，最後印出 `NOTICE … ALL PASS`）；純 TS 用 vitest；UI 不寫單元測試。
+
+### SHARE-001a：資料模型＋新增、刪除未綁定成員（後端）
+- 範圍：migration 0023（2 節的 DDL、活動紀錄 CHECK、`is_offline_member(uuid)`）；RPC `add_offline_member`、`rename_offline_member`、`remove_offline_member`；同步更新 `expense_helpers.sql`；更新 TS 型別（`Profile.offline_trip_id`、`ActivityEvent` 新增的 action）。
+- 驗收：
+  - 成員可以新增，非成員會拿到 `NOT_MEMBER`
+  - 名字重複拒絕（`DUPLICATE_NAME`）；空白或超過 20 字拒絕（`INVALID_NAME`）；超過 20 人拒絕（`TOO_MANY_OFFLINE`）
+  - 沒有帳目時，建立者可以刪；有帳目時拒絕（`MEMBER_HAS_EXPENSES`）；非建立者拒絕
+- 測試：`supabase/tests/offline_member_smoke.sql`，涵蓋上面每一條。
+
+### SHARE-001b：未綁定成員可以參與費用和還款（後端，跟錢有關）
+- 依賴：001a
+- 範圍：修改 `create_expense_with_splits`、`update_expense_with_splits`、`create_settlement`、`delete_expense`，以及 `expenses_delete` policy（3.3）；`createSettlementAction` 加上 `fromUser`；`pendingRecipients` 排除未綁定成員。
+- 驗收：
+  - 分攤給未綁定成員的費用，建立後就是 fully approved，**會出現在結算裡**
+  - 未綁定成員當付款人，結算淨額正確
+  - 我 → 未綁定成員、未綁定成員 → 我，兩種還款都直接計入；兩方都是未綁定成員時拒絕
+  - 有未綁定成員一方的還款可以刪除；兩方都是帳號、且已確認的還款，仍然不能刪
+- 測試：smoke SQL 驗證審核狀態和刪除規則；vitest 在 `balance.test.ts` 加一個「付款人是佔位 id」的淨額案例（確認結算函式不依賴帳號）；`notify.test.ts` 驗證排除。
+
+### SHARE-001c：新增、管理未綁定成員的畫面
+- 依賴：001a、001b
+- 範圍：「＋ 邀請成員」拆成兩個選項；新增成員的表單；成員小卡（改名、刪除）；頭像顯示「未綁定」；結算頁的「記錄還款」支援「媽媽還給我」；活動頁顯示新的事件文字。
+- 驗收：手動跑一次完整情境：新增「媽媽」→ 記一筆分攤給她 → 結算頁有她 → 記錄她還給我 → 結清。
+- 測試：`activity.test.ts` 加新事件的文字（`formatActivityText` 是純函式）；UI 不寫測試。
+
+### SHARE-001d：專屬連結綁定＋合併（後端，跟資料和綁定規則有關）
+- 依賴：001a
+- 範圍：RPC `create_member_claim`、`peek_member_claim`、`claim_offline_member`（4.3）。
+- 驗收（每一條都要有 smoke 測試）：
+  - 新帳號用連結綁定後，佔位 id 在這個 trip 的 `paid_by`、`splits`、`details` 裡完全消失，結算淨額和綁定前一樣（只是 id 換了）
+  - 合併時，同一筆費用的分攤加總成一列，總額不變，`SPLIT_SUM` 仍然相等
+  - 第二次使用同一條連結 → `INVALID_CLAIM`；過期 → `INVALID_CLAIM`；重產後舊 token → `INVALID_CLAIM`
+  - 同一個帳號綁第二個成員 → `ALREADY_BOUND_ANOTHER`
+  - 非建立者產生連結 → 拒絕
+  - `peek` 不洩漏 trip id 和帳目內容
+  - 其他 trip 的資料完全不受影響
+- 測試：`supabase/tests/member_binding_smoke.sql`。
+
+### SHARE-001e：綁定頁面＋推播
+- 依賴：001c、001d
+- 範圍：成員小卡的「產生專屬連結」（複製）；`/claim/[token]` 頁面（加入和合併兩種文案、失效頁）；`/join` 頁的提示文字；綁定後推播給建立者；`claimOfflineMemberAction`。
+- 驗收：手動跑兩個情境：(1) 新帳號綁定；(2) 已加入的帳號合併。兩個情境都要在結算頁看到帳目轉移到新帳號。
+- 測試：如果把錯誤碼對應文案抽成純函式，就加一個小測試；其他不測。
+
+### SHARE-001f：解除綁定（綁錯時）
+- 依賴：001d
+- 範圍：RPC `unbind_member`（4.4），建立者在成員小卡上的「解除綁定」。
+- 驗收：
+  - 解除後，帳目回到佔位 id，名字還原，結算和綁定前一致
+  - 被解除的帳號不再是成員，而且無法編輯他之前建立的費用
+  - 合併型的綁定會拒絕解除
+- 測試：smoke SQL，做綁定 → 解除 → 比對前後結算的資料列。
+
+建議順序：001a → 001b → 001c（到這裡已經能用，長輩可以先被記帳）→ 001d → 001e → 001f。
+
+---
+
+## 7. 不在範圍內
+- 真人成員的「離開或移除帳本」（目前不存在，見 1.7）。
+- 每個帳本不同的暱稱（綁定後名字會變成帳號本身的顯示名稱）。
+- 方案 1 的「自己選＋核准」綁定流程。
+- 通用邀請連結的重產和期限（現況就沒有，與本單無關）。
+
+---
+
+## 8. 需要 owner 決定的事
+
+| # | 問題 | 選項 | 建議 |
+|---|---|---|---|
+| 8-1 | 誰可以新增未綁定成員 | (a) 任何成員 (b) 只有建立者 | **(a)**：家族帳本裡，常常不是建立者在幫長輩記帳 |
+| 8-2 | 誰可以產生專屬綁定連結 | (a) 只有建立者 (b) 任何成員 (c) 建立者或新增這個成員的人 | **(a)**：發連結＝把一個人的帳目交給某個帳號，權限要集中。如果建立者常常不在，再改成 (c) |
+| 8-3 | 綁定流程 | (a) 專屬連結（方案 2） (b) 通用連結自己選＋建立者核准（方案 1） (c) 兩個都做 | **(a)**，理由見 4.1 |
+| 8-4 | 專屬連結的期限 | 24 小時／7 天／不過期（可以重產） | **7 天**：長輩可能過幾天才有空操作 |
+| 8-5 | 綁定後，過去的帳目要不要讓本人重新審核 | (a) 不用，維持 approved (b) 全部改回 pending 讓本人確認 | **(a)**：(b) 會讓結算突然大變動，而且長輩不太會去審核。改用活動紀錄留下記錄 |
+| 8-6 | 未綁定成員的分攤要不要自動 approved | (a) 自動 approved (b) 由建立者代為審核 | **(a)**：(b) 每一筆都要建立者多按一次，家族帳本的筆數多，會很煩 |
+| 8-7 | 解除綁定時，要不要把那個帳號移出帳本 | (a) 移出 (b) 留下來當新成員 | **(a)**：綁錯通常是陌生人或錯的家人，留下來反而危險 |
+| 8-8 | 合併後的「自己還給自己」還款紀錄 | (a) 保留、標示（合併前） (b) 保留、不處理 (c) 合併時刪除 | **(b)** 先上線：結算數字是對的；如果有人反映看了困惑，再做 (a)。不建議 (c)，因為會刪掉已確認的歷史紀錄 |
+| 8-9 | 合併型綁定要不要支援解除 | (a) 不支援 (b) 支援，但要記錄每一列的來源 | **(a)**：(b) 要記錄逐列來源，成本高；合併是本人看過確認畫面才發生的，綁錯的機率低 |
+| 8-10 | 綁定後顯示的名字 | (a) 帳號本身的顯示名稱 (b) 保留「媽媽」當這個帳本的暱稱 | **(a)**：(b) 要做每個帳本的暱稱，屬於方案 B 的範圍 |
