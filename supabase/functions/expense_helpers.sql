@@ -114,10 +114,13 @@ BEGIN
   VALUES (p_trip_id, p_title, p_amount, p_currency, p_paid_by, p_paid_at, NULLIF(btrim(p_note), ''), auth.uid())
   RETURNING id INTO v_expense_id;
 
-  -- Creator's own split is auto-approved; everyone else's starts pending.
+  -- Creator's own split and offline members' splits (they can't log in to
+  -- review; the creator vouches, the log records who) are auto-approved.
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
   SELECT v_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric,
-         CASE WHEN (s->>'user_id')::uuid = auth.uid() THEN 'approved' ELSE 'pending' END
+         CASE WHEN (s->>'user_id')::uuid = auth.uid()
+                OR is_offline_member((s->>'user_id')::uuid) THEN 'approved'
+              ELSE 'pending' END
   FROM jsonb_array_elements(p_splits) s;
 
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
@@ -209,8 +212,6 @@ BEGIN
     v_old_diff := v_old_diff || jsonb_build_object('title', v_old.title);
     v_new_diff := v_new_diff || jsonb_build_object('title', p_title);
   END IF;
-  -- amount and currency travel together so the formatter can always render
-  -- the amount with its currency
   IF v_old.amount IS DISTINCT FROM p_amount OR v_old.currency IS DISTINCT FROM p_currency THEN
     v_old_diff := v_old_diff || jsonb_build_object('amount', v_old.amount, 'currency', v_old.currency);
     v_new_diff := v_new_diff || jsonb_build_object('amount', p_amount, 'currency', p_currency);
@@ -236,14 +237,16 @@ BEGIN
   SET title = p_title, amount = p_amount, currency = p_currency, paid_by = p_paid_by, paid_at = p_paid_at, note = v_note
   WHERE id = p_expense_id;
 
-  -- Editing resets approvals: rebuild splits as pending, creator's own approved.
+  -- Editing resets approvals: rebuild splits as pending, creator's own and
+  -- offline members' approved.
   DELETE FROM expense_splits WHERE expense_id = p_expense_id;
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
   SELECT p_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric,
-         CASE WHEN (s->>'user_id')::uuid = auth.uid() THEN 'approved' ELSE 'pending' END
+         CASE WHEN (s->>'user_id')::uuid = auth.uid()
+                OR is_offline_member((s->>'user_id')::uuid) THEN 'approved'
+              ELSE 'pending' END
   FROM jsonb_array_elements(p_splits) s;
 
-  -- No-op edits produce no log entry.
   IF v_old_diff != '{}'::jsonb THEN
     INSERT INTO activity_logs (trip_id, actor_id, action, details)
     VALUES (v_old.trip_id, auth.uid(), 'expense.updated',
@@ -299,20 +302,22 @@ BEGIN
   IF v_expense.created_by <> auth.uid() THEN RAISE EXCEPTION 'NOT_OWNER'; END IF;
 
   IF v_expense.kind = 'settlement' THEN
-    -- A confirmed settlement is immutable history: no delete after the
-    -- receiver approved it.
+    -- A settlement has exactly one split: the receiver.
+    SELECT user_id INTO v_to_user FROM expense_splits WHERE expense_id = p_expense_id LIMIT 1;
+
+    -- A settlement confirmed by an account receiver is immutable history.
+    -- With an offline party nobody else agreed to it, so it stays fixable.
     IF EXISTS (
       SELECT 1 FROM expense_splits
       WHERE expense_id = p_expense_id AND approval_status = 'approved'
-    ) THEN RAISE EXCEPTION 'SETTLEMENT_CONFIRMED'; END IF;
+    ) AND NOT is_offline_member(v_expense.paid_by) AND NOT is_offline_member(v_to_user)
+    THEN RAISE EXCEPTION 'SETTLEMENT_CONFIRMED'; END IF;
 
-    -- A settlement has exactly one split: the receiver. Fetch before delete
-    -- so the log can say who the money was going to.
-    SELECT user_id INTO v_to_user FROM expense_splits WHERE expense_id = p_expense_id LIMIT 1;
     INSERT INTO activity_logs (trip_id, actor_id, action, details)
     VALUES (v_expense.trip_id, auth.uid(), 'settlement.deleted',
             jsonb_build_object('title', v_expense.title, 'amount', v_expense.amount,
-                               'currency', v_expense.currency, 'to_user', v_to_user));
+                               'currency', v_expense.currency, 'to_user', v_to_user,
+                               'from_user', v_expense.paid_by));
   ELSE
     INSERT INTO activity_logs (trip_id, actor_id, action, details)
     VALUES (v_expense.trip_id, auth.uid(), 'expense.deleted',
@@ -322,7 +327,6 @@ BEGIN
   DELETE FROM expenses WHERE id = p_expense_id;
 END;
 $$;
-
 REVOKE EXECUTE ON FUNCTION delete_expense(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION delete_expense(uuid) TO authenticated;
 
@@ -450,19 +454,22 @@ $$;
 REVOKE EXECUTE ON FUNCTION approve_all_pending() FROM public, anon;
 GRANT  EXECUTE ON FUNCTION approve_all_pending() TO authenticated;
 
--- create_settlement (kept in sync with supabase/migrations/0015_settlements.sql)
+-- create_settlement (0024: p_from_user for offline payers)
+DROP FUNCTION IF EXISTS create_settlement(uuid, uuid, numeric, text, timestamptz);
 CREATE OR REPLACE FUNCTION create_settlement(
-  p_trip_id  uuid,
-  p_to_user  uuid,
-  p_amount   numeric,
-  p_currency text,
-  p_paid_at  timestamptz
+  p_trip_id   uuid,
+  p_to_user   uuid,
+  p_amount    numeric,
+  p_currency  text,
+  p_paid_at   timestamptz,
+  p_from_user uuid DEFAULT NULL
 ) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
   v_expense_id uuid;
   v_foreign    text;
+  v_from       uuid := coalesce(p_from_user, auth.uid());
 BEGIN
   IF p_paid_at IS NULL THEN
     RAISE EXCEPTION 'PAID_AT_REQUIRED';
@@ -474,7 +481,7 @@ BEGIN
     RAISE EXCEPTION 'INVALID_AMOUNT';
   END IF;
 
-  IF p_to_user = auth.uid() THEN
+  IF p_to_user = v_from THEN
     RAISE EXCEPTION 'SETTLE_SELF';
   END IF;
 
@@ -483,6 +490,18 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = p_to_user) THEN
     RAISE EXCEPTION 'SPLIT_USER_NOT_MEMBER';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = v_from) THEN
+    RAISE EXCEPTION 'PAID_BY_NOT_MEMBER';
+  END IF;
+
+  IF is_offline_member(v_from) AND is_offline_member(p_to_user) THEN
+    RAISE EXCEPTION 'SETTLE_OFFLINE_BOTH';
+  END IF;
+  -- Someone else's account can't be made to "pay": only an offline payer may
+  -- be recorded on their behalf, and only towards the caller.
+  IF v_from <> auth.uid() AND (NOT is_offline_member(v_from) OR p_to_user <> auth.uid()) THEN
+    RAISE EXCEPTION 'SETTLE_NOT_PARTY';
   END IF;
 
   SELECT foreign_currency INTO v_foreign FROM trips WHERE id = p_trip_id;
@@ -494,22 +513,25 @@ BEGIN
   END IF;
 
   INSERT INTO expenses (trip_id, title, amount, currency, paid_by, paid_at, created_by, kind)
-  VALUES (p_trip_id, '還款', p_amount, p_currency, auth.uid(), p_paid_at, auth.uid(), 'settlement')
+  VALUES (p_trip_id, '還款', p_amount, p_currency, v_from, p_paid_at, auth.uid(), 'settlement')
   RETURNING id INTO v_expense_id;
 
-  -- The receiver must confirm before the settlement counts toward balances.
+  -- An account receiver must confirm before the settlement counts.
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
-  VALUES (v_expense_id, p_to_user, p_amount, 'pending');
+  VALUES (v_expense_id, p_to_user, p_amount,
+          CASE WHEN p_to_user = auth.uid() OR is_offline_member(p_to_user)
+               THEN 'approved' ELSE 'pending' END);
 
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
   VALUES (p_trip_id, auth.uid(), 'settlement.created',
-          jsonb_build_object('amount', p_amount, 'currency', p_currency, 'to_user', p_to_user));
+          jsonb_build_object('amount', p_amount, 'currency', p_currency,
+                             'to_user', p_to_user, 'from_user', v_from));
 
   RETURN v_expense_id;
 END;
 $$;
-REVOKE EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz) FROM public, anon;
-GRANT  EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz) TO authenticated;
+REVOKE EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz, uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz, uuid) TO authenticated;
 
 -- ============================================================
 -- Offline members (0023, SHARE-001a)

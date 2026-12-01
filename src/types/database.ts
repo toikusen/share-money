@@ -96,9 +96,10 @@ export type ActivityEvent =
   | { action: 'expense.updated'; details: { title: string; old: ExpenseDiff; new: ExpenseDiff } }
   // approved/rejected = the actor's own split, not full-expense approval
   | { action: 'expense.approved' | 'expense.rejected'; details: { title: string; amount: number; currency: Currency } }
-  | { action: 'settlement.created'; details: { amount: number; currency: Currency; to_user: string } }
+  // from_user (0024+) = payer; differs from the actor when an offline member paid
+  | { action: 'settlement.created'; details: { amount: number; currency: Currency; to_user: string; from_user?: string } }
   | { action: 'settlement.confirmed' | 'settlement.rejected'; details: { amount: number; currency: Currency; from_user: string } }
-  | { action: 'settlement.deleted'; details: { title: string; amount: number; currency: Currency; to_user: string } }
+  | { action: 'settlement.deleted'; details: { title: string; amount: number; currency: Currency; to_user: string; from_user?: string } }
   // name is a snapshot: the placeholder profile may be renamed or removed later
   | { action: 'member.added_offline' | 'member.removed_offline'; details: { offline_id: string; name: string } }
   | { action: 'member.renamed_offline'; details: { offline_id: string; old_name: string; name: string } }

@@ -23,11 +23,26 @@ const RPC_ERROR_MESSAGES: Record<string, string> = {
   INVALID_AMOUNT: '金額無效',
   SETTLEMENT_NOT_EDITABLE: '還款紀錄不可編輯,請刪除後重新記錄',
   SETTLEMENT_CONFIRMED: '對方已確認收款,此還款紀錄無法刪除',
+  SETTLE_OFFLINE_BOTH: '還款雙方不能都是未綁定成員',
+  SETTLE_NOT_PARTY: '只能記錄自己付出或收到的還款',
 }
 
 function mapRpcError(message: string): string {
   const key = Object.keys(RPC_ERROR_MESSAGES).find(k => message.includes(k))
   return key ? RPC_ERROR_MESSAGES[key] : message
+}
+
+type SupabaseClient = Awaited<ReturnType<typeof createClient>>
+
+/** Ids among `userIds` that are offline members (no account, nothing to notify). */
+async function offlineIdsAmong(supabase: SupabaseClient, userIds: string[]): Promise<string[]> {
+  if (userIds.length === 0) return []
+  const { data } = await supabase
+    .from('profiles')
+    .select('id')
+    .in('id', userIds)
+    .not('offline_trip_id', 'is', null)
+  return (data ?? []).map(p => p.id)
 }
 
 function normalizePaidAt(paidAt: string): string | null {
@@ -69,7 +84,8 @@ export async function createExpenseAction(params: {
   if (error) return { error: mapRpcError(error.message) }
 
   if (user && expenseId) {
-    const recipients = pendingRecipients(splits, user.id)
+    const candidates = pendingRecipients(splits, user.id)
+    const recipients = pendingRecipients(splits, user.id, await offlineIdsAmong(supabase, candidates))
     await sendPushToUsers(recipients, approvalNeededPayload(title.trim()))
   }
 
@@ -120,14 +136,17 @@ export async function createSettlementAction(params: {
   amount: number
   currency: Currency
   paidAt: string
+  /** Payer; omitted = me. Only an offline member may be recorded as paying me. */
+  fromUser?: string
 }) {
   const { tripId, toUser, amount, currency, paidAt } = params
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: '請先登入' }
+  const fromUser = params.fromUser ?? user.id
 
-  const validationError = validateSettlementInput({ amount, currency, fromUser: user.id, toUser })
+  const validationError = validateSettlementInput({ amount, currency, fromUser, toUser })
   if (validationError) return { error: validationError }
 
   const paidAtIso = normalizePaidAt(paidAt)
@@ -139,11 +158,16 @@ export async function createSettlementAction(params: {
     p_amount: amount,
     p_currency: currency,
     p_paid_at: paidAtIso,
+    p_from_user: fromUser,
   })
   if (error) return { error: mapRpcError(error.message) }
 
-  const { data: me } = await supabase.from('profiles').select('display_name').eq('id', user.id).single()
-  await sendPushToUsers([toUser], settlementRecordedPayload(me?.display_name ?? '成員', formatAmount(amount, currency)))
+  // Only an account receiver who isn't me has something to confirm.
+  const [receiver] = pendingRecipients([{ user_id: toUser }], user.id, await offlineIdsAmong(supabase, [toUser]))
+  if (receiver) {
+    const { data: me } = await supabase.from('profiles').select('display_name').eq('id', user.id).single()
+    await sendPushToUsers([receiver], settlementRecordedPayload(me?.display_name ?? '成員', formatAmount(amount, currency)))
+  }
 
   revalidatePath(`/trips/${tripId}`)
   revalidatePath(`/trips/${tripId}/balance`)

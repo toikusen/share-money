@@ -15,6 +15,11 @@ describe('pendingRecipients', () => {
   it('returns empty when only the creator splits', () => {
     expect(pendingRecipients([{ user_id: 'me' }], 'me')).toEqual([])
   })
+  it('excludes offline members (auto-approved, no device)', () => {
+    const splits = [{ user_id: 'me' }, { user_id: 'mom' }, { user_id: 'a' }]
+    expect(pendingRecipients(splits, 'me', ['mom'])).toEqual(['a'])
+    expect(pendingRecipients(splits, 'me', new Set(['mom', 'a']))).toEqual([])
+  })
 })
 
 describe('payload builders', () => {

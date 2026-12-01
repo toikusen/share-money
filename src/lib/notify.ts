@@ -2,9 +2,17 @@
 
 export type NotificationPayload = { title: string; body: string; url: string }
 
-/** Splitters who must approve = everyone in the splits except the creator. */
-export function pendingRecipients(splits: { user_id: string }[], creatorId: string): string[] {
-  return [...new Set(splits.map(s => s.user_id))].filter(id => id !== creatorId)
+/**
+ * Splitters who must approve = everyone in the splits except the creator and
+ * offline members (their splits are auto-approved and they have no device).
+ */
+export function pendingRecipients(
+  splits: { user_id: string }[],
+  creatorId: string,
+  offlineIds: Iterable<string> = [],
+): string[] {
+  const skip = new Set([creatorId, ...offlineIds])
+  return [...new Set(splits.map(s => s.user_id))].filter(id => !skip.has(id))
 }
 
 export function approvalNeededPayload(expenseTitle: string): NotificationPayload {

@@ -27,6 +27,30 @@ describe('calculateNetBalances', () => {
     const total = balances.reduce((sum, b) => sum + b.netTWD, 0)
     expect(total).toBeCloseTo(0, 5)
   })
+
+  it('treats an offline member placeholder id like any member (payer + settlement)', () => {
+    // SHARE-001b: 媽媽 is a placeholder profile uuid, not an account.
+    const mom = '9f1c2b7e-0000-4000-8000-00000000abcd'
+    const expenses = [
+      { id: 'e1', amount: 200, currency: 'TWD' as const, paid_by: 'me' },
+      { id: 'e2', amount: 90, currency: 'TWD' as const, paid_by: mom },
+      // 媽媽 pays me back 55: payer = mom, receiver split = me
+      { id: 's1', amount: 55, currency: 'TWD' as const, paid_by: mom },
+    ]
+    const splits = [
+      { expense_id: 'e1', user_id: 'me', amount: 100 },
+      { expense_id: 'e1', user_id: mom, amount: 100 },
+      { expense_id: 'e2', user_id: 'me', amount: 45 },
+      { expense_id: 'e2', user_id: mom, amount: 45 },
+    ]
+    const before = calculateNetBalances(expenses.slice(0, 2), splits, 1)
+    expect(before.find(b => b.userId === mom)!.netTWD).toBe(-55)
+    expect(before.find(b => b.userId === 'me')!.netTWD).toBe(55)
+
+    const after = calculateNetBalances(expenses, [...splits, { expense_id: 's1', user_id: 'me', amount: 55 }], 1)
+    expect(after.every(b => b.netTWD === 0)).toBe(true)
+    expect(minimizeTransfers(after)).toEqual([])
+  })
 })
 
 describe('calculateMemberStats', () => {
