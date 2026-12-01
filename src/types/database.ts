@@ -103,6 +103,8 @@ export type ActivityEvent =
   // name is a snapshot: the placeholder profile may be renamed or removed later
   | { action: 'member.added_offline' | 'member.removed_offline'; details: { offline_id: string; name: string } }
   | { action: 'member.renamed_offline'; details: { offline_id: string; old_name: string; name: string } }
+  // actor = the account that bound; merged = it was already a member (0025+)
+  | { action: 'member.bound'; details: { offline_name: string; user_id: string; merged: boolean } }
 
 export type ActivityAction = ActivityEvent['action']
 

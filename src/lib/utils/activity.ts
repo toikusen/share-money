@@ -52,6 +52,10 @@ export function formatActivityText(
       return `${actorName} 將「${event.details.old_name}」改名為「${event.details.name}」`
     case 'member.removed_offline':
       return `${actorName} 刪除了未綁定成員「${event.details.name}」`
+    case 'member.bound':
+      return event.details.merged
+        ? `${actorName} 合併了「${event.details.offline_name}」的帳目`
+        : `${actorName} 綁定為「${event.details.offline_name}」`
   }
 }
 

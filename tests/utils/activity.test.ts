@@ -189,5 +189,14 @@ describe('formatActivityText', () => {
         { action: 'member.removed_offline', details: { offline_id: 'o1', name: '媽媽' } }, '小明', nameOf,
       )).toBe('小明 刪除了未綁定成員「媽媽」')
     })
+
+    it('formats member.bound for a fresh bind and a merge', () => {
+      expect(formatActivityText(
+        { action: 'member.bound', details: { offline_name: '媽媽', user_id: 'u1', merged: false } }, '王小明', nameOf,
+      )).toBe('王小明 綁定為「媽媽」')
+      expect(formatActivityText(
+        { action: 'member.bound', details: { offline_name: '媽媽', user_id: 'u1', merged: true } }, '王小明', nameOf,
+      )).toBe('王小明 合併了「媽媽」的帳目')
+    })
   })
 })

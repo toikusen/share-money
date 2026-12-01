@@ -222,12 +222,13 @@ BEGIN
   IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: member.removed_offline log missing'; END IF;
 END $$;
 
--- 10. member_claims is RPC-only (RLS on, no policy): a row exists but the
---     authenticated role cannot see it.
+-- 10. member_claims is RPC-only (RLS on, no policy; 0025 also revokes the
+--     table grants): a row exists but the authenticated role cannot see it.
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM member_claims) THEN
     RAISE EXCEPTION 'FAIL: member_claims readable by authenticated';
   END IF;
+EXCEPTION WHEN insufficient_privilege THEN NULL;
 END $$;
 RESET ROLE;
 DO $$ BEGIN
