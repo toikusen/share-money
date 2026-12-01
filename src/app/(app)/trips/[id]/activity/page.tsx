@@ -8,6 +8,7 @@ import type { ActivityEvent } from '@/types/database'
 type ActivityRow = {
   id: string
   created_at: string
+  actor_id: string
   actor: { display_name: string } | null
 } & ActivityEvent
 
@@ -33,7 +34,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
       supabase.from('trip_members').select('user_id, profiles(id, display_name)').eq('trip_id', id),
       supabase
         .from('activity_logs')
-        .select('id, action, details, created_at, actor:profiles!actor_id(display_name)')
+        .select('id, action, details, created_at, actor_id, actor:profiles!actor_id(display_name)')
         .eq('trip_id', id)
         .order('created_at', { ascending: false })
         .limit(50),
@@ -94,7 +95,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
                 className={`absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full ring-4 ring-surface ${dotClass(row.action)}`}
               />
               <p className="text-sm text-ink">
-                {formatActivityText(row, row.actor?.display_name ?? '未知成員', nameOf)}
+                {formatActivityText(row, row.actor?.display_name ?? '未知成員', nameOf, row.actor_id)}
               </p>
               <p className="font-mono tabular-nums text-[11px] text-ink-4 mt-1">
                 {formatExpenseDateTime(row.created_at)}

@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { DailySpendChart } from '@/components/expenses/DailySpendChart'
-import { InviteCard } from '@/components/trips/InviteCard'
+import { TripMembers } from '@/components/trips/TripMembers'
 import { deleteTripAction, updateExchangeRateAction, fetchForeignRates } from '@/lib/actions/trips'
 import { TripCurrencyEditor } from '@/components/trips/TripCurrencyEditor'
 import type { ForeignCurrency } from '@/types/database'
@@ -12,12 +12,11 @@ import { DeleteTripButton } from '@/components/trips/DeleteTripButton'
 import { EditTripInfoButton } from '@/components/trips/EditTripInfoButton'
 import { calculateMemberStats } from '@/lib/utils/balance'
 import { isExpenseApproved } from '@/lib/utils/expenses'
-import { avatarBg, avatarFg, avatarChar } from '@/lib/utils/avatar'
 import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
 
-type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string }
+type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id: string | null }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -36,7 +35,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     supabase.from('trips').select('*').eq('id', id).single(),
     supabase
       .from('trip_members')
-      .select('user_id, profiles(id, display_name, avatar_url, created_at)')
+      .select('user_id, profiles(id, display_name, avatar_url, created_at, offline_trip_id)')
       .eq('trip_id', id),
     supabase
       .from('expenses')
@@ -171,23 +170,8 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
         />
       )}
 
-      {/* 成員 + 邀請 */}
-      <div className="flex items-center justify-between mt-3">
-        <div className="flex items-center" aria-label={`成員 ${members.length} 人`}>
-          {members.map(m => (
-            <span
-              key={m.id}
-              role="img"
-              aria-label={m.display_name}
-              className="h-7 w-7 rounded-full text-xs font-semibold flex items-center justify-center ring-2 ring-surface -ml-1.5 first:ml-0 select-none"
-              style={{ background: avatarBg(m.id), color: avatarFg(m.id) }}
-            >
-              {avatarChar(m.display_name)}
-            </span>
-          ))}
-        </div>
-        <InviteCard inviteUrl={inviteUrl} />
-      </div>
+      {/* 成員 + 邀請 / 手動新增 */}
+      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} canRemove={canDeleteTrip} />
 
       {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
           有費用後幣別鎖定，只改匯率。 */}

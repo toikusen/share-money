@@ -9,7 +9,7 @@ import { formatExpenseDate, formatExpenseDateTime, formatExpenseTime, groupByPai
 import { isExpenseApproved, isExpenseRejected, approvalProgress, myInvolvement } from '@/lib/utils/expenses'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
-type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string }
+type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id?: string | null }
 
 export type ExpenseDisplayRow = {
   id: string
@@ -62,6 +62,11 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
   )
 
   const memberName = (userId?: string) => members.find(m => m.id === userId)?.display_name ?? '成員'
+  const isOffline = (userId?: string) => !!members.find(m => m.id === userId)?.offline_trip_id
+  // A confirmed settlement is locked — unless a party is offline (one-sided record, must stay fixable).
+  const settlementLocked = (e: ExpenseDisplayRow) =>
+    e.kind === 'settlement' && isExpenseApproved(e.expense_splits)
+    && !isOffline(e.paid_by) && !isOffline(e.expense_splits[0]?.user_id)
   const settlementLabel = (e: ExpenseDisplayRow) => `還款給 ${memberName(e.expense_splits[0]?.user_id)}`
 
   // 「全部 / 與我相關」切換;小計只算消費(還款不屬於墊付/應攤語意)
@@ -211,7 +216,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
                 }}
               />
             )}
-            {!(expense.kind === 'settlement' && isExpenseApproved(expense.expense_splits)) && (
+            {!settlementLocked(expense) && (
             <form
               action={deleteExpenseAction.bind(null, expense.id, tripId) as unknown as (formData: FormData) => Promise<void>}
               className="flex items-center"

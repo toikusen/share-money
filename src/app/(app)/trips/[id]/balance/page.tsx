@@ -11,7 +11,7 @@ import { avatarBg, avatarFg, avatarChar, avatarHue } from '@/lib/utils/avatar'
 import type { Currency } from '@/types/database'
 import Link from 'next/link'
 
-type MemberProfile = { id: string; display_name: string }
+type MemberProfile = { id: string; display_name: string; offline_trip_id: string | null }
 type ExpenseRow = { id: string; amount: number; currency: Currency; paid_by: string; kind: 'expense' | 'settlement' }
 type SplitRow = { expense_id: string; user_id: string; amount: number }
 
@@ -25,7 +25,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     await Promise.all([
       getAuthUser(),
       supabase.from('trips').select('*').eq('id', id).single(),
-      supabase.from('trip_members').select('user_id, profiles(id, display_name)').eq('trip_id', id),
+      supabase.from('trip_members').select('user_id, profiles(id, display_name, offline_trip_id)').eq('trip_id', id),
       supabase
         .from('expenses')
         .select('id, amount, currency, paid_by, kind, expense_splits(expense_id, user_id, amount, approval_status)')
@@ -58,6 +58,9 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     }) ?? []
   )
   const nameOf = (userId: string) => profileMap.get(userId) ?? '未知成員'
+  const offlineIds = new Set(
+    memberships?.map(m => m.profiles as unknown as MemberProfile).filter(p => p.offline_trip_id).map(p => p.id) ?? []
+  )
 
   if (expensesError) {
     console.error('Failed to load expenses for balance', { tripId: id, error: expensesError })
@@ -225,6 +228,21 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
                               foreignCurrency={trip.foreign_currency}
                               exchangeRate={exchangeRate}
                               recipientAccount={accountOf.get(t.to) ?? null}
+                              autoApproved={offlineIds.has(t.to)}
+                            />
+                          )}
+                          {t.to === meId && offlineIds.has(t.from) && (
+                            <RecordSettlementButton
+                              tripId={id}
+                              toUserId={meId}
+                              toName={t.toName}
+                              fromUserId={t.from}
+                              fromName={t.fromName}
+                              suggestedTWD={t.amountTWD}
+                              foreignCurrency={trip.foreign_currency}
+                              exchangeRate={exchangeRate}
+                              recipientAccount={null}
+                              autoApproved
                             />
                           )}
                         </span>

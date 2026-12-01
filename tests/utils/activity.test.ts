@@ -145,6 +145,32 @@ describe('formatActivityText', () => {
 
   describe('offline member activity', () => {
     const nameOf = () => 'unused'
+    const names = (id: string) => ({ me: '小明', mom: '媽媽', bob: '小華' })[id] ?? '未知成員'
+
+    it('settlement.created names the offline payer when it is not the actor', () => {
+      expect(formatActivityText(
+        { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'me', from_user: 'mom' } },
+        '小明', names, 'me',
+      )).toBe('小明 記錄了 媽媽 還款 NT$500.00 給 小明')
+    })
+
+    it('settlement.created keeps the old sentence when the actor paid (or from_user is absent)', () => {
+      expect(formatActivityText(
+        { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'mom', from_user: 'me' } },
+        '小明', names, 'me',
+      )).toBe('小明 記錄了還款 NT$500.00 給 媽媽')
+      expect(formatActivityText(
+        { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'bob' } },
+        '小明', names, 'me',
+      )).toBe('小明 記錄了還款 NT$500.00 給 小華')
+    })
+
+    it('settlement.deleted names the offline payer', () => {
+      expect(formatActivityText(
+        { action: 'settlement.deleted', details: { title: '還款', amount: 500, currency: 'TWD', to_user: 'me', from_user: 'mom' } },
+        '小明', names, 'me',
+      )).toBe('小明 刪除了 媽媽 給 小明 的還款 NT$500.00')
+    })
 
     it('formats member.added_offline from the name snapshot', () => {
       expect(formatActivityText(

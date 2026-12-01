@@ -24,6 +24,11 @@ type Props = {
   foreignCurrency: Currency | null
   exchangeRate: number
   recipientAccount: RecipientAccount | null
+  /** 付款人不是我:未綁定成員還給我(toUserId = 我)。省略 = 我付款 */
+  fromUserId?: string
+  fromName?: string
+  /** 有一方是未綁定成員:不需對方確認,送出即計入 */
+  autoApproved?: boolean
 }
 
 /** 複製到剪貼簿的小按鈕,按下後短暫顯示「已複製」 */
@@ -54,7 +59,7 @@ function suggestedFor(currency: Currency, suggestedTWD: number, exchangeRate: nu
   return CURRENCIES[currency].decimals === 0 ? String(Math.round(raw)) : raw.toFixed(2)
 }
 
-export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount }: Props) {
+export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount, fromUserId, fromName, autoApproved = false }: Props) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -78,6 +83,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         amount: parseFloat(amount),
         currency,
         paidAt: new Date(paidAt).toISOString(),
+        fromUser: fromUserId,
       })
       if (res?.error) { setError(res.error); return }
       setOpen(false)
@@ -98,7 +104,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         }}
         className="shrink-0 rounded-full bg-accent/10 px-2.5 py-1 text-[11.5px] font-semibold text-accent hover:bg-accent/15 transition-colors"
       >
-        記錄還款
+        {fromUserId ? '記錄收款' : '記錄還款'}
       </button>
     )
   }
@@ -117,7 +123,9 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h2 id="settle-form-title" className="font-bold text-[17px]">還款給 {toName}</h2>
+          <h2 id="settle-form-title" className="font-bold text-[17px]">
+            {fromUserId ? `${fromName} 還款給你` : `還款給 ${toName}`}
+          </h2>
           <button
             type="button"
             onClick={() => setOpen(false)}
@@ -127,7 +135,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
           </button>
         </div>
 
-        {recipientAccount ? (
+        {autoApproved ? null : recipientAccount ? (
           <div className="bg-fill rounded-xl p-3.5 flex flex-col gap-2">
             <p className="text-xs font-medium text-ink-3">{toName} 的收款帳戶</p>
             <p className="text-sm text-ink">
@@ -184,7 +192,10 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         </div>
 
         <p className="text-xs text-ink-4">
-          建議金額 {formatAmount(suggestedTWD, 'TWD')},可改少(部分還款)。送出後待 {toName} 確認才計入結算。
+          建議金額 {formatAmount(suggestedTWD, 'TWD')},可改少(部分還款)。
+          {autoApproved
+            ? `${fromUserId ? fromName : toName} 是未綁定成員,送出後直接計入結算。`
+            : `送出後待 ${toName} 確認才計入結算。`}
         </p>
 
         {error && <p className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>}
