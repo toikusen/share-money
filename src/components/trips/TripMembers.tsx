@@ -29,6 +29,7 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const [isPending, startTransition] = useTransition()
 
   function copyInvite() {
@@ -45,6 +46,7 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
   function open(next: Dialog) {
     setMenuOpen(false)
     setError(null)
+    setConfirmRemove(false)
     setName(next?.kind === 'member' ? next.member.display_name : '')
     setDialog(next)
   }
@@ -186,15 +188,38 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
               {isPending ? '處理中…' : member ? '儲存名字' : '新增'}
             </button>
 
-            {member && canRemove && (
+            {member && canRemove && !confirmRemove && (
               <button
                 type="button"
                 disabled={isPending}
-                onClick={() => run(() => removeOfflineMemberAction(tripId, member.id, member.display_name))}
+                onClick={() => { setError(null); setConfirmRemove(true) }}
                 className="w-full rounded-xl text-sm font-semibold py-2.5 text-owe hover:bg-owe/5 transition-colors disabled:opacity-50"
               >
                 刪除這位成員
               </button>
+            )}
+            {member && canRemove && confirmRemove && (
+              <div role="group" aria-label="確認刪除" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
+                <p className="text-sm text-ink">確定要刪除「{member.display_name}」嗎？刪除後無法復原。</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => setConfirmRemove(false)}
+                    className="flex-1 rounded-lg text-sm font-medium py-2 text-ink-2 bg-white hover:bg-fill transition-colors disabled:opacity-50"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => run(() => removeOfflineMemberAction(tripId, member.id, member.display_name))}
+                    className="flex-1 rounded-lg text-sm font-semibold py-2 text-white bg-owe hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    {isPending ? '刪除中…' : '確定刪除'}
+                  </button>
+                </div>
+              </div>
             )}
           </form>
         </div>
