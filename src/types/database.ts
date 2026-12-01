@@ -13,6 +13,8 @@ export type Profile = {
   display_name: string
   avatar_url: string | null
   created_at: string
+  /** Non-null = offline member (name only, no account) of this trip. */
+  offline_trip_id?: string | null
 }
 
 export type Trip = {
@@ -94,9 +96,17 @@ export type ActivityEvent =
   | { action: 'expense.updated'; details: { title: string; old: ExpenseDiff; new: ExpenseDiff } }
   // approved/rejected = the actor's own split, not full-expense approval
   | { action: 'expense.approved' | 'expense.rejected'; details: { title: string; amount: number; currency: Currency } }
-  | { action: 'settlement.created'; details: { amount: number; currency: Currency; to_user: string } }
+  // from_user (0024+) = payer; differs from the actor when an offline member paid
+  | { action: 'settlement.created'; details: { amount: number; currency: Currency; to_user: string; from_user?: string } }
   | { action: 'settlement.confirmed' | 'settlement.rejected'; details: { amount: number; currency: Currency; from_user: string } }
-  | { action: 'settlement.deleted'; details: { title: string; amount: number; currency: Currency; to_user: string } }
+  | { action: 'settlement.deleted'; details: { title: string; amount: number; currency: Currency; to_user: string; from_user?: string } }
+  // name is a snapshot: the placeholder profile may be renamed or removed later
+  | { action: 'member.added_offline' | 'member.removed_offline'; details: { offline_id: string; name: string } }
+  | { action: 'member.renamed_offline'; details: { offline_id: string; old_name: string; name: string } }
+  // actor = the account that bound; merged = it was already a member (0025+)
+  | { action: 'member.bound'; details: { offline_name: string; user_id: string; merged: boolean } }
+  // actor = trip creator; user_id = the account that was removed (0026+)
+  | { action: 'member.unbound'; details: { offline_name: string; user_id: string } }
 
 export type ActivityAction = ActivityEvent['action']
 

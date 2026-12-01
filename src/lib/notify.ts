@@ -2,9 +2,17 @@
 
 export type NotificationPayload = { title: string; body: string; url: string }
 
-/** Splitters who must approve = everyone in the splits except the creator. */
-export function pendingRecipients(splits: { user_id: string }[], creatorId: string): string[] {
-  return [...new Set(splits.map(s => s.user_id))].filter(id => id !== creatorId)
+/**
+ * Splitters who must approve = everyone in the splits except the creator and
+ * offline members (their splits are auto-approved and they have no device).
+ */
+export function pendingRecipients(
+  splits: { user_id: string }[],
+  creatorId: string,
+  offlineIds: Iterable<string> = [],
+): string[] {
+  const skip = new Set([creatorId, ...offlineIds])
+  return [...new Set(splits.map(s => s.user_id))].filter(id => !skip.has(id))
 }
 
 export function approvalNeededPayload(expenseTitle: string): NotificationPayload {
@@ -21,4 +29,13 @@ export function approvedPayload(expenseTitle: string, tripId: string): Notificat
 
 export function settlementRecordedPayload(payerName: string, amountText: string): NotificationPayload {
   return { title: '有還款等你確認', body: `${payerName} 記錄了還款 ${amountText},請確認`, url: '/review' }
+}
+
+/** To the trip creator: someone took over an offline member through a claim link. */
+export function memberBoundPayload(userName: string, offlineName: string, merged: boolean, tripId: string): NotificationPayload {
+  return {
+    title: merged ? '成員帳目已合併' : '成員已綁定',
+    body: merged ? `${userName} 合併了「${offlineName}」的帳目` : `${userName} 已綁定為「${offlineName}」`,
+    url: `/trips/${tripId}`,
+  }
 }

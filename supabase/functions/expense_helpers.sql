@@ -114,10 +114,13 @@ BEGIN
   VALUES (p_trip_id, p_title, p_amount, p_currency, p_paid_by, p_paid_at, NULLIF(btrim(p_note), ''), auth.uid())
   RETURNING id INTO v_expense_id;
 
-  -- Creator's own split is auto-approved; everyone else's starts pending.
+  -- Creator's own split and offline members' splits (they can't log in to
+  -- review; the creator vouches, the log records who) are auto-approved.
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
   SELECT v_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric,
-         CASE WHEN (s->>'user_id')::uuid = auth.uid() THEN 'approved' ELSE 'pending' END
+         CASE WHEN (s->>'user_id')::uuid = auth.uid()
+                OR is_offline_member((s->>'user_id')::uuid) THEN 'approved'
+              ELSE 'pending' END
   FROM jsonb_array_elements(p_splits) s;
 
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
@@ -209,8 +212,6 @@ BEGIN
     v_old_diff := v_old_diff || jsonb_build_object('title', v_old.title);
     v_new_diff := v_new_diff || jsonb_build_object('title', p_title);
   END IF;
-  -- amount and currency travel together so the formatter can always render
-  -- the amount with its currency
   IF v_old.amount IS DISTINCT FROM p_amount OR v_old.currency IS DISTINCT FROM p_currency THEN
     v_old_diff := v_old_diff || jsonb_build_object('amount', v_old.amount, 'currency', v_old.currency);
     v_new_diff := v_new_diff || jsonb_build_object('amount', p_amount, 'currency', p_currency);
@@ -236,14 +237,16 @@ BEGIN
   SET title = p_title, amount = p_amount, currency = p_currency, paid_by = p_paid_by, paid_at = p_paid_at, note = v_note
   WHERE id = p_expense_id;
 
-  -- Editing resets approvals: rebuild splits as pending, creator's own approved.
+  -- Editing resets approvals: rebuild splits as pending, creator's own and
+  -- offline members' approved.
   DELETE FROM expense_splits WHERE expense_id = p_expense_id;
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
   SELECT p_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric,
-         CASE WHEN (s->>'user_id')::uuid = auth.uid() THEN 'approved' ELSE 'pending' END
+         CASE WHEN (s->>'user_id')::uuid = auth.uid()
+                OR is_offline_member((s->>'user_id')::uuid) THEN 'approved'
+              ELSE 'pending' END
   FROM jsonb_array_elements(p_splits) s;
 
-  -- No-op edits produce no log entry.
   IF v_old_diff != '{}'::jsonb THEN
     INSERT INTO activity_logs (trip_id, actor_id, action, details)
     VALUES (v_old.trip_id, auth.uid(), 'expense.updated',
@@ -299,20 +302,22 @@ BEGIN
   IF v_expense.created_by <> auth.uid() THEN RAISE EXCEPTION 'NOT_OWNER'; END IF;
 
   IF v_expense.kind = 'settlement' THEN
-    -- A confirmed settlement is immutable history: no delete after the
-    -- receiver approved it.
+    -- A settlement has exactly one split: the receiver.
+    SELECT user_id INTO v_to_user FROM expense_splits WHERE expense_id = p_expense_id LIMIT 1;
+
+    -- A settlement confirmed by an account receiver is immutable history.
+    -- With an offline party nobody else agreed to it, so it stays fixable.
     IF EXISTS (
       SELECT 1 FROM expense_splits
       WHERE expense_id = p_expense_id AND approval_status = 'approved'
-    ) THEN RAISE EXCEPTION 'SETTLEMENT_CONFIRMED'; END IF;
+    ) AND NOT is_offline_member(v_expense.paid_by) AND NOT is_offline_member(v_to_user)
+    THEN RAISE EXCEPTION 'SETTLEMENT_CONFIRMED'; END IF;
 
-    -- A settlement has exactly one split: the receiver. Fetch before delete
-    -- so the log can say who the money was going to.
-    SELECT user_id INTO v_to_user FROM expense_splits WHERE expense_id = p_expense_id LIMIT 1;
     INSERT INTO activity_logs (trip_id, actor_id, action, details)
     VALUES (v_expense.trip_id, auth.uid(), 'settlement.deleted',
             jsonb_build_object('title', v_expense.title, 'amount', v_expense.amount,
-                               'currency', v_expense.currency, 'to_user', v_to_user));
+                               'currency', v_expense.currency, 'to_user', v_to_user,
+                               'from_user', v_expense.paid_by));
   ELSE
     INSERT INTO activity_logs (trip_id, actor_id, action, details)
     VALUES (v_expense.trip_id, auth.uid(), 'expense.deleted',
@@ -322,7 +327,6 @@ BEGIN
   DELETE FROM expenses WHERE id = p_expense_id;
 END;
 $$;
-
 REVOKE EXECUTE ON FUNCTION delete_expense(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION delete_expense(uuid) TO authenticated;
 
@@ -450,19 +454,22 @@ $$;
 REVOKE EXECUTE ON FUNCTION approve_all_pending() FROM public, anon;
 GRANT  EXECUTE ON FUNCTION approve_all_pending() TO authenticated;
 
--- create_settlement (kept in sync with supabase/migrations/0015_settlements.sql)
+-- create_settlement (0024: p_from_user for offline payers)
+DROP FUNCTION IF EXISTS create_settlement(uuid, uuid, numeric, text, timestamptz);
 CREATE OR REPLACE FUNCTION create_settlement(
-  p_trip_id  uuid,
-  p_to_user  uuid,
-  p_amount   numeric,
-  p_currency text,
-  p_paid_at  timestamptz
+  p_trip_id   uuid,
+  p_to_user   uuid,
+  p_amount    numeric,
+  p_currency  text,
+  p_paid_at   timestamptz,
+  p_from_user uuid DEFAULT NULL
 ) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
   v_expense_id uuid;
   v_foreign    text;
+  v_from       uuid := coalesce(p_from_user, auth.uid());
 BEGIN
   IF p_paid_at IS NULL THEN
     RAISE EXCEPTION 'PAID_AT_REQUIRED';
@@ -474,7 +481,7 @@ BEGIN
     RAISE EXCEPTION 'INVALID_AMOUNT';
   END IF;
 
-  IF p_to_user = auth.uid() THEN
+  IF p_to_user = v_from THEN
     RAISE EXCEPTION 'SETTLE_SELF';
   END IF;
 
@@ -483,6 +490,18 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = p_to_user) THEN
     RAISE EXCEPTION 'SPLIT_USER_NOT_MEMBER';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = v_from) THEN
+    RAISE EXCEPTION 'PAID_BY_NOT_MEMBER';
+  END IF;
+
+  IF is_offline_member(v_from) AND is_offline_member(p_to_user) THEN
+    RAISE EXCEPTION 'SETTLE_OFFLINE_BOTH';
+  END IF;
+  -- Someone else's account can't be made to "pay": only an offline payer may
+  -- be recorded on their behalf, and only towards the caller.
+  IF v_from <> auth.uid() AND (NOT is_offline_member(v_from) OR p_to_user <> auth.uid()) THEN
+    RAISE EXCEPTION 'SETTLE_NOT_PARTY';
   END IF;
 
   SELECT foreign_currency INTO v_foreign FROM trips WHERE id = p_trip_id;
@@ -494,19 +513,432 @@ BEGIN
   END IF;
 
   INSERT INTO expenses (trip_id, title, amount, currency, paid_by, paid_at, created_by, kind)
-  VALUES (p_trip_id, '還款', p_amount, p_currency, auth.uid(), p_paid_at, auth.uid(), 'settlement')
+  VALUES (p_trip_id, '還款', p_amount, p_currency, v_from, p_paid_at, auth.uid(), 'settlement')
   RETURNING id INTO v_expense_id;
 
-  -- The receiver must confirm before the settlement counts toward balances.
+  -- An account receiver must confirm before the settlement counts.
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
-  VALUES (v_expense_id, p_to_user, p_amount, 'pending');
+  VALUES (v_expense_id, p_to_user, p_amount,
+          CASE WHEN p_to_user = auth.uid() OR is_offline_member(p_to_user)
+               THEN 'approved' ELSE 'pending' END);
 
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
   VALUES (p_trip_id, auth.uid(), 'settlement.created',
-          jsonb_build_object('amount', p_amount, 'currency', p_currency, 'to_user', p_to_user));
+          jsonb_build_object('amount', p_amount, 'currency', p_currency,
+                             'to_user', p_to_user, 'from_user', v_from));
 
   RETURN v_expense_id;
 END;
 $$;
-REVOKE EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz) FROM public, anon;
-GRANT  EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz) TO authenticated;
+REVOKE EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz, uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz, uuid) TO authenticated;
+
+-- ============================================================
+-- Offline members (0023, SHARE-001a)
+-- is_offline_member
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION is_offline_member(p_user_id uuid)
+RETURNS boolean LANGUAGE sql STABLE
+SET search_path = public
+AS $$
+  SELECT EXISTS (SELECT 1 FROM profiles WHERE id = p_user_id AND offline_trip_id IS NOT NULL);
+$$;
+REVOKE EXECUTE ON FUNCTION is_offline_member(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION is_offline_member(uuid) TO authenticated;
+
+-- ============================================================
+-- Shared name check for add / rename. Caller holds the trip row lock.
+-- Returns the trimmed name; raises INVALID_NAME / DUPLICATE_NAME.
+-- p_except: the member being renamed (its own current name is not a clash).
+-- Known gap (by design): a real user renaming themselves later can still clash.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION offline_member_name(p_trip_id uuid, p_name text, p_except uuid)
+RETURNS text LANGUAGE plpgsql STABLE
+SET search_path = public
+AS $$
+DECLARE v_name text := btrim(coalesce(p_name, ''));
+BEGIN
+  IF char_length(v_name) NOT BETWEEN 1 AND 20 THEN RAISE EXCEPTION 'INVALID_NAME'; END IF;
+  IF EXISTS (
+    SELECT 1 FROM trip_members tm JOIN profiles p ON p.id = tm.user_id
+    WHERE tm.trip_id = p_trip_id
+      AND p.id IS DISTINCT FROM p_except
+      AND lower(btrim(p.display_name)) = lower(v_name)
+  ) THEN RAISE EXCEPTION 'DUPLICATE_NAME'; END IF;
+  RETURN v_name;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION offline_member_name(uuid, text, uuid) FROM public, anon, authenticated;
+
+-- ============================================================
+-- add_offline_member — any trip member (owner decision 8-1).
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION add_offline_member(p_trip_id uuid, p_name text)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_name text;
+  v_id   uuid := gen_random_uuid();
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+
+  -- Serialize adds/renames per trip so the duplicate and cap checks can't race.
+  PERFORM 1 FROM trips WHERE id = p_trip_id FOR UPDATE;
+
+  v_name := offline_member_name(p_trip_id, p_name, NULL);
+
+  IF (SELECT count(*) FROM profiles WHERE offline_trip_id = p_trip_id) >= 20 THEN
+    RAISE EXCEPTION 'TOO_MANY_OFFLINE';
+  END IF;
+
+  INSERT INTO profiles (id, display_name, offline_trip_id) VALUES (v_id, v_name, p_trip_id);
+  INSERT INTO trip_members (trip_id, user_id) VALUES (p_trip_id, v_id);
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (p_trip_id, auth.uid(), 'member.added_offline',
+          jsonb_build_object('offline_id', v_id, 'name', v_name));
+
+  RETURN v_id;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION add_offline_member(uuid, text) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION add_offline_member(uuid, text) TO authenticated;
+
+-- ============================================================
+-- rename_offline_member — any trip member.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION rename_offline_member(p_offline_id uuid, p_name text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_trip_id  uuid;
+  v_old_name text;
+  v_name     text;
+BEGIN
+  SELECT offline_trip_id, display_name INTO v_trip_id, v_old_name
+  FROM profiles WHERE id = p_offline_id;
+  -- Same answer for "no such member" and "not your trip": don't leak existence.
+  IF v_trip_id IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+
+  PERFORM 1 FROM trips WHERE id = v_trip_id FOR UPDATE;
+
+  v_name := offline_member_name(v_trip_id, p_name, p_offline_id);
+  IF v_name = v_old_name THEN RETURN; END IF;
+
+  UPDATE profiles SET display_name = v_name WHERE id = p_offline_id;
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (v_trip_id, auth.uid(), 'member.renamed_offline',
+          jsonb_build_object('offline_id', p_offline_id, 'old_name', v_old_name, 'name', v_name));
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION rename_offline_member(uuid, text) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION rename_offline_member(uuid, text) TO authenticated;
+
+-- ============================================================
+-- remove_offline_member — trip creator only; refused while any expense
+-- (paid_by or split) references the member, so balances never shift silently.
+-- Error carries the count: 'MEMBER_HAS_EXPENSES:<n>'.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION remove_offline_member(p_offline_id uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_trip_id uuid;
+  v_name    text;
+  v_count   int;
+BEGIN
+  SELECT offline_trip_id, display_name INTO v_trip_id, v_name
+  FROM profiles WHERE id = p_offline_id FOR UPDATE;
+  IF v_trip_id IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM trips WHERE id = v_trip_id AND created_by = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_OWNER';
+  END IF;
+
+  SELECT count(*) INTO v_count FROM expenses e
+  WHERE e.trip_id = v_trip_id
+    AND (e.paid_by = p_offline_id
+         OR EXISTS (SELECT 1 FROM expense_splits s WHERE s.expense_id = e.id AND s.user_id = p_offline_id));
+  IF v_count > 0 THEN RAISE EXCEPTION 'MEMBER_HAS_EXPENSES:%', v_count; END IF;
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (v_trip_id, auth.uid(), 'member.removed_offline',
+          jsonb_build_object('offline_id', p_offline_id, 'name', v_name));
+
+  DELETE FROM trip_members WHERE trip_id = v_trip_id AND user_id = p_offline_id;
+  DELETE FROM profiles WHERE id = p_offline_id;  -- member_claims cascades
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION remove_offline_member(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION remove_offline_member(uuid) TO authenticated;
+
+-- ---- SHARE-001d (0025): claim links / binding ----
+REVOKE ALL ON member_claims, member_bindings FROM public, anon, authenticated;
+
+-- ============================================================
+-- create_member_claim — trip creator only (owner decision 8-2).
+-- Re-issuing replaces the token, so the previous link dies.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION create_member_claim(p_offline_id uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_trip_id uuid;
+  v_token   uuid := gen_random_uuid();
+BEGIN
+  SELECT offline_trip_id INTO v_trip_id FROM profiles WHERE id = p_offline_id;
+  -- Same answer for "no such member" and "not your trip": don't leak existence.
+  IF v_trip_id IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM trips WHERE id = v_trip_id AND created_by = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_OWNER';
+  END IF;
+
+  INSERT INTO member_claims (offline_id, token, created_by, expires_at)
+  VALUES (p_offline_id, v_token, auth.uid(), now() + interval '7 days')  -- owner decision 8-4
+  ON CONFLICT (offline_id) DO UPDATE
+    SET token = EXCLUDED.token, created_by = EXCLUDED.created_by, expires_at = EXCLUDED.expires_at;
+
+  RETURN v_token;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION create_member_claim(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION create_member_claim(uuid) TO authenticated;
+
+-- ============================================================
+-- peek_member_claim — read-only preview for /claim/[token].
+-- Never returns the trip id or any ledger content: only the trip name,
+-- the member name, how many expenses move, and the caller's current
+-- name in the trip (NULL = not a member yet → join; else → merge).
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION peek_member_claim(p_token uuid)
+RETURNS TABLE (trip_name text, member_name text, expense_count int, current_name text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_offline uuid;
+  v_trip_id uuid;
+BEGIN
+  SELECT c.offline_id, p.offline_trip_id INTO v_offline, v_trip_id
+  FROM member_claims c JOIN profiles p ON p.id = c.offline_id
+  WHERE c.token = p_token AND c.expires_at > now();
+  IF v_trip_id IS NULL THEN RAISE EXCEPTION 'INVALID_CLAIM'; END IF;
+
+  RETURN QUERY
+  SELECT t.name,
+         (SELECT display_name FROM profiles WHERE id = v_offline),
+         (SELECT count(*)::int FROM expenses e
+          WHERE e.trip_id = v_trip_id
+            AND (e.paid_by = v_offline
+                 OR EXISTS (SELECT 1 FROM expense_splits s WHERE s.expense_id = e.id AND s.user_id = v_offline))),
+         (SELECT p.display_name FROM trip_members tm JOIN profiles p ON p.id = tm.user_id
+          WHERE tm.trip_id = v_trip_id AND tm.user_id = auth.uid())
+  FROM trips t WHERE t.id = v_trip_id;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION peek_member_claim(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION peek_member_claim(uuid) TO authenticated;
+
+-- ============================================================
+-- claim_offline_member — design 4.3, one transaction.
+-- Rewrites every reference to the placeholder id inside its trip to the
+-- caller. Approval states are kept (owner decision 8-5). Merged self-
+-- settlements are left as-is (8-8): they net to 0.
+-- ponytail: an expense created concurrently with a bind could still land on
+-- the placeholder id after the rewrite (create_expense_with_splits doesn't
+-- lock the trip); lock trips in those RPCs if that ever shows up.
+-- unbind_member has the same race in reverse (a row landing on the account
+-- id after it left); if it happens, re-saving the expense via 「編輯費用」 fixes it.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION claim_offline_member(p_token uuid)
+RETURNS TABLE (trip_id uuid, offline_name text, merged boolean)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user    uuid := auth.uid();
+  v_offline uuid;
+  v_trip_id uuid;
+  v_name    text;
+  v_merged  boolean;
+BEGIN
+  IF v_user IS NULL THEN RAISE EXCEPTION 'NOT_AUTHENTICATED'; END IF;
+
+  -- 1. token: one-time, unexpired; FOR UPDATE makes a second concurrent
+  --    claimer wait, then find the row gone → INVALID_CLAIM.
+  SELECT c.offline_id INTO v_offline FROM member_claims c
+  WHERE c.token = p_token AND c.expires_at > now() FOR UPDATE;
+  IF v_offline IS NULL THEN RAISE EXCEPTION 'INVALID_CLAIM'; END IF;
+
+  -- 2. placeholder still offline and still in its trip
+  SELECT p.offline_trip_id, p.display_name INTO v_trip_id, v_name
+  FROM profiles p WHERE p.id = v_offline FOR UPDATE;
+  IF v_trip_id IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = v_trip_id AND tm.user_id = v_offline) THEN
+    RAISE EXCEPTION 'ALREADY_BOUND';
+  END IF;
+
+  -- 3. caller is a live account (placeholders can't sign in, but don't rely on it)
+  IF NOT EXISTS (SELECT 1 FROM profiles p
+                 WHERE p.id = v_user AND p.deleted_at IS NULL AND p.offline_trip_id IS NULL) THEN
+    RAISE EXCEPTION 'INVALID_ACCOUNT';
+  END IF;
+
+  -- 4. one account binds at most one member per trip
+  IF EXISTS (SELECT 1 FROM member_bindings b WHERE b.trip_id = v_trip_id AND b.user_id = v_user) THEN
+    RAISE EXCEPTION 'ALREADY_BOUND_ANOTHER';
+  END IF;
+
+  -- 5.
+  v_merged := EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = v_trip_id AND tm.user_id = v_user);
+
+  -- 6. rewrite references, this trip only
+  UPDATE expenses e SET paid_by = v_user WHERE e.trip_id = v_trip_id AND e.paid_by = v_offline;
+
+  -- merge: fold the placeholder's share into the caller's row on the same
+  -- expense (caller's approval state wins), then drop the placeholder row
+  UPDATE expense_splits u SET amount = u.amount + o.amount
+  FROM expense_splits o JOIN expenses e ON e.id = o.expense_id
+  WHERE e.trip_id = v_trip_id AND o.user_id = v_offline
+    AND u.expense_id = o.expense_id AND u.user_id = v_user;
+  DELETE FROM expense_splits o USING expenses e
+  WHERE e.id = o.expense_id AND e.trip_id = v_trip_id AND o.user_id = v_offline
+    AND EXISTS (SELECT 1 FROM expense_splits u WHERE u.expense_id = o.expense_id AND u.user_id = v_user);
+  UPDATE expense_splits o SET user_id = v_user FROM expenses e
+  WHERE e.id = o.expense_id AND e.trip_id = v_trip_id AND o.user_id = v_offline;
+
+  -- ponytail: uuids can't collide with other text, so a plain text replace
+  -- covers every details key (to_user, from_user, paid_by, splits[].user_id…)
+  UPDATE activity_logs a SET details = replace(a.details::text, v_offline::text, v_user::text)::jsonb
+  WHERE a.trip_id = v_trip_id AND a.details::text LIKE '%' || v_offline::text || '%'
+    AND a.action NOT IN ('member.bound', 'member.unbound');
+
+  IF NOT v_merged THEN
+    INSERT INTO trip_members (trip_id, user_id) VALUES (v_trip_id, v_user);
+  END IF;
+  DELETE FROM trip_members tm WHERE tm.trip_id = v_trip_id AND tm.user_id = v_offline;
+
+  -- 7.
+  INSERT INTO member_bindings (trip_id, offline_id, user_id, offline_name, merged_existing)
+  VALUES (v_trip_id, v_offline, v_user, v_name, v_merged);
+  DELETE FROM member_claims c WHERE c.offline_id = v_offline;
+
+  -- 8. keep the row (unbind restores the same id); clearing the flag also
+  --    ends offline auto-approval for it
+  UPDATE profiles p SET offline_trip_id = NULL WHERE p.id = v_offline;
+
+  -- 9.
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (v_trip_id, v_user, 'member.bound',
+          jsonb_build_object('offline_name', v_name, 'user_id', v_user, 'merged', v_merged));
+
+  RETURN QUERY SELECT v_trip_id, v_name, v_merged;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION claim_offline_member(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION claim_offline_member(uuid) TO authenticated;
+
+-- ---- SHARE-001f (0026): unbind ----
+CREATE OR REPLACE FUNCTION trip_member_bindings(p_trip_id uuid)
+RETURNS TABLE (user_id uuid, offline_name text, merged boolean)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM trips t WHERE t.id = p_trip_id AND t.created_by = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_OWNER';
+  END IF;
+  RETURN QUERY SELECT b.user_id, b.offline_name, b.merged_existing
+  FROM member_bindings b WHERE b.trip_id = p_trip_id;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION trip_member_bindings(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION trip_member_bindings(uuid) TO authenticated;
+
+-- ============================================================
+-- unbind_member
+-- Moves every reference the account holds in this trip back to the
+-- placeholder id. Expenses the account created are handed to the trip
+-- creator: update_expense_with_splits / delete_expense / expenses_delete
+-- only check created_by, not membership, so leaving them would let the
+-- removed account keep editing. Its pending splits become 'approved': the
+-- placeholder can't review, so they would otherwise be stuck forever (same
+-- rule as 001b / 8-6: offline splits are auto-approved). Rejected splits stay
+-- rejected: that dispute is real history, and the creator fixes it by editing
+-- (or, for a settlement, deleting — allowed with an offline party).
+-- activity_logs.actor_id is history and is left alone.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION unbind_member(p_trip_id uuid, p_user_id uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_owner uuid;
+  v_b     member_bindings%ROWTYPE;
+BEGIN
+  SELECT t.created_by INTO v_owner FROM trips t WHERE t.id = p_trip_id FOR UPDATE;
+  IF v_owner IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+  IF v_owner <> auth.uid() THEN RAISE EXCEPTION 'NOT_OWNER'; END IF;
+
+  SELECT * INTO v_b FROM member_bindings b
+  WHERE b.trip_id = p_trip_id AND b.user_id = p_user_id FOR UPDATE;
+  IF v_b.user_id IS NULL THEN RAISE EXCEPTION 'NOT_BOUND'; END IF;
+  -- The creator is always a member before any bind, so their own binding is
+  -- always a merge; this also keeps the creator from unbinding themselves.
+  IF v_b.merged_existing THEN RAISE EXCEPTION 'MERGED_BINDING'; END IF;
+
+  UPDATE expenses e SET paid_by = v_b.offline_id
+  WHERE e.trip_id = p_trip_id AND e.paid_by = p_user_id;
+  UPDATE expenses e SET created_by = v_owner
+  WHERE e.trip_id = p_trip_id AND e.created_by = p_user_id;
+  UPDATE expense_splits s SET user_id = v_b.offline_id,
+    approval_status = CASE WHEN s.approval_status = 'rejected' THEN 'rejected' ELSE 'approved' END
+  FROM expenses e
+  WHERE e.id = s.expense_id AND e.trip_id = p_trip_id AND s.user_id = p_user_id;
+
+  UPDATE activity_logs a SET details = replace(a.details::text, p_user_id::text, v_b.offline_id::text)::jsonb
+  WHERE a.trip_id = p_trip_id AND a.details::text LIKE '%' || p_user_id::text || '%'
+    AND a.action NOT IN ('member.bound', 'member.unbound');
+
+  -- display_name can't drift while bound (rename needs the offline flag,
+  -- profiles_update needs auth.uid() = id); restoring it is belt and braces.
+  UPDATE profiles p SET offline_trip_id = p_trip_id, display_name = v_b.offline_name
+  WHERE p.id = v_b.offline_id;
+  INSERT INTO trip_members (trip_id, user_id) VALUES (p_trip_id, v_b.offline_id);
+  DELETE FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = p_user_id;
+  DELETE FROM member_bindings b WHERE b.trip_id = p_trip_id AND b.user_id = p_user_id;
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (p_trip_id, auth.uid(), 'member.unbound',
+          jsonb_build_object('offline_name', v_b.offline_name, 'user_id', p_user_id));
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION unbind_member(uuid, uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION unbind_member(uuid, uuid) TO authenticated;

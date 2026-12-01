@@ -1,0 +1,331 @@
+'use client'
+
+import { useRef, useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
+import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction, unbindMemberAction } from '@/lib/actions/members'
+import { avatarBg, avatarFg, avatarChar } from '@/lib/utils/avatar'
+
+type Member = { id: string; display_name: string; offline_trip_id?: string | null }
+type Binding = { user_id: string; offline_name: string; merged: boolean }
+
+type Props = {
+  tripId: string
+  members: Member[]
+  inviteUrl: string
+  /** 建立者才能刪除未綁定成員、產生專屬綁定連結(後端也會擋) */
+  isOwner: boolean
+  /** 建立者才拿得到(trip_member_bindings) */
+  bindings: Binding[]
+}
+
+const inputClass =
+  'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
+
+type Dialog = { kind: 'add' } | { kind: 'member'; member: Member } | { kind: 'bound'; member: Member; binding: Binding } | null
+
+/** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 手動新增未綁定成員)+ 未綁定成員小卡 */
+export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: Props) {
+  const router = useRouter()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [claim, setClaim] = useState<{ url: string; copied: boolean } | null>(null)
+  const [isPending, startTransition] = useTransition()
+
+  function copyInvite() {
+    setMenuOpen(false)
+    navigator.clipboard.writeText(inviteUrl)
+      .then(() => setCopyState('copied'))
+      .catch(() => setCopyState('error'))
+      .finally(() => {
+        if (resetTimer.current) clearTimeout(resetTimer.current)
+        resetTimer.current = setTimeout(() => setCopyState('idle'), 2000)
+      })
+  }
+
+  function open(next: Dialog) {
+    setMenuOpen(false)
+    setError(null)
+    setConfirmRemove(false)
+    setClaim(null)
+    setName(next?.kind === 'member' ? next.member.display_name : '')
+    setDialog(next)
+  }
+
+  function run(action: () => Promise<{ error?: string; success?: boolean }>) {
+    setError(null)
+    startTransition(async () => {
+      const res = await action()
+      if (res.error) { setError(res.error); return }
+      setDialog(null)
+      router.refresh()
+    })
+  }
+
+  function issueClaim(offlineId: string) {
+    setError(null)
+    startTransition(async () => {
+      const res = await createMemberClaimAction(offlineId)
+      if ('error' in res) { setError(res.error ?? null); return }
+      const copied = await navigator.clipboard.writeText(res.url).then(() => true, () => false)
+      setClaim({ url: res.url, copied })
+    })
+  }
+
+  const member = dialog?.kind === 'member' ? dialog.member : null
+
+  return (
+    <div className="flex items-center justify-between mt-3">
+      <div className="flex items-center" aria-label={`成員 ${members.length} 人`}>
+        {members.map(m => {
+          const offline = !!m.offline_trip_id
+          const face = (
+            <span
+              className={`h-7 w-7 rounded-full text-xs font-semibold flex items-center justify-center ring-2 ring-surface select-none ${
+                offline ? 'outline-[1.5px] outline-dashed outline-ink-3 -outline-offset-[1.5px]' : ''
+              }`}
+              style={{ background: avatarBg(m.id), color: avatarFg(m.id) }}
+            >
+              {avatarChar(m.display_name)}
+            </span>
+          )
+          const binding = bindings.find(b => b.user_id === m.id)
+          return offline || binding ? (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
+              aria-label={offline ? `${m.display_name}（未綁定）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
+              className="-ml-1.5 first:ml-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {face}
+            </button>
+          ) : (
+            <span key={m.id} role="img" aria-label={m.display_name} className="-ml-1.5 first:ml-0">
+              {face}
+            </span>
+          )
+        })}
+      </div>
+
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          onClick={() => setMenuOpen(o => !o)}
+          aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          className={`rounded-full border border-dashed px-3 py-2.5 min-h-[40px] inline-flex items-center text-xs font-medium transition-colors ${
+            copyState === 'copied'
+              ? 'border-gain/40 text-gain'
+              : copyState === 'error'
+                ? 'border-owe/40 text-owe'
+                : 'border-edge text-ink-2 hover:border-ink-4 hover:text-ink'
+          }`}
+        >
+          {copyState === 'copied' ? '✓ 已複製邀請連結' : copyState === 'error' ? '複製失敗' : '＋ 成員'}
+        </button>
+        {menuOpen && (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+            <div role="menu" className="absolute right-0 mt-1.5 z-50 w-56 bg-white rounded-xl shadow-card-hover py-1.5">
+              <button role="menuitem" type="button" onClick={copyInvite}
+                className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
+                <span className="block text-[13.5px] text-ink">複製邀請連結</span>
+                <span className="block text-[11.5px] text-ink-4">對方用自己的帳號加入</span>
+              </button>
+              <button role="menuitem" type="button" onClick={() => open({ kind: 'add' })}
+                className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
+                <span className="block text-[13.5px] text-ink">手動新增成員</span>
+                <span className="block text-[11.5px] text-ink-4">沒有帳號的人，例如長輩</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {dialog?.kind === 'bound' && (
+        <div
+          className="fixed inset-0 bg-ink/40 flex items-end sm:items-center justify-center z-50 sm:p-4"
+          onClick={() => setDialog(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bound-dialog-title"
+            className="bg-white text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="bound-dialog-title" className="font-bold text-[17px]">{dialog.member.display_name}</h2>
+              <button type="button" onClick={() => setDialog(null)}
+                className="text-[13px] text-ink-4 hover:text-ink-2 p-1 transition-colors">
+                關閉
+              </button>
+            </div>
+            <p className="text-sm text-ink-2">
+              {dialog.binding.merged
+                ? `已把「${dialog.binding.offline_name}」的帳目合併到這個帳號。`
+                : `這個帳號是透過專屬連結綁定為「${dialog.binding.offline_name}」。`}
+            </p>
+            {dialog.binding.merged ? (
+              <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5">這次綁定是合併，無法自動解除。</p>
+            ) : !confirmRemove ? (
+              <button
+                type="button"
+                onClick={() => { setError(null); setConfirmRemove(true) }}
+                className="w-full rounded-xl text-sm font-semibold py-2.5 text-owe hover:bg-owe/5 transition-colors"
+              >
+                解除綁定
+              </button>
+            ) : (
+              <div role="group" aria-label="確認解除綁定" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
+                <p className="text-sm text-ink">
+                  解除後，帳目會回到未綁定成員「{dialog.binding.offline_name}」，{dialog.member.display_name} 會被移出帳本，他建立的費用改由你管理。
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => setConfirmRemove(false)}
+                    className="flex-1 rounded-lg text-sm font-medium py-2 text-ink-2 bg-white hover:bg-fill transition-colors disabled:opacity-50"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => run(() => unbindMemberAction(tripId, dialog.member.id))}
+                    className="flex-1 rounded-lg text-sm font-semibold py-2 text-white bg-owe hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    {isPending ? '處理中…' : '確定解除'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {error && <p role="alert" className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>}
+          </div>
+        </div>
+      )}
+
+      {dialog && dialog.kind !== 'bound' && (
+        <div
+          className="fixed inset-0 bg-ink/40 flex items-end sm:items-center justify-center z-50 sm:p-4"
+          onClick={() => setDialog(null)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="member-dialog-title"
+            className="bg-white text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4"
+            onClick={e => e.stopPropagation()}
+            onSubmit={e => {
+              e.preventDefault()
+              run(() => member
+                ? renameOfflineMemberAction(tripId, member.id, name)
+                : addOfflineMemberAction(tripId, name))
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="member-dialog-title" className="font-bold text-[17px]">
+                {member ? member.display_name : '手動新增成員'}
+                {member && <span className="ml-2 align-middle text-[11px] font-medium text-ink-3 border border-dashed border-ink-4 rounded-full px-2 py-0.5">未綁定</span>}
+              </h2>
+              <button type="button" onClick={() => setDialog(null)}
+                className="text-[13px] text-ink-4 hover:text-ink-2 p-1 transition-colors">
+                取消
+              </button>
+            </div>
+
+            <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5">
+              未綁定成員沒有帳號，不用登入。分攤給他的費用會直接計入結算，由記帳的人負責，紀錄頁會留下是誰記的。
+            </p>
+
+            <div>
+              <label htmlFor="member-name" className="block text-xs font-medium text-ink-3 mb-1.5">名字</label>
+              <input
+                id="member-name"
+                value={name}
+                onChange={e => setName(e.target.value)}
+                maxLength={20}
+                required
+                autoFocus
+                placeholder="例如：媽媽"
+                className={inputClass}
+              />
+            </div>
+
+            {error && <p role="alert" className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>}
+
+            <button
+              type="submit"
+              disabled={isPending || !name.trim() || (!!member && name.trim() === member.display_name)}
+              className="w-full rounded-xl bg-accent text-white text-sm font-semibold py-3 hover:bg-accent-deep transition-colors disabled:opacity-50"
+            >
+              {isPending ? '處理中…' : member ? '儲存名字' : '新增'}
+            </button>
+
+            {member && isOwner && (
+              <div className="border-t border-edge pt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => issueClaim(member.id)}
+                  className="w-full rounded-xl text-sm font-semibold py-2.5 text-accent bg-accent/10 hover:bg-accent/15 transition-colors disabled:opacity-50"
+                >
+                  {claim ? '重新產生專屬綁定連結' : '產生專屬綁定連結'}
+                </button>
+                {claim ? (
+                  <div className="text-xs text-ink-3 bg-fill rounded-xl px-3.5 py-2.5 flex flex-col gap-1">
+                    <span className="font-medium text-ink-2">{claim.copied ? '✓ 已複製，傳給本人或幫他操作的家人' : '請手動複製這條連結'}</span>
+                    <input readOnly value={claim.url} aria-label="專屬綁定連結" onFocus={e => e.currentTarget.select()}
+                      className="w-full bg-white rounded-md px-2 py-1.5 text-[11.5px] text-ink-2 font-mono" />
+                    <span>7 天內有效，只能用一次；重新產生後舊連結會失效。</span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。</p>
+                )}
+              </div>
+            )}
+            {member && isOwner && !confirmRemove && (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => { setError(null); setConfirmRemove(true) }}
+                className="w-full rounded-xl text-sm font-semibold py-2.5 text-owe hover:bg-owe/5 transition-colors disabled:opacity-50"
+              >
+                刪除這位成員
+              </button>
+            )}
+            {member && isOwner && confirmRemove && (
+              <div role="group" aria-label="確認刪除" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
+                <p className="text-sm text-ink">確定要刪除「{member.display_name}」嗎？刪除後無法復原。</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => setConfirmRemove(false)}
+                    className="flex-1 rounded-lg text-sm font-medium py-2 text-ink-2 bg-white hover:bg-fill transition-colors disabled:opacity-50"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => run(() => removeOfflineMemberAction(tripId, member.id, member.display_name))}
+                    className="flex-1 rounded-lg text-sm font-semibold py-2 text-white bg-owe hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    {isPending ? '刪除中…' : '確定刪除'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}

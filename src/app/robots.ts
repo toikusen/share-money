@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
     // Everything under these needs a session, so crawling them only yields redirects.
     // /login is reachable but thin — keeping it out of the index avoids diluting the
     // public content pages.
-    rules: { userAgent: '*', allow: '/', disallow: ['/trips/', '/settings/', '/review/', '/auth/', '/join/', '/login'] },
+    rules: { userAgent: '*', allow: '/', disallow: ['/trips/', '/settings/', '/review/', '/auth/', '/join/', '/claim/', '/login'] },
     sitemap: `${CANONICAL_SITE_URL}/sitemap.xml`,
   }
 }

@@ -10,7 +10,11 @@ export function formatActivityText(
   event: ActivityEvent,
   actorName: string,
   nameOf: (userId: string) => string,
+  /** Needed to tell "X paid back" apart from "X recorded that 媽媽 paid back". */
+  actorId?: string,
 ): string {
+  // Settlement payer when someone other than the actor paid (offline member, 0024+).
+  const otherPayer = (fromUser?: string) => (fromUser && fromUser !== actorId ? fromUser : null)
   switch (event.action) {
     case 'trip.created':
       return `${actorName} 建立了帳本`
@@ -28,14 +32,32 @@ export function formatActivityText(
       return `${actorName} 拒絕了『${event.details.title}』 ${formatAmount(event.details.amount, event.details.currency)}`
     case 'expense.updated':
       return `${actorName} 編輯了『${event.details.title}』：${expenseChanges(event.details.old, event.details.new, nameOf).join('、')}`
-    case 'settlement.created':
+    case 'settlement.created': {
+      const payer = otherPayer(event.details.from_user)
+      if (payer) return `${actorName} 記錄了 ${nameOf(payer)} 還款 ${formatAmount(event.details.amount, event.details.currency)} 給 ${nameOf(event.details.to_user)}`
       return `${actorName} 記錄了還款 ${formatAmount(event.details.amount, event.details.currency)} 給 ${nameOf(event.details.to_user)}`
+    }
     case 'settlement.confirmed':
       return `${actorName} 確認了 ${nameOf(event.details.from_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
     case 'settlement.rejected':
       return `${actorName} 拒絕了 ${nameOf(event.details.from_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
-    case 'settlement.deleted':
+    case 'settlement.deleted': {
+      const payer = otherPayer(event.details.from_user)
+      if (payer) return `${actorName} 刪除了 ${nameOf(payer)} 給 ${nameOf(event.details.to_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
       return `${actorName} 刪除了給 ${nameOf(event.details.to_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
+    }
+    case 'member.added_offline':
+      return `${actorName} 新增了未綁定成員「${event.details.name}」`
+    case 'member.renamed_offline':
+      return `${actorName} 將「${event.details.old_name}」改名為「${event.details.name}」`
+    case 'member.removed_offline':
+      return `${actorName} 刪除了未綁定成員「${event.details.name}」`
+    case 'member.bound':
+      return event.details.merged
+        ? `${actorName} 合併了「${event.details.offline_name}」的帳目`
+        : `${actorName} 綁定為「${event.details.offline_name}」`
+    case 'member.unbound':
+      return `${actorName} 解除了「${event.details.offline_name}」的綁定`
   }
 }
 

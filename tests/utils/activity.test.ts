@@ -142,4 +142,67 @@ describe('formatActivityText', () => {
       expect(text).toBe('小明 刪除了給 小華 的還款 ¥1,000')
     })
   })
+
+  describe('offline member activity', () => {
+    const nameOf = () => 'unused'
+    const names = (id: string) => ({ me: '小明', mom: '媽媽', bob: '小華' })[id] ?? '未知成員'
+
+    it('settlement.created names the offline payer when it is not the actor', () => {
+      expect(formatActivityText(
+        { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'me', from_user: 'mom' } },
+        '小明', names, 'me',
+      )).toBe('小明 記錄了 媽媽 還款 NT$500.00 給 小明')
+    })
+
+    it('settlement.created keeps the old sentence when the actor paid (or from_user is absent)', () => {
+      expect(formatActivityText(
+        { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'mom', from_user: 'me' } },
+        '小明', names, 'me',
+      )).toBe('小明 記錄了還款 NT$500.00 給 媽媽')
+      expect(formatActivityText(
+        { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'bob' } },
+        '小明', names, 'me',
+      )).toBe('小明 記錄了還款 NT$500.00 給 小華')
+    })
+
+    it('settlement.deleted names the offline payer', () => {
+      expect(formatActivityText(
+        { action: 'settlement.deleted', details: { title: '還款', amount: 500, currency: 'TWD', to_user: 'me', from_user: 'mom' } },
+        '小明', names, 'me',
+      )).toBe('小明 刪除了 媽媽 給 小明 的還款 NT$500.00')
+    })
+
+    it('formats member.added_offline from the name snapshot', () => {
+      expect(formatActivityText(
+        { action: 'member.added_offline', details: { offline_id: 'o1', name: '媽媽' } }, '小明', nameOf,
+      )).toBe('小明 新增了未綁定成員「媽媽」')
+    })
+
+    it('formats member.renamed_offline with old and new names', () => {
+      expect(formatActivityText(
+        { action: 'member.renamed_offline', details: { offline_id: 'o1', old_name: '媽媽', name: '媽媽（台中）' } }, '小明', nameOf,
+      )).toBe('小明 將「媽媽」改名為「媽媽（台中）」')
+    })
+
+    it('formats member.removed_offline', () => {
+      expect(formatActivityText(
+        { action: 'member.removed_offline', details: { offline_id: 'o1', name: '媽媽' } }, '小明', nameOf,
+      )).toBe('小明 刪除了未綁定成員「媽媽」')
+    })
+
+    it('formats member.bound for a fresh bind and a merge', () => {
+      expect(formatActivityText(
+        { action: 'member.bound', details: { offline_name: '媽媽', user_id: 'u1', merged: false } }, '王小明', nameOf,
+      )).toBe('王小明 綁定為「媽媽」')
+      expect(formatActivityText(
+        { action: 'member.bound', details: { offline_name: '媽媽', user_id: 'u1', merged: true } }, '王小明', nameOf,
+      )).toBe('王小明 合併了「媽媽」的帳目')
+    })
+
+    it('formats member.unbound from the name snapshot', () => {
+      expect(formatActivityText(
+        { action: 'member.unbound', details: { offline_name: '媽媽', user_id: 'u1' } }, '王小美', nameOf,
+      )).toBe('王小美 解除了「媽媽」的綁定')
+    })
+  })
 })

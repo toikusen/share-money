@@ -39,6 +39,9 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
             確認加入
           </button>
         </form>
+        <p className="text-xs text-ink-4 leading-relaxed">
+          帳本裡已經有人幫你記帳（例如「媽媽」）？請向帳本建立者要你的專屬連結，帳目才會接到你身上。
+        </p>
       </div>
     </main>
   )
