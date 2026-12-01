@@ -17,6 +17,27 @@ ALTER TABLE profiles ADD COLUMN offline_trip_id uuid REFERENCES trips(id) ON DEL
 CREATE INDEX profiles_offline_trip_id_idx ON profiles (offline_trip_id)
   WHERE offline_trip_id IS NOT NULL;
 
+-- offline_trip_id is the "no account, auto-approve" flag: only the
+-- SECURITY DEFINER RPCs (running as the table owner) may set or clear it.
+-- profiles_update (0011) lets a user UPDATE every column of their own row, so
+-- without this a real account could flag itself offline. INSERT is already
+-- closed (no INSERT policy); the check covers it too in case one is added.
+CREATE OR REPLACE FUNCTION guard_offline_flag()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF current_user IN ('authenticated', 'anon')
+     AND (CASE WHEN TG_OP = 'INSERT' THEN NEW.offline_trip_id IS NOT NULL
+               ELSE NEW.offline_trip_id IS DISTINCT FROM OLD.offline_trip_id END)
+  THEN RAISE EXCEPTION 'OFFLINE_FLAG_READONLY'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER profiles_guard_offline_flag
+  BEFORE INSERT OR UPDATE OF offline_trip_id ON profiles
+  FOR EACH ROW EXECUTE FUNCTION guard_offline_flag();
+
 -- Per-member claim links (SHARE-001d). Not on profiles: profiles_select is
 -- USING (true), so any signed-in user could read the token there.
 CREATE TABLE member_claims (

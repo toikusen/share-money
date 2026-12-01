@@ -55,6 +55,38 @@ BEGIN
   IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: member.added_offline log missing'; END IF;
 END $$;
 
+-- 1b. the offline flag is RPC-only: a real account can't flag itself offline
+--     (profiles_update allows every column of your own row), can't insert a
+--     flagged profile, and can't un-flag someone else's placeholder.
+DO $$ BEGIN
+  UPDATE profiles SET offline_trip_id = 'd0000000-0000-4000-8000-000000000010'
+  WHERE id = 'b0000000-0000-4000-8000-000000000002';
+  RAISE EXCEPTION 'FAIL: no error raised (self-flag update case)';
+EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM NOT LIKE '%OFFLINE_FLAG_READONLY%' THEN RAISE; END IF;
+END $$;
+DO $$ BEGIN
+  INSERT INTO profiles (id, display_name, offline_trip_id)
+  VALUES (gen_random_uuid(), 'fake', 'd0000000-0000-4000-8000-000000000010');
+  RAISE EXCEPTION 'FAIL: no error raised (flagged insert case)';
+EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM NOT LIKE '%OFFLINE_FLAG_READONLY%' THEN RAISE; END IF;
+END $$;
+DO $$
+DECLARE v_mom uuid := (SELECT id FROM smoke_ids WHERE key = 'mom'); v_n int;
+BEGIN
+  IF is_offline_member('b0000000-0000-4000-8000-000000000002') THEN
+    RAISE EXCEPTION 'FAIL: bob became an offline member';
+  END IF;
+  -- ordinary self-edit still works
+  UPDATE profiles SET display_name = 'Bob' WHERE id = 'b0000000-0000-4000-8000-000000000002';
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  IF v_n <> 1 THEN RAISE EXCEPTION 'FAIL: own display_name update blocked'; END IF;
+  -- someone else's placeholder: RLS hides the row, flag stays
+  UPDATE profiles SET offline_trip_id = NULL WHERE id = v_mom;
+  IF NOT is_offline_member(v_mom) THEN RAISE EXCEPTION 'FAIL: placeholder un-flagged by a client'; END IF;
+END $$;
+
 -- 2. duplicate name (trim + case-insensitive), including real accounts
 DO $$ BEGIN
   PERFORM add_offline_member('d0000000-0000-4000-8000-000000000010', ' 媽媽');
