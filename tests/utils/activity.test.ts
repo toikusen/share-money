@@ -142,4 +142,26 @@ describe('formatActivityText', () => {
       expect(text).toBe('小明 刪除了給 小華 的還款 ¥1,000')
     })
   })
+
+  describe('offline member activity', () => {
+    const nameOf = () => 'unused'
+
+    it('formats member.added_offline from the name snapshot', () => {
+      expect(formatActivityText(
+        { action: 'member.added_offline', details: { offline_id: 'o1', name: '媽媽' } }, '小明', nameOf,
+      )).toBe('小明 新增了未綁定成員「媽媽」')
+    })
+
+    it('formats member.renamed_offline with old and new names', () => {
+      expect(formatActivityText(
+        { action: 'member.renamed_offline', details: { offline_id: 'o1', old_name: '媽媽', name: '媽媽（台中）' } }, '小明', nameOf,
+      )).toBe('小明 將「媽媽」改名為「媽媽（台中）」')
+    })
+
+    it('formats member.removed_offline', () => {
+      expect(formatActivityText(
+        { action: 'member.removed_offline', details: { offline_id: 'o1', name: '媽媽' } }, '小明', nameOf,
+      )).toBe('小明 刪除了未綁定成員「媽媽」')
+    })
+  })
 })

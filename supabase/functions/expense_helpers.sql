@@ -510,3 +510,158 @@ END;
 $$;
 REVOKE EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestamptz) TO authenticated;
+
+-- ============================================================
+-- Offline members (0023, SHARE-001a)
+-- is_offline_member
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION is_offline_member(p_user_id uuid)
+RETURNS boolean LANGUAGE sql STABLE
+SET search_path = public
+AS $$
+  SELECT EXISTS (SELECT 1 FROM profiles WHERE id = p_user_id AND offline_trip_id IS NOT NULL);
+$$;
+REVOKE EXECUTE ON FUNCTION is_offline_member(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION is_offline_member(uuid) TO authenticated;
+
+-- ============================================================
+-- Shared name check for add / rename. Caller holds the trip row lock.
+-- Returns the trimmed name; raises INVALID_NAME / DUPLICATE_NAME.
+-- p_except: the member being renamed (its own current name is not a clash).
+-- Known gap (by design): a real user renaming themselves later can still clash.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION offline_member_name(p_trip_id uuid, p_name text, p_except uuid)
+RETURNS text LANGUAGE plpgsql STABLE
+SET search_path = public
+AS $$
+DECLARE v_name text := btrim(coalesce(p_name, ''));
+BEGIN
+  IF char_length(v_name) NOT BETWEEN 1 AND 20 THEN RAISE EXCEPTION 'INVALID_NAME'; END IF;
+  IF EXISTS (
+    SELECT 1 FROM trip_members tm JOIN profiles p ON p.id = tm.user_id
+    WHERE tm.trip_id = p_trip_id
+      AND p.id IS DISTINCT FROM p_except
+      AND lower(btrim(p.display_name)) = lower(v_name)
+  ) THEN RAISE EXCEPTION 'DUPLICATE_NAME'; END IF;
+  RETURN v_name;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION offline_member_name(uuid, text, uuid) FROM public, anon, authenticated;
+
+-- ============================================================
+-- add_offline_member — any trip member (owner decision 8-1).
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION add_offline_member(p_trip_id uuid, p_name text)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_name text;
+  v_id   uuid := gen_random_uuid();
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+
+  -- Serialize adds/renames per trip so the duplicate and cap checks can't race.
+  PERFORM 1 FROM trips WHERE id = p_trip_id FOR UPDATE;
+
+  v_name := offline_member_name(p_trip_id, p_name, NULL);
+
+  IF (SELECT count(*) FROM profiles WHERE offline_trip_id = p_trip_id) >= 20 THEN
+    RAISE EXCEPTION 'TOO_MANY_OFFLINE';
+  END IF;
+
+  INSERT INTO profiles (id, display_name, offline_trip_id) VALUES (v_id, v_name, p_trip_id);
+  INSERT INTO trip_members (trip_id, user_id) VALUES (p_trip_id, v_id);
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (p_trip_id, auth.uid(), 'member.added_offline',
+          jsonb_build_object('offline_id', v_id, 'name', v_name));
+
+  RETURN v_id;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION add_offline_member(uuid, text) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION add_offline_member(uuid, text) TO authenticated;
+
+-- ============================================================
+-- rename_offline_member — any trip member.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION rename_offline_member(p_offline_id uuid, p_name text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_trip_id  uuid;
+  v_old_name text;
+  v_name     text;
+BEGIN
+  SELECT offline_trip_id, display_name INTO v_trip_id, v_old_name
+  FROM profiles WHERE id = p_offline_id;
+  -- Same answer for "no such member" and "not your trip": don't leak existence.
+  IF v_trip_id IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+
+  PERFORM 1 FROM trips WHERE id = v_trip_id FOR UPDATE;
+
+  v_name := offline_member_name(v_trip_id, p_name, p_offline_id);
+  IF v_name = v_old_name THEN RETURN; END IF;
+
+  UPDATE profiles SET display_name = v_name WHERE id = p_offline_id;
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (v_trip_id, auth.uid(), 'member.renamed_offline',
+          jsonb_build_object('offline_id', p_offline_id, 'old_name', v_old_name, 'name', v_name));
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION rename_offline_member(uuid, text) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION rename_offline_member(uuid, text) TO authenticated;
+
+-- ============================================================
+-- remove_offline_member — trip creator only; refused while any expense
+-- (paid_by or split) references the member, so balances never shift silently.
+-- Error carries the count: 'MEMBER_HAS_EXPENSES:<n>'.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION remove_offline_member(p_offline_id uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_trip_id uuid;
+  v_name    text;
+  v_count   int;
+BEGIN
+  SELECT offline_trip_id, display_name INTO v_trip_id, v_name
+  FROM profiles WHERE id = p_offline_id FOR UPDATE;
+  IF v_trip_id IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM trips WHERE id = v_trip_id AND created_by = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_OWNER';
+  END IF;
+
+  SELECT count(*) INTO v_count FROM expenses e
+  WHERE e.trip_id = v_trip_id
+    AND (e.paid_by = p_offline_id
+         OR EXISTS (SELECT 1 FROM expense_splits s WHERE s.expense_id = e.id AND s.user_id = p_offline_id));
+  IF v_count > 0 THEN RAISE EXCEPTION 'MEMBER_HAS_EXPENSES:%', v_count; END IF;
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (v_trip_id, auth.uid(), 'member.removed_offline',
+          jsonb_build_object('offline_id', p_offline_id, 'name', v_name));
+
+  DELETE FROM trip_members WHERE trip_id = v_trip_id AND user_id = p_offline_id;
+  DELETE FROM profiles WHERE id = p_offline_id;  -- member_claims cascades
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION remove_offline_member(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION remove_offline_member(uuid) TO authenticated;

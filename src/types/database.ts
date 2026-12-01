@@ -13,6 +13,8 @@ export type Profile = {
   display_name: string
   avatar_url: string | null
   created_at: string
+  /** Non-null = offline member (name only, no account) of this trip. */
+  offline_trip_id?: string | null
 }
 
 export type Trip = {
@@ -97,6 +99,9 @@ export type ActivityEvent =
   | { action: 'settlement.created'; details: { amount: number; currency: Currency; to_user: string } }
   | { action: 'settlement.confirmed' | 'settlement.rejected'; details: { amount: number; currency: Currency; from_user: string } }
   | { action: 'settlement.deleted'; details: { title: string; amount: number; currency: Currency; to_user: string } }
+  // name is a snapshot: the placeholder profile may be renamed or removed later
+  | { action: 'member.added_offline' | 'member.removed_offline'; details: { offline_id: string; name: string } }
+  | { action: 'member.renamed_offline'; details: { offline_id: string; old_name: string; name: string } }
 
 export type ActivityAction = ActivityEvent['action']
 
