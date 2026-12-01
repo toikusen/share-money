@@ -171,7 +171,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       )}
 
       {/* 成員 + 邀請 / 手動新增 */}
-      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} canRemove={canDeleteTrip} />
+      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} isOwner={canDeleteTrip} />
 
       {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
           有費用後幣別鎖定，只改匯率。 */}

@@ -18,3 +18,19 @@ export function offlineMemberErrorMessage(message: string, name: string): string
   const key = Object.keys(MESSAGES).find(k => message.includes(k))
   return key ? MESSAGES[key] : message
 }
+
+const CLAIM_MESSAGES: Record<string, string> = {
+  // order matters: ALREADY_BOUND_ANOTHER contains ALREADY_BOUND
+  ALREADY_BOUND_ANOTHER: '你在這個帳本已經綁定過另一位成員，一個帳號只能綁定一位',
+  ALREADY_BOUND: '這位成員已經被綁定了',
+  INVALID_CLAIM: '連結已失效，請向帳本建立者要新的連結',
+  INVALID_ACCOUNT: '這個帳號無法綁定成員',
+  NOT_OWNER: '只有帳本建立者可以產生專屬連結',
+  NOT_MEMBER: '你不是此帳本成員',
+}
+
+/** Maps a claim-link RPC error (create / claim) to display text. */
+export function claimErrorMessage(message: string): string {
+  const key = Object.keys(CLAIM_MESSAGES).find(k => message.includes(k))
+  return key ? CLAIM_MESSAGES[key] : message
+}

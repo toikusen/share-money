@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   pendingRecipients,
+  memberBoundPayload,
   approvalNeededPayload,
   rejectedPayload,
   approvedPayload,
@@ -42,5 +43,13 @@ describe('settlementRecordedPayload', () => {
     expect(p.body).toContain('小明')
     expect(p.body).toContain('NT$500')
     expect(p.url).toBe('/review')
+  })
+})
+
+describe('memberBoundPayload', () => {
+  it('words a fresh bind and a merge differently, links to the trip', () => {
+    expect(memberBoundPayload('王小明', '媽媽', false, 't1'))
+      .toEqual({ title: '成員已綁定', body: '王小明 已綁定為「媽媽」', url: '/trips/t1' })
+    expect(memberBoundPayload('王小明', '媽媽', true, 't1').body).toBe('王小明 合併了「媽媽」的帳目')
   })
 })

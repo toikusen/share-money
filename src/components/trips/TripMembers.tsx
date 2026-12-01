@@ -2,7 +2,7 @@
 
 import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { addOfflineMemberAction, removeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
+import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
 import { avatarBg, avatarFg, avatarChar } from '@/lib/utils/avatar'
 
 type Member = { id: string; display_name: string; offline_trip_id?: string | null }
@@ -11,8 +11,8 @@ type Props = {
   tripId: string
   members: Member[]
   inviteUrl: string
-  /** 只有建立者能刪除未綁定成員(後端也會擋) */
-  canRemove: boolean
+  /** 建立者才能刪除未綁定成員、產生專屬綁定連結(後端也會擋) */
+  isOwner: boolean
 }
 
 const inputClass =
@@ -21,7 +21,7 @@ const inputClass =
 type Dialog = { kind: 'add' } | { kind: 'member'; member: Member } | null
 
 /** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 手動新增未綁定成員)+ 未綁定成員小卡 */
-export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
+export function TripMembers({ tripId, members, inviteUrl, isOwner }: Props) {
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
@@ -30,6 +30,7 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
   const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [claim, setClaim] = useState<{ url: string; copied: boolean } | null>(null)
   const [isPending, startTransition] = useTransition()
 
   function copyInvite() {
@@ -47,6 +48,7 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
     setMenuOpen(false)
     setError(null)
     setConfirmRemove(false)
+    setClaim(null)
     setName(next?.kind === 'member' ? next.member.display_name : '')
     setDialog(next)
   }
@@ -58,6 +60,16 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
       if (res.error) { setError(res.error); return }
       setDialog(null)
       router.refresh()
+    })
+  }
+
+  function issueClaim(offlineId: string) {
+    setError(null)
+    startTransition(async () => {
+      const res = await createMemberClaimAction(offlineId)
+      if ('error' in res) { setError(res.error ?? null); return }
+      const copied = await navigator.clipboard.writeText(res.url).then(() => true, () => false)
+      setClaim({ url: res.url, copied })
     })
   }
 
@@ -188,7 +200,29 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
               {isPending ? '處理中…' : member ? '儲存名字' : '新增'}
             </button>
 
-            {member && canRemove && !confirmRemove && (
+            {member && isOwner && (
+              <div className="border-t border-edge pt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => issueClaim(member.id)}
+                  className="w-full rounded-xl text-sm font-semibold py-2.5 text-accent bg-accent/10 hover:bg-accent/15 transition-colors disabled:opacity-50"
+                >
+                  {claim ? '重新產生專屬綁定連結' : '產生專屬綁定連結'}
+                </button>
+                {claim ? (
+                  <div className="text-xs text-ink-3 bg-fill rounded-xl px-3.5 py-2.5 flex flex-col gap-1">
+                    <span className="font-medium text-ink-2">{claim.copied ? '✓ 已複製，傳給本人或幫他操作的家人' : '請手動複製這條連結'}</span>
+                    <input readOnly value={claim.url} aria-label="專屬綁定連結" onFocus={e => e.currentTarget.select()}
+                      className="w-full bg-white rounded-md px-2 py-1.5 text-[11.5px] text-ink-2 font-mono" />
+                    <span>7 天內有效，只能用一次；重新產生後舊連結會失效。</span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。</p>
+                )}
+              </div>
+            )}
+            {member && isOwner && !confirmRemove && (
               <button
                 type="button"
                 disabled={isPending}
@@ -198,7 +232,7 @@ export function TripMembers({ tripId, members, inviteUrl, canRemove }: Props) {
                 刪除這位成員
               </button>
             )}
-            {member && canRemove && confirmRemove && (
+            {member && isOwner && confirmRemove && (
               <div role="group" aria-label="確認刪除" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
                 <p className="text-sm text-ink">確定要刪除「{member.display_name}」嗎？刪除後無法復原。</p>
                 <div className="flex gap-2">

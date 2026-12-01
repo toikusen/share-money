@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { offlineMemberErrorMessage } from '@/lib/utils/offline-member'
+import { claimErrorMessage, offlineMemberErrorMessage } from '@/lib/utils/offline-member'
 
 describe('offlineMemberErrorMessage', () => {
   it('suggests a distinguishing name on DUPLICATE_NAME', () => {
@@ -14,5 +14,16 @@ describe('offlineMemberErrorMessage', () => {
     expect(offlineMemberErrorMessage('INVALID_NAME', '')).toBe('名字需為 1–20 個字')
     expect(offlineMemberErrorMessage('TOO_MANY_OFFLINE', 'x')).toContain('20')
     expect(offlineMemberErrorMessage('boom', 'x')).toBe('boom')
+  })
+})
+
+describe('claimErrorMessage', () => {
+  it('tells ALREADY_BOUND_ANOTHER apart from ALREADY_BOUND', () => {
+    expect(claimErrorMessage('ALREADY_BOUND_ANOTHER')).toContain('只能綁定一位')
+    expect(claimErrorMessage('ALREADY_BOUND')).toBe('這位成員已經被綁定了')
+  })
+  it('maps INVALID_CLAIM and passes unknown messages through', () => {
+    expect(claimErrorMessage('INVALID_CLAIM')).toContain('連結已失效')
+    expect(claimErrorMessage('boom')).toBe('boom')
   })
 })
