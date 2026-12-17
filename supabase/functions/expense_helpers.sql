@@ -535,11 +535,12 @@ GRANT  EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestam
 
 -- ============================================================
 -- Offline members (0023, SHARE-001a)
--- is_offline_member
+-- is_offline_member — SECURITY DEFINER since 0027: answers from the data, not
+-- from what profiles_select lets the caller read.
 -- ============================================================
 
 CREATE OR REPLACE FUNCTION is_offline_member(p_user_id uuid)
-RETURNS boolean LANGUAGE sql STABLE
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT EXISTS (SELECT 1 FROM profiles WHERE id = p_user_id AND offline_trip_id IS NOT NULL);
