@@ -8,29 +8,7 @@ import type { SplitInput, Currency } from '@/types/database'
 import { sendPushToUsers } from '@/lib/push'
 import { pendingRecipients, approvalNeededPayload, rejectedPayload, approvedPayload, settlementRecordedPayload } from '@/lib/notify'
 import { formatAmount } from '@/lib/utils/currency'
-
-const RPC_ERROR_MESSAGES: Record<string, string> = {
-  NOT_MEMBER: '你不是此帳本成員',
-  NOT_OWNER: '只有建立者可以編輯或刪除此費用',
-  PAID_BY_NOT_MEMBER: '付款人不是帳本成員',
-  SPLIT_USER_NOT_MEMBER: '分擔成員中有非帳本成員',
-  SPLIT_SUM_MISMATCH: '分擔金額總和不等於費用金額',
-  SPLIT_NOT_INTEGER: '此幣別金額必須為整數',
-  INVALID_CURRENCY: '幣別與此帳本不符',
-  PAID_AT_REQUIRED: '請選擇付款時間',
-  EXPENSE_REJECTED: '此費用已被拒絕,請等建立者修改後再審核',
-  SETTLE_SELF: '不能還款給自己',
-  INVALID_AMOUNT: '金額無效',
-  SETTLEMENT_NOT_EDITABLE: '還款紀錄不可編輯,請刪除後重新記錄',
-  SETTLEMENT_CONFIRMED: '對方已確認收款,此還款紀錄無法刪除',
-  SETTLE_OFFLINE_BOTH: '還款雙方不能都是臨時成員',
-  SETTLE_NOT_PARTY: '只能記錄自己付出或收到的還款',
-}
-
-function mapRpcError(message: string): string {
-  const key = Object.keys(RPC_ERROR_MESSAGES).find(k => message.includes(k))
-  return key ? RPC_ERROR_MESSAGES[key] : message
-}
+import { mapRpcError } from '@/lib/utils/rpc-error'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
@@ -81,7 +59,7 @@ export async function createExpenseAction(params: {
     p_note: note ?? null,
   })
 
-  if (error) return { error: mapRpcError(error.message) }
+  if (error) return { error: mapRpcError(error) }
 
   if (user && expenseId) {
     const candidates = pendingRecipients(splits, user.id)
@@ -124,7 +102,7 @@ export async function updateExpenseAction(params: {
     p_note: note ?? null,
   })
 
-  if (error) return { error: mapRpcError(error.message) }
+  if (error) return { error: mapRpcError(error) }
 
   revalidatePath(`/trips/${tripId}`)
   return { success: true }
@@ -160,7 +138,7 @@ export async function createSettlementAction(params: {
     p_paid_at: paidAtIso,
     p_from_user: fromUser,
   })
-  if (error) return { error: mapRpcError(error.message) }
+  if (error) return { error: mapRpcError(error) }
 
   // Only an account receiver who isn't me has something to confirm.
   const [receiver] = pendingRecipients([{ user_id: toUser }], user.id, await offlineIdsAmong(supabase, [toUser]))
@@ -191,7 +169,7 @@ export async function approveExpenseAction(expenseId: string, tripId?: string) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   const { data: fullyApprovedId, error } = await supabase.rpc('approve_expense', { p_expense_id: expenseId })
-  if (error) return { error: mapRpcError(error.message) }
+  if (error) return { error: mapRpcError(error) }
 
   if (fullyApprovedId) {
     const { data: exp } = await supabase
@@ -212,7 +190,7 @@ export async function rejectExpenseAction(expenseId: string, tripId?: string) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   const { data: didReject, error } = await supabase.rpc('reject_expense', { p_expense_id: expenseId })
-  if (error) return { error: mapRpcError(error.message) }
+  if (error) return { error: mapRpcError(error) }
 
   if (didReject) {
     const { data: exp } = await supabase
@@ -233,7 +211,7 @@ export async function approveAllPendingAction() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   const { data: ids, error } = await supabase.rpc('approve_all_pending')
-  if (error) return { error: mapRpcError(error.message) }
+  if (error) return { error: mapRpcError(error) }
 
   // PostgREST can return SETOF uuid as string[] OR as { approve_all_pending: string }[]
   // depending on version. Normalize defensively to string[] before use.
@@ -268,7 +246,7 @@ export async function deleteExpenseAction(expenseId: string, tripId: string) {
     p_expense_id: expenseId,
   })
 
-  if (error) return { error: mapRpcError(error.message) }
+  if (error) return { error: mapRpcError(error) }
   revalidatePath(`/trips/${tripId}`)
   return { success: true }
 }
