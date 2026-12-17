@@ -23,7 +23,7 @@ const RPC_ERROR_MESSAGES: Record<string, string> = {
   INVALID_AMOUNT: '金額無效',
   SETTLEMENT_NOT_EDITABLE: '還款紀錄不可編輯,請刪除後重新記錄',
   SETTLEMENT_CONFIRMED: '對方已確認收款,此還款紀錄無法刪除',
-  SETTLE_OFFLINE_BOTH: '還款雙方不能都是未綁定成員',
+  SETTLE_OFFLINE_BOTH: '還款雙方不能都是臨時成員',
   SETTLE_NOT_PARTY: '只能記錄自己付出或收到的還款',
 }
 

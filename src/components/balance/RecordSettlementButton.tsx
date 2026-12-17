@@ -24,10 +24,10 @@ type Props = {
   foreignCurrency: Currency | null
   exchangeRate: number
   recipientAccount: RecipientAccount | null
-  /** 付款人不是我:未綁定成員還給我(toUserId = 我)。省略 = 我付款 */
+  /** 付款人不是我:臨時成員還給我(toUserId = 我)。省略 = 我付款 */
   fromUserId?: string
   fromName?: string
-  /** 有一方是未綁定成員:不需對方確認,送出即計入 */
+  /** 有一方是臨時成員:不需對方確認,送出即計入 */
   autoApproved?: boolean
 }
 
@@ -194,7 +194,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         <p className="text-xs text-ink-4">
           建議金額 {formatAmount(suggestedTWD, 'TWD')},可改少(部分還款)。
           {autoApproved
-            ? `${fromUserId ? fromName : toName} 是未綁定成員,送出後直接計入結算。`
+            ? `${fromUserId ? fromName : toName} 是臨時成員,送出後直接計入結算。`
             : `送出後待 ${toName} 確認才計入結算。`}
         </p>
 

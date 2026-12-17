@@ -12,7 +12,7 @@ type Props = {
   tripId: string
   members: Member[]
   inviteUrl: string
-  /** 建立者才能刪除未綁定成員、產生專屬綁定連結(後端也會擋) */
+  /** 建立者才能產生專屬綁定連結(後端也會擋);任何成員都能新增、改名、刪除臨時成員 */
   isOwner: boolean
   /** 建立者才拿得到(trip_member_bindings) */
   bindings: Binding[]
@@ -23,7 +23,7 @@ const inputClass =
 
 type Dialog = { kind: 'add' } | { kind: 'member'; member: Member } | { kind: 'bound'; member: Member; binding: Binding } | null
 
-/** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 手動新增未綁定成員)+ 未綁定成員小卡 */
+/** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 新增臨時成員)+ 臨時成員小卡 */
 export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: Props) {
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -99,7 +99,7 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
               key={m.id}
               type="button"
               onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
-              aria-label={offline ? `${m.display_name}（未綁定）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
+              aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
               className="-ml-1.5 first:ml-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {face}
@@ -139,8 +139,8 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
               </button>
               <button role="menuitem" type="button" onClick={() => open({ kind: 'add' })}
                 className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
-                <span className="block text-[13.5px] text-ink">手動新增成員</span>
-                <span className="block text-[11.5px] text-ink-4">沒有帳號的人，例如長輩</span>
+                <span className="block text-[13.5px] text-ink">新增臨時成員</span>
+                <span className="block text-[11.5px] text-ink-4">沒有帳號或還沒加入的人，例如長輩</span>
               </button>
             </div>
           </>
@@ -184,7 +184,7 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
             ) : (
               <div role="group" aria-label="確認解除綁定" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
                 <p className="text-sm text-ink">
-                  解除後，帳目會回到未綁定成員「{dialog.binding.offline_name}」，{dialog.member.display_name} 會被移出帳本，他建立的費用改由你管理。
+                  解除後，帳目會回到臨時成員「{dialog.binding.offline_name}」，{dialog.member.display_name} 會被移出帳本，他建立的費用改由你管理。
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -231,8 +231,8 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
           >
             <div className="flex items-center justify-between">
               <h2 id="member-dialog-title" className="font-bold text-[17px]">
-                {member ? member.display_name : '手動新增成員'}
-                {member && <span className="ml-2 align-middle text-[11px] font-medium text-ink-3 border border-dashed border-ink-4 rounded-full px-2 py-0.5">未綁定</span>}
+                {member ? member.display_name : '新增臨時成員'}
+                {member && <span className="ml-2 align-middle text-[11px] font-medium text-ink-3 border border-dashed border-ink-4 rounded-full px-2 py-0.5">臨時成員</span>}
               </h2>
               <button type="button" onClick={() => setDialog(null)}
                 className="text-[13px] text-ink-4 hover:text-ink-2 p-1 transition-colors">
@@ -241,7 +241,7 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
             </div>
 
             <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5">
-              未綁定成員沒有帳號，不用登入。分攤給他的費用會直接計入結算，由記帳的人負責，紀錄頁會留下是誰記的。
+              臨時成員不用帳號、不用登入，可以當付款人和分攤人。分攤給他的費用會直接計入結算，由記帳的人負責，紀錄頁會留下是誰記的。
             </p>
 
             <div>
@@ -290,7 +290,12 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
                 )}
               </div>
             )}
-            {member && isOwner && !confirmRemove && (
+            {member && !isOwner && (
+              <p className="border-t border-edge pt-4 text-xs text-ink-4">
+                {member.display_name}有帳號之後，請帳本建立者產生專屬綁定連結給他，原本的帳目會接到他的帳號上。
+              </p>
+            )}
+            {member && !confirmRemove && (
               <button
                 type="button"
                 disabled={isPending}
@@ -300,9 +305,9 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
                 刪除這位成員
               </button>
             )}
-            {member && isOwner && confirmRemove && (
+            {member && confirmRemove && (
               <div role="group" aria-label="確認刪除" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
-                <p className="text-sm text-ink">確定要刪除「{member.display_name}」嗎？刪除後無法復原。</p>
+                <p className="text-sm text-ink">確定要刪除「{member.display_name}」嗎？刪除後無法復原。還有帳目（付款或分攤）的成員不能刪除，要先修改或刪除那些帳目。</p>
                 <div className="flex gap-2">
                   <button
                     type="button"
