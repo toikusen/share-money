@@ -535,11 +535,12 @@ GRANT  EXECUTE ON FUNCTION create_settlement(uuid, uuid, numeric, text, timestam
 
 -- ============================================================
 -- Offline members (0023, SHARE-001a)
--- is_offline_member
+-- is_offline_member — SECURITY DEFINER since 0027: answers from the data, not
+-- from what profiles_select lets the caller read.
 -- ============================================================
 
 CREATE OR REPLACE FUNCTION is_offline_member(p_user_id uuid)
-RETURNS boolean LANGUAGE sql STABLE
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT EXISTS (SELECT 1 FROM profiles WHERE id = p_user_id AND offline_trip_id IS NOT NULL);
@@ -647,7 +648,7 @@ REVOKE EXECUTE ON FUNCTION rename_offline_member(uuid, text) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION rename_offline_member(uuid, text) TO authenticated;
 
 -- ============================================================
--- remove_offline_member — trip creator only; refused while any expense
+-- remove_offline_member — any trip member (0027); refused while any expense
 -- (paid_by or split) references the member, so balances never shift silently.
 -- Error carries the count: 'MEMBER_HAS_EXPENSES:<n>'.
 -- ============================================================
@@ -667,10 +668,9 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM trips WHERE id = v_trip_id AND created_by = auth.uid()) THEN
-    RAISE EXCEPTION 'NOT_OWNER';
-  END IF;
 
+  -- A concurrent expense naming this member holds KEY SHARE on the profile
+  -- (FK check), which FOR UPDATE above waits for; later ones fail the FK.
   SELECT count(*) INTO v_count FROM expenses e
   WHERE e.trip_id = v_trip_id
     AND (e.paid_by = p_offline_id

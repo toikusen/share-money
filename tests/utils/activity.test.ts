@@ -175,7 +175,7 @@ describe('formatActivityText', () => {
     it('formats member.added_offline from the name snapshot', () => {
       expect(formatActivityText(
         { action: 'member.added_offline', details: { offline_id: 'o1', name: '媽媽' } }, '小明', nameOf,
-      )).toBe('小明 新增了未綁定成員「媽媽」')
+      )).toBe('小明 新增了臨時成員「媽媽」')
     })
 
     it('formats member.renamed_offline with old and new names', () => {
@@ -187,7 +187,7 @@ describe('formatActivityText', () => {
     it('formats member.removed_offline', () => {
       expect(formatActivityText(
         { action: 'member.removed_offline', details: { offline_id: 'o1', name: '媽媽' } }, '小明', nameOf,
-      )).toBe('小明 刪除了未綁定成員「媽媽」')
+      )).toBe('小明 刪除了臨時成員「媽媽」')
     })
 
     it('formats member.bound for a fresh bind and a merge', () => {

@@ -178,12 +178,15 @@ EXCEPTION WHEN OTHERS THEN
   IF SQLERRM NOT LIKE '%TOO_MANY_OFFLINE%' THEN RAISE; END IF;
 END $$;
 
--- 7. non-owner cannot remove
+-- 7. a non-member cannot remove (any member may since 0027; that case is in
+--    guest_members_smoke.sql)
+SELECT set_config('request.jwt.claims',
+  '{"sub":"c0000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
 DO $$ BEGIN
   PERFORM remove_offline_member((SELECT id FROM smoke_ids WHERE key = 'long'));
-  RAISE EXCEPTION 'FAIL: no error raised (non-owner remove case)';
+  RAISE EXCEPTION 'FAIL: no error raised (non-member remove case)';
 EXCEPTION WHEN OTHERS THEN
-  IF SQLERRM NOT LIKE '%NOT_OWNER%' THEN RAISE; END IF;
+  IF SQLERRM NOT LIKE '%NOT_MEMBER%' THEN RAISE; END IF;
 END $$;
 
 -- 8. owner cannot remove a member with expenses (paid_by or split)

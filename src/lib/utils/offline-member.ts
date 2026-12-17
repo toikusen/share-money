@@ -1,8 +1,9 @@
 const MESSAGES: Record<string, string> = {
   NOT_MEMBER: '你不是此帳本成員',
+  // only from a database without 0027 (frontend deployed first)
   NOT_OWNER: '只有帳本建立者可以刪除成員',
   INVALID_NAME: '名字需為 1–20 個字',
-  TOO_MANY_OFFLINE: '每個帳本最多 20 位未綁定成員',
+  TOO_MANY_OFFLINE: '每個帳本最多 20 位臨時成員',
 }
 
 /**

@@ -47,11 +47,11 @@ export function formatActivityText(
       return `${actorName} 刪除了給 ${nameOf(event.details.to_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
     }
     case 'member.added_offline':
-      return `${actorName} 新增了未綁定成員「${event.details.name}」`
+      return `${actorName} 新增了臨時成員「${event.details.name}」`
     case 'member.renamed_offline':
       return `${actorName} 將「${event.details.old_name}」改名為「${event.details.name}」`
     case 'member.removed_offline':
-      return `${actorName} 刪除了未綁定成員「${event.details.name}」`
+      return `${actorName} 刪除了臨時成員「${event.details.name}」`
     case 'member.bound':
       return event.details.merged
         ? `${actorName} 合併了「${event.details.offline_name}」的帳目`
