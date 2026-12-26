@@ -11,7 +11,7 @@ import { getRequestSiteUrl } from '@/lib/site-url'
 import { DeleteTripButton } from '@/components/trips/DeleteTripButton'
 import { EditTripInfoButton } from '@/components/trips/EditTripInfoButton'
 import { calculateMemberStats } from '@/lib/utils/balance'
-import { isExpenseApproved } from '@/lib/utils/expenses'
+import { countsTowardBalance } from '@/lib/utils/expenses'
 import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
@@ -75,10 +75,10 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     ? await supabase.rpc('trip_member_bindings', { p_trip_id: id })
     : { data: null }
 
-  // 你的目前淨額 — 結算入口直接預告答案。只計入全員審核通過的費用。
-  const approvedRows = expenseRows.filter(e => isExpenseApproved(e.expense_splits))
-  const statRows = approvedRows.map(e => ({ id: e.id, amount: e.amount, currency: e.currency, paid_by: e.paid_by }))
-  const splitRows = approvedRows.flatMap(e =>
+  // 你的目前淨額 — 結算入口直接預告答案。費用記了就算,還款要收款方確認才算。
+  const countedRows = expenseRows.filter(countsTowardBalance)
+  const statRows = countedRows.map(e => ({ id: e.id, amount: e.amount, currency: e.currency, paid_by: e.paid_by }))
+  const splitRows = countedRows.flatMap(e =>
     e.expense_splits.map(s => ({ expense_id: e.id, user_id: s.user_id, amount: s.amount }))
   )
   // 純 TWD 帳本沒有匯率,傳 1 數學上等價(金額本來就是 TWD)
@@ -165,7 +165,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       {/* 每日支出(點長條跳到該日明細)。無日期帳本清單不分組,長條沒有可跳的錨點,整張圖不顯示。 */}
       {(trip.start_date || trip.end_date) && (
         <DailySpendChart
-          expenses={approvedRows
+          expenses={countedRows
             .filter(e => e.kind === 'expense')
             .map(e => ({ paid_at: e.paid_at, amount: e.amount, currency: e.currency }))}
           exchangeRate={trip.exchange_rate ?? 1}

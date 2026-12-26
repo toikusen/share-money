@@ -186,84 +186,13 @@ BEGIN
 END $$;
 
 -- ============================================================
--- Review-action logs (migration 0017): every approve/reject on the
--- notification page leaves exactly one activity_logs row.
--- Unique titles/amounts per case so count-by-detail is unambiguous.
+-- Confirmation logs (migration 0017; settlements only since 0028): every
+-- confirm/reject on the review page leaves exactly one activity_logs row.
+-- Unique amounts per case so count-by-detail is unambiguous.
+-- Expenses have no approval any more: see approval_removal_smoke.sql.
 -- ============================================================
 
 CREATE TEMP TABLE review_ids (label text, expense_id uuid);
-
--- 11. approve a normal expense → one expense.approved; re-approve adds none
-SELECT set_config('request.jwt.claims',
-  '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
-DO $$
-DECLARE v_id uuid;
-BEGIN
-  v_id := create_expense_with_splits('d0000000-0000-4000-8000-000000000010',
-    '拉麵', 1200, 'JPY', 'a0000000-0000-4000-8000-000000000001', now(),
-    '[{"user_id":"a0000000-0000-4000-8000-000000000001","amount":600},
-      {"user_id":"b0000000-0000-4000-8000-000000000002","amount":600}]'::jsonb);
-  INSERT INTO review_ids VALUES ('ramen', v_id);
-END $$;
-
-SELECT set_config('request.jwt.claims',
-  '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-DO $$
-DECLARE v_id uuid; v_count int;
-BEGIN
-  SELECT expense_id INTO v_id FROM review_ids WHERE label = 'ramen';
-  PERFORM approve_expense(v_id);
-
-  SELECT count(*) INTO v_count FROM activity_logs
-  WHERE action = 'expense.approved'
-    AND trip_id = 'd0000000-0000-4000-8000-000000000010'
-    AND actor_id = 'b0000000-0000-4000-8000-000000000002'
-    AND details->>'title' = '拉麵'
-    AND (details->>'amount')::numeric = 1200
-    AND details->>'currency' = 'JPY';
-  IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: expense.approved log wrong (count %)', v_count; END IF;
-
-  PERFORM approve_expense(v_id);
-  SELECT count(*) INTO v_count FROM activity_logs WHERE action = 'expense.approved';
-  IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: duplicate expense.approved log'; END IF;
-END $$;
-
--- 12. reject a normal expense → one expense.rejected; re-reject adds none
-SELECT set_config('request.jwt.claims',
-  '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
-DO $$
-DECLARE v_id uuid;
-BEGIN
-  v_id := create_expense_with_splits('d0000000-0000-4000-8000-000000000010',
-    '車票', 240, 'JPY', 'a0000000-0000-4000-8000-000000000001', now(),
-    '[{"user_id":"a0000000-0000-4000-8000-000000000001","amount":120},
-      {"user_id":"b0000000-0000-4000-8000-000000000002","amount":120}]'::jsonb);
-  INSERT INTO review_ids VALUES ('ticket', v_id);
-END $$;
-
-SELECT set_config('request.jwt.claims',
-  '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-DO $$
-DECLARE v_id uuid; v_count int; v_flipped boolean;
-BEGIN
-  SELECT expense_id INTO v_id FROM review_ids WHERE label = 'ticket';
-  v_flipped := reject_expense(v_id);
-  IF NOT v_flipped THEN RAISE EXCEPTION 'FAIL: reject_expense returned false'; END IF;
-
-  SELECT count(*) INTO v_count FROM activity_logs
-  WHERE action = 'expense.rejected'
-    AND trip_id = 'd0000000-0000-4000-8000-000000000010'
-    AND actor_id = 'b0000000-0000-4000-8000-000000000002'
-    AND details->>'title' = '車票'
-    AND (details->>'amount')::numeric = 240
-    AND details->>'currency' = 'JPY';
-  IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: expense.rejected log wrong (count %)', v_count; END IF;
-
-  v_flipped := reject_expense(v_id);
-  IF v_flipped THEN RAISE EXCEPTION 'FAIL: re-reject reported a flip'; END IF;
-  SELECT count(*) INTO v_count FROM activity_logs WHERE action = 'expense.rejected';
-  IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: duplicate expense.rejected log'; END IF;
-END $$;
 
 -- 13. reject a settlement → one settlement.rejected with from_user = debtor
 SELECT set_config('request.jwt.claims',
@@ -294,8 +223,8 @@ BEGIN
   IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: settlement.rejected log wrong (count %)', v_count; END IF;
 END $$;
 
--- 14. approve-all over a mix (normal expense + settlement): exactly one log
---     row per changed expense with the kind-appropriate action; rerun adds none
+-- 14. approve-all over a mix (normal expense + settlement): one log row for the
+--     settlement, none for the expense; rerun adds none
 SELECT set_config('request.jwt.claims',
   '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 DO $$
@@ -319,7 +248,7 @@ BEGIN
   SELECT count(*) INTO v_count FROM activity_logs
   WHERE action = 'expense.approved' AND details->>'title' = '燒肉'
     AND actor_id = 'b0000000-0000-4000-8000-000000000002';
-  IF v_count <> 1 THEN RAISE EXCEPTION 'FAIL: approve-all expense.approved rows = %', v_count; END IF;
+  IF v_count <> 0 THEN RAISE EXCEPTION 'FAIL: approve-all expense.approved rows = %', v_count; END IF;
 
   SELECT count(*) INTO v_count FROM activity_logs
   WHERE action = 'settlement.confirmed' AND (details->>'amount')::numeric = 400

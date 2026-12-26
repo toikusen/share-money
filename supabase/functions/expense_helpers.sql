@@ -114,13 +114,9 @@ BEGIN
   VALUES (p_trip_id, p_title, p_amount, p_currency, p_paid_by, p_paid_at, NULLIF(btrim(p_note), ''), auth.uid())
   RETURNING id INTO v_expense_id;
 
-  -- Creator's own split and offline members' splits (they can't log in to
-  -- review; the creator vouches, the log records who) are auto-approved.
+  -- Expenses count at once, nobody reviews them (0028).
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
-  SELECT v_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric,
-         CASE WHEN (s->>'user_id')::uuid = auth.uid()
-                OR is_offline_member((s->>'user_id')::uuid) THEN 'approved'
-              ELSE 'pending' END
+  SELECT v_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric, 'approved'
   FROM jsonb_array_elements(p_splits) s;
 
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
@@ -237,14 +233,11 @@ BEGIN
   SET title = p_title, amount = p_amount, currency = p_currency, paid_by = p_paid_by, paid_at = p_paid_at, note = v_note
   WHERE id = p_expense_id;
 
-  -- Editing resets approvals: rebuild splits as pending, creator's own and
-  -- offline members' approved.
+  -- Rebuilt splits count at once (0028). This is also how a legacy rejected
+  -- expense gets back into the balance: its creator corrects and saves it.
   DELETE FROM expense_splits WHERE expense_id = p_expense_id;
   INSERT INTO expense_splits (expense_id, user_id, amount, approval_status)
-  SELECT p_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric,
-         CASE WHEN (s->>'user_id')::uuid = auth.uid()
-                OR is_offline_member((s->>'user_id')::uuid) THEN 'approved'
-              ELSE 'pending' END
+  SELECT p_expense_id, (s->>'user_id')::uuid, (s->>'amount')::numeric, 'approved'
   FROM jsonb_array_elements(p_splits) s;
 
   IF v_old_diff != '{}'::jsonb THEN
@@ -330,7 +323,7 @@ $$;
 REVOKE EXECUTE ON FUNCTION delete_expense(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION delete_expense(uuid) TO authenticated;
 
--- approve_expense: returns the expense_id IFF this call made it fully approved.
+-- approve_expense: settlements only (0028); returns the id IFF this call confirmed it.
 DROP FUNCTION IF EXISTS approve_expense(uuid);
 CREATE OR REPLACE FUNCTION approve_expense(p_expense_id uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
@@ -341,6 +334,11 @@ DECLARE
   v_all_approved boolean;
   v_expense expenses%ROWTYPE;
 BEGIN
+  -- Only settlements are confirmed (0028). A stale tab approving an expense
+  -- has nothing left to do.
+  SELECT * INTO v_expense FROM expenses WHERE id = p_expense_id;
+  IF v_expense.kind IS DISTINCT FROM 'settlement' THEN RETURN NULL; END IF;
+
   IF EXISTS (SELECT 1 FROM expense_splits WHERE expense_id = p_expense_id AND approval_status = 'rejected') THEN
     RAISE EXCEPTION 'EXPENSE_REJECTED';
   END IF;
@@ -351,20 +349,12 @@ BEGIN
 
   IF v_changed = 0 THEN RETURN NULL; END IF;
 
-  SELECT * INTO v_expense FROM expenses WHERE id = p_expense_id;
   -- A settlement's only split is the receiver, so this approval IS the
   -- confirmation. paid_by is the debtor who recorded it.
-  IF v_expense.kind = 'settlement' THEN
-    INSERT INTO activity_logs (trip_id, actor_id, action, details)
-    VALUES (v_expense.trip_id, auth.uid(), 'settlement.confirmed',
-            jsonb_build_object('amount', v_expense.amount, 'currency', v_expense.currency,
-                               'from_user', v_expense.paid_by));
-  ELSE
-    INSERT INTO activity_logs (trip_id, actor_id, action, details)
-    VALUES (v_expense.trip_id, auth.uid(), 'expense.approved',
-            jsonb_build_object('title', v_expense.title, 'amount', v_expense.amount,
-                               'currency', v_expense.currency));
-  END IF;
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (v_expense.trip_id, auth.uid(), 'settlement.confirmed',
+          jsonb_build_object('amount', v_expense.amount, 'currency', v_expense.currency,
+                             'from_user', v_expense.paid_by));
 
   SELECT bool_and(approval_status = 'approved') INTO v_all_approved
   FROM expense_splits WHERE expense_id = p_expense_id;
@@ -376,7 +366,7 @@ $$;
 REVOKE EXECUTE ON FUNCTION approve_expense(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION approve_expense(uuid) TO authenticated;
 
--- reject_expense: returns true only when this call flipped it to rejected.
+-- reject_expense: settlements only (0028); true only when this call flipped it to rejected.
 DROP FUNCTION IF EXISTS reject_expense(uuid);
 CREATE OR REPLACE FUNCTION reject_expense(p_expense_id uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
@@ -386,25 +376,24 @@ DECLARE
   v_changed int;
   v_expense expenses%ROWTYPE;
 BEGIN
+  -- Only settlements can be rejected (0028). Refuse loudly: a stale tab must
+  -- not take an expense out of the balance, nor believe that it did.
+  SELECT * INTO v_expense FROM expenses WHERE id = p_expense_id;
+  IF v_expense.kind IS DISTINCT FROM 'settlement' THEN
+    RAISE EXCEPTION 'EXPENSE_APPROVAL_REMOVED';
+  END IF;
+
   UPDATE expense_splits SET approval_status = 'rejected'
   WHERE expense_id = p_expense_id AND user_id = auth.uid() AND approval_status <> 'rejected';
   GET DIAGNOSTICS v_changed = ROW_COUNT;
 
   IF v_changed = 0 THEN RETURN false; END IF;
 
-  SELECT * INTO v_expense FROM expenses WHERE id = p_expense_id;
-  IF v_expense.kind = 'settlement' THEN
-    -- paid_by is the debtor who recorded the settlement.
-    INSERT INTO activity_logs (trip_id, actor_id, action, details)
-    VALUES (v_expense.trip_id, auth.uid(), 'settlement.rejected',
-            jsonb_build_object('amount', v_expense.amount, 'currency', v_expense.currency,
-                               'from_user', v_expense.paid_by));
-  ELSE
-    INSERT INTO activity_logs (trip_id, actor_id, action, details)
-    VALUES (v_expense.trip_id, auth.uid(), 'expense.rejected',
-            jsonb_build_object('title', v_expense.title, 'amount', v_expense.amount,
-                               'currency', v_expense.currency));
-  END IF;
+  -- paid_by is the debtor who recorded the settlement.
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (v_expense.trip_id, auth.uid(), 'settlement.rejected',
+          jsonb_build_object('amount', v_expense.amount, 'currency', v_expense.currency,
+                             'from_user', v_expense.paid_by));
 
   RETURN true;
 END;
@@ -412,7 +401,8 @@ $$;
 REVOKE EXECUTE ON FUNCTION reject_expense(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION reject_expense(uuid) TO authenticated;
 
--- approve_all_pending: returns expense_ids that became fully approved this call.
+-- approve_all_pending: settlements only (0028); returns the ids confirmed by this call.
+-- The current web app no longer calls it; kept for older clients.
 DROP FUNCTION IF EXISTS approve_all_pending();
 CREATE OR REPLACE FUNCTION approve_all_pending()
 RETURNS SETOF uuid LANGUAGE plpgsql SECURITY DEFINER
@@ -425,6 +415,7 @@ BEGIN
     UPDATE expense_splits es SET approval_status = 'approved'
     WHERE es.user_id = auth.uid()
       AND es.approval_status = 'pending'
+      AND EXISTS (SELECT 1 FROM expenses e WHERE e.id = es.expense_id AND e.kind = 'settlement')
       AND NOT EXISTS (
         SELECT 1 FROM expense_splits s2
         WHERE s2.expense_id = es.expense_id AND s2.approval_status = 'rejected'
@@ -436,12 +427,8 @@ BEGIN
   IF v_changed IS NULL THEN RETURN; END IF;
 
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
-  SELECT e.trip_id, auth.uid(),
-         CASE WHEN e.kind = 'settlement' THEN 'settlement.confirmed' ELSE 'expense.approved' END,
-         CASE WHEN e.kind = 'settlement'
-              THEN jsonb_build_object('amount', e.amount, 'currency', e.currency, 'from_user', e.paid_by)
-              ELSE jsonb_build_object('title', e.title, 'amount', e.amount, 'currency', e.currency)
-         END
+  SELECT e.trip_id, auth.uid(), 'settlement.confirmed',
+         jsonb_build_object('amount', e.amount, 'currency', e.currency, 'from_user', e.paid_by)
   FROM expenses e
   WHERE e.id = ANY(v_changed);
 

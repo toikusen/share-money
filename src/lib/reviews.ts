@@ -1,45 +1,34 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
-import { isExpenseRejected, approvalProgress } from '@/lib/utils/expenses'
-import type { Currency, ExpenseKind } from '@/types/database'
+import type { Currency } from '@/types/database'
 
-export type PendingReview = {
-  expenseId: string
+export type PendingSettlement = {
+  id: string
   tripId: string
   tripName: string
-  title: string
   amount: number
   currency: Currency
   paidAt: string
   payerName: string
-  myShare: number
-  approved: number
-  total: number
-  kind: ExpenseKind
 }
 
 type Row = {
-  amount: number
-  expense: {
+  settlement: {
     id: string
-    title: string
     amount: number
     currency: Currency
     paid_at: string
     trip_id: string
-    kind: ExpenseKind
     trip: { name: string } | null
     payer: { display_name: string } | null
-    splits: { approval_status: 'pending' | 'approved' | 'rejected' }[]
   } | null
 }
 
 /**
- * Expenses awaiting the current user's approval: my split is pending AND the
- * expense has no rejected split (rejected is terminal — see approval design).
- * Single source of truth for both the /review page and the nav badge so their
- * counts never diverge.
+ * Settlements (還款) waiting for the current user, the receiver, to confirm.
+ * Expenses are never listed: they count without anyone's approval (0028).
+ * Same rule as get_pending_review_count, so the page and the badge agree.
  */
-export async function getPendingReviews(): Promise<PendingReview[]> {
+export async function getPendingSettlements(): Promise<PendingSettlement[]> {
   const supabase = await createClient()
   const user = await getAuthUser()
   if (!user) return []
@@ -47,42 +36,31 @@ export async function getPendingReviews(): Promise<PendingReview[]> {
   const { data, error } = await supabase
     .from('expense_splits')
     .select(`
-      amount,
-      expense:expenses!inner(
-        id, title, amount, currency, paid_at, trip_id, kind,
+      settlement:expenses!inner(
+        id, amount, currency, paid_at, trip_id,
         trip:trips!inner(name),
-        payer:profiles!paid_by(display_name),
-        splits:expense_splits(approval_status)
+        payer:profiles!paid_by(display_name)
       )
     `)
     .eq('user_id', user.id)
     .eq('approval_status', 'pending')
+    .eq('settlement.kind', 'settlement')
 
   if (error) {
-    console.error('Failed to load pending reviews', error)
-    throw new Error('無法載入待審清單')
+    console.error('Failed to load pending settlements', error)
+    throw new Error('無法載入待確認的還款')
   }
 
   return ((data ?? []) as unknown as Row[])
-    .filter((r): r is Row & { expense: NonNullable<Row['expense']> } => r.expense != null)
-    .filter(r => !isExpenseRejected(r.expense.splits))
-    .map(r => {
-      const { approved, total } = approvalProgress(r.expense.splits)
-      return {
-        expenseId: r.expense.id,
-        tripId: r.expense.trip_id,
-        tripName: r.expense.trip?.name ?? '帳本',
-        title: r.expense.title,
-        amount: r.expense.amount,
-        currency: r.expense.currency,
-        paidAt: r.expense.paid_at,
-        payerName: r.expense.payer?.display_name ?? '未知',
-        myShare: r.amount,
-        approved,
-        total,
-        kind: r.expense.kind,
-      }
-    })
+    .flatMap(({ settlement: s }) => s ? [{
+      id: s.id,
+      tripId: s.trip_id,
+      tripName: s.trip?.name ?? '帳本',
+      amount: s.amount,
+      currency: s.currency,
+      paidAt: s.paid_at,
+      payerName: s.payer?.display_name ?? '未知',
+    }] : [])
     .sort((a, b) => b.paidAt.localeCompare(a.paidAt))
 }
 
@@ -91,7 +69,7 @@ export async function getPendingReviews(): Promise<PendingReview[]> {
  * joins trips, profiles, and every split; the startup screen only needs a
  * number, so keep that work inside Postgres and return one integer.
  */
-export async function getPendingReviewCount(): Promise<number> {
+export async function getPendingSettlementCount(): Promise<number> {
   const supabase = await createClient()
   const user = await getAuthUser()
   if (!user) return 0
@@ -102,9 +80,9 @@ export async function getPendingReviewCount(): Promise<number> {
   // Keep deploys backward-compatible if application code reaches production
   // before the database migration. This path disappears once 0021 is applied.
   if (error.code === 'PGRST202' || error.code === '42883') {
-    return (await getPendingReviews()).length
+    return (await getPendingSettlements()).length
   }
 
-  console.error('Failed to load pending review count', error)
-  throw new Error('無法載入待審數量')
+  console.error('Failed to load pending settlement count', error)
+  throw new Error('無法載入待確認還款數量')
 }

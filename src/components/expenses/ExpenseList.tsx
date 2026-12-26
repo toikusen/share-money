@@ -6,7 +6,7 @@ import { ExpenseDetailModal } from '@/components/expenses/ExpenseDetailModal'
 import { deleteExpenseAction } from '@/lib/actions/expenses'
 import { convertToTWD, formatAmount } from '@/lib/utils/currency'
 import { formatExpenseDate, formatExpenseDateTime, formatExpenseTime, groupByPaidDate } from '@/lib/utils/datetime'
-import { isExpenseApproved, isExpenseRejected, approvalProgress, myInvolvement } from '@/lib/utils/expenses'
+import { countsTowardBalance, isRejected, isSettlementConfirmed, myInvolvement } from '@/lib/utils/expenses'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
 type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id?: string | null }
@@ -25,14 +25,17 @@ export type ExpenseDisplayRow = {
   payer: MemberProfile | null
 }
 
-/** Small status pill for pending/rejected expenses; approved shows nothing. */
-function StatusBadge({ splits }: { splits: ExpenseDisplayRow['expense_splits'] }) {
-  if (isExpenseApproved(splits)) return null
-  if (isExpenseRejected(splits)) {
-    return <span className="text-[10.5px] font-semibold text-owe bg-owe/10 rounded px-1.5 py-0.5">已拒絕</span>
+/** Small status pill for records left out of the balance; counted ones show nothing. */
+function StatusBadge({ expense }: { expense: ExpenseDisplayRow }) {
+  if (countsTowardBalance(expense)) return null
+  if (isRejected(expense.expense_splits)) {
+    return (
+      <span className="text-[10.5px] font-semibold text-owe bg-owe/10 rounded px-1.5 py-0.5">
+        {expense.kind === 'settlement' ? '已拒絕' : '曾被拒絕 · 未計入'}
+      </span>
+    )
   }
-  const { approved, total } = approvalProgress(splits)
-  return <span className="text-[10.5px] font-semibold text-amber-600 bg-amber-500/10 rounded px-1.5 py-0.5">待審 {approved}/{total}</span>
+  return <span className="text-[10.5px] font-semibold text-amber-600 bg-amber-500/10 rounded px-1.5 py-0.5">待確認</span>
 }
 
 type Props = {
@@ -65,7 +68,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
   const isOffline = (userId?: string) => !!members.find(m => m.id === userId)?.offline_trip_id
   // A confirmed settlement is locked — unless a party is offline (one-sided record, must stay fixable).
   const settlementLocked = (e: ExpenseDisplayRow) =>
-    e.kind === 'settlement' && isExpenseApproved(e.expense_splits)
+    e.kind === 'settlement' && isSettlementConfirmed(e.expense_splits)
     && !isOffline(e.paid_by) && !isOffline(e.expense_splits[0]?.user_id)
   const settlementLabel = (e: ExpenseDisplayRow) => `還款給 ${memberName(e.expense_splits[0]?.user_id)}`
 
@@ -149,7 +152,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
   const renderRow = (expense: ExpenseDisplayRow) => (
     <div
       key={expense.id}
-      className={`flex justify-between items-center gap-3 px-4 py-3 ${isExpenseApproved(expense.expense_splits) ? '' : 'opacity-60'}`}
+      className={`flex justify-between items-center gap-3 px-4 py-3 ${countsTowardBalance(expense) ? '' : 'opacity-60'}`}
     >
       <button
         type="button"
@@ -168,7 +171,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
           <span className="font-medium text-[14.5px] text-ink break-words">
             {expense.kind === 'settlement' ? settlementLabel(expense) : expense.title}
           </span>
-          <StatusBadge splits={expense.expense_splits} />
+          <StatusBadge expense={expense} />
         </div>
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-4 mt-0.5">
           <time suppressHydrationWarning dateTime={expense.paid_at} title={formatExpenseDateTime(expense.paid_at, timeZone)}>

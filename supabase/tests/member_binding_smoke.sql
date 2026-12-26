@@ -30,7 +30,7 @@ CREATE TEMP TABLE smoke_other (snap text);
 GRANT ALL ON smoke_ids, smoke_before, smoke_other TO authenticated;
 
 -- Net per participant over fully-approved expenses of trip 10 — the balance
--- page rule (approvedExpenseIds + balance.ts). Keyed by anyone referenced.
+-- page rule (countsTowardBalance + balance.ts). Keyed by anyone referenced.
 CREATE TEMP VIEW smoke_net AS
 WITH approved AS (
   SELECT e.* FROM expenses e
@@ -98,8 +98,6 @@ END $$;
 
 SELECT set_config('request.jwt.claims',
   '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-SELECT approve_expense((SELECT id FROM smoke_ids WHERE key = 'e1'));
-SELECT approve_expense((SELECT id FROM smoke_ids WHERE key = 'e3'));
 
 INSERT INTO smoke_before SELECT user_id, net FROM smoke_net;
 INSERT INTO smoke_other SELECT snap FROM smoke_other_now;

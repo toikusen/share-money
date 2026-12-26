@@ -8,7 +8,7 @@ import { createDebounce } from '@/lib/utils/timing'
 /**
  * Subscribes to Realtime change events on expenses, expense_splits and
  * trip_members and re-fetches server data when other members write.
- * expense_splits covers approval status changes (approve/reject). INSERT/UPDATE
+ * expense_splits covers settlement confirmations (confirm/reject). INSERT/UPDATE
  * payloads are RLS-filtered to the user's own trips; DELETE events carry only
  * the row id, so we just refresh unconditionally.
  */

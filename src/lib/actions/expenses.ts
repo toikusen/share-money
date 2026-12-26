@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache'
 import { validateExpenseInput, validateSettlementInput } from '@/lib/utils/expenses'
 import type { SplitInput, Currency } from '@/types/database'
 import { sendPushToUsers } from '@/lib/push'
-import { pendingRecipients, approvalNeededPayload, rejectedPayload, approvedPayload, settlementRecordedPayload } from '@/lib/notify'
+import { pushRecipients, expenseAddedPayload, settlementConfirmedPayload, settlementRejectedPayload, settlementRecordedPayload } from '@/lib/notify'
 import { formatAmount } from '@/lib/utils/currency'
 import { mapRpcError } from '@/lib/utils/rpc-error'
 
@@ -62,9 +62,9 @@ export async function createExpenseAction(params: {
   if (error) return { error: mapRpcError(error) }
 
   if (user && expenseId) {
-    const candidates = pendingRecipients(splits, user.id)
-    const recipients = pendingRecipients(splits, user.id, await offlineIdsAmong(supabase, candidates))
-    await sendPushToUsers(recipients, approvalNeededPayload(title.trim()))
+    const candidates = pushRecipients(splits, user.id)
+    const recipients = pushRecipients(splits, user.id, await offlineIdsAmong(supabase, candidates))
+    await sendPushToUsers(recipients, expenseAddedPayload(title.trim(), tripId))
   }
 
   revalidatePath(`/trips/${tripId}`)
@@ -141,7 +141,7 @@ export async function createSettlementAction(params: {
   if (error) return { error: mapRpcError(error) }
 
   // Only an account receiver who isn't me has something to confirm.
-  const [receiver] = pendingRecipients([{ user_id: toUser }], user.id, await offlineIdsAmong(supabase, [toUser]))
+  const [receiver] = pushRecipients([{ user_id: toUser }], user.id, await offlineIdsAmong(supabase, [toUser]))
   if (receiver) {
     const { data: me } = await supabase.from('profiles').select('display_name').eq('id', user.id).single()
     await sendPushToUsers([receiver], settlementRecordedPayload(me?.display_name ?? '成員', formatAmount(amount, currency)))
@@ -153,90 +153,53 @@ export async function createSettlementAction(params: {
 }
 
 /**
- * Revalidate every surface that reflects approval state: the review page,
- * the trip and its balance, plus the layout for the nav badge count.
+ * Revalidate every surface that reflects a settlement's confirmation: the
+ * review page, the trip and its balance, plus the layout for the badge count.
  */
-function revalidateApprovalSurfaces(tripId?: string) {
+function revalidateSettlementSurfaces(tripId: string) {
   revalidatePath('/review')
   revalidatePath('/', 'layout')
-  if (tripId) {
-    revalidatePath(`/trips/${tripId}`)
-    revalidatePath(`/trips/${tripId}/balance`)
+  revalidatePath(`/trips/${tripId}`)
+  revalidatePath(`/trips/${tripId}/balance`)
+}
+
+/** Tells whoever recorded the settlement what the receiver decided. */
+async function notifySettlementCreator(
+  supabase: SupabaseClient,
+  settlementId: string,
+  payloadFor: typeof settlementConfirmedPayload,
+) {
+  const { data: { user } } = await supabase.auth.getUser()
+  const { data: settlement } = await supabase
+    .from('expenses')
+    .select('amount, currency, trip_id, created_by')
+    .eq('id', settlementId)
+    .single()
+  if (settlement && settlement.created_by !== user?.id) {
+    await sendPushToUsers(
+      [settlement.created_by],
+      payloadFor(formatAmount(settlement.amount, settlement.currency), settlement.trip_id),
+    )
   }
 }
 
-export async function approveExpenseAction(expenseId: string, tripId?: string) {
+export async function confirmSettlementAction(settlementId: string, tripId: string) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  const { data: fullyApprovedId, error } = await supabase.rpc('approve_expense', { p_expense_id: expenseId })
+  const { data: confirmedId, error } = await supabase.rpc('approve_expense', { p_expense_id: settlementId })
   if (error) return { error: mapRpcError(error) }
+  if (confirmedId) await notifySettlementCreator(supabase, settlementId, settlementConfirmedPayload)
 
-  if (fullyApprovedId) {
-    const { data: exp } = await supabase
-      .from('expenses')
-      .select('title, trip_id, created_by')
-      .eq('id', fullyApprovedId)
-      .single()
-    if (exp && exp.created_by !== user?.id) {
-      await sendPushToUsers([exp.created_by], approvedPayload(exp.title, exp.trip_id))
-    }
-  }
-
-  revalidateApprovalSurfaces(tripId)
+  revalidateSettlementSurfaces(tripId)
   return { success: true }
 }
 
-export async function rejectExpenseAction(expenseId: string, tripId?: string) {
+export async function rejectSettlementAction(settlementId: string, tripId: string) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  const { data: didReject, error } = await supabase.rpc('reject_expense', { p_expense_id: expenseId })
+  const { data: didReject, error } = await supabase.rpc('reject_expense', { p_expense_id: settlementId })
   if (error) return { error: mapRpcError(error) }
+  if (didReject) await notifySettlementCreator(supabase, settlementId, settlementRejectedPayload)
 
-  if (didReject) {
-    const { data: exp } = await supabase
-      .from('expenses')
-      .select('title, trip_id, created_by')
-      .eq('id', expenseId)
-      .single()
-    if (exp && exp.created_by !== user?.id) {
-      await sendPushToUsers([exp.created_by], rejectedPayload(exp.title, exp.trip_id))
-    }
-  }
-
-  revalidateApprovalSurfaces(tripId)
-  return { success: true }
-}
-
-export async function approveAllPendingAction() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  const { data: ids, error } = await supabase.rpc('approve_all_pending')
-  if (error) return { error: mapRpcError(error) }
-
-  // PostgREST can return SETOF uuid as string[] OR as { approve_all_pending: string }[]
-  // depending on version. Normalize defensively to string[] before use.
-  const rawIds = (ids ?? []) as unknown[]
-  const approvedIds = rawIds
-    .map(r =>
-      typeof r === 'string' ? r : ((r as Record<string, unknown>).approve_all_pending ?? (r as Record<string, unknown>).expense_id ?? Object.values(r as Record<string, unknown>)[0]) as string
-    )
-    .filter(Boolean)
-
-  if (approvedIds.length > 0) {
-    const { data: exps } = await supabase
-      .from('expenses')
-      .select('title, trip_id, created_by')
-      .in('id', approvedIds)
-    await Promise.all(
-      (exps ?? []).map(exp =>
-        exp.created_by !== user?.id
-          ? sendPushToUsers([exp.created_by], approvedPayload(exp.title, exp.trip_id))
-          : Promise.resolve()
-      )
-    )
-  }
-
-  revalidateApprovalSurfaces()
+  revalidateSettlementSurfaces(tripId)
   return { success: true }
 }
 

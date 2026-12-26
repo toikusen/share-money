@@ -1,29 +1,29 @@
-import type { ApprovalStatus, SplitInput, Currency } from '@/types/database'
+import type { ApprovalStatus, ExpenseKind, SplitInput, Currency } from '@/types/database'
 import { CURRENCIES } from './currency'
 
-/** An expense counts toward settlement only when every split is approved. */
-export function isExpenseApproved(splits: { approval_status: ApprovalStatus }[]): boolean {
+type Splits = { approval_status: ApprovalStatus }[]
+
+/** The receiver confirmed this settlement (還款); false for one without splits. */
+export function isSettlementConfirmed(splits: Splits): boolean {
   return splits.length > 0 && splits.every(s => s.approval_status === 'approved')
 }
 
-/** An expense is rejected when any split is rejected (terminal until edited). */
-export function isExpenseRejected(splits: { approval_status: ApprovalStatus }[]): boolean {
+/** Any split rejected: a refused settlement, or an expense refused before approval was removed (0028). */
+export function isRejected(splits: Splits): boolean {
   return splits.some(s => s.approval_status === 'rejected')
 }
 
 /**
- * Set of expense ids that are fully approved, from a flat splits list
- * (balance page fetches expenses and splits separately).
+ * Whether a record counts in balances, transfers and statistics — always as a
+ * whole, so everyone's net keeps adding up to 0.
+ *  - Expense: at once, nobody approves it. 'pending' is left over from before
+ *    0028 and counts too; a rejected one stays out until its creator edits it.
+ *  - Anything else (settlement): only after the receiver confirms.
  */
-export function approvedExpenseIds(
-  splits: { expense_id: string; approval_status: ApprovalStatus }[]
-): Set<string> {
-  const allApproved = new Map<string, boolean>()
-  for (const s of splits) {
-    const prev = allApproved.get(s.expense_id) ?? true
-    allApproved.set(s.expense_id, prev && s.approval_status === 'approved')
-  }
-  return new Set([...allApproved].filter(([, ok]) => ok).map(([id]) => id))
+export function countsTowardBalance(record: { kind: ExpenseKind; expense_splits: Splits }): boolean {
+  const { kind, expense_splits: splits } = record
+  if (kind !== 'expense') return isSettlementConfirmed(splits)
+  return splits.length > 0 && splits.every(s => s.approval_status === 'approved' || s.approval_status === 'pending')
 }
 
 /**
@@ -40,13 +40,6 @@ export function myInvolvement(
     paid: expense.paid_by === userId,
     share: split?.amount ?? 0,
   }
-}
-
-/** Approval counts for the expense-list status badge, e.g. "待審 1/2". */
-export function approvalProgress(splits: { approval_status: ApprovalStatus }[]) {
-  const total = splits.length
-  const approved = splits.filter(s => s.approval_status === 'approved').length
-  return { approved, total }
 }
 
 /**

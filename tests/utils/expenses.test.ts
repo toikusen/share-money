@@ -2,42 +2,55 @@ import { describe, it, expect } from 'vitest'
 import {
   validateExpenseInput,
   validateSettlementInput,
-  isExpenseApproved,
-  isExpenseRejected,
-  approvedExpenseIds,
-  approvalProgress,
+  countsTowardBalance,
+  isRejected,
+  isSettlementConfirmed,
   myInvolvement,
 } from '@/lib/utils/expenses'
-import type { ApprovalStatus } from '@/types/database'
+import type { ApprovalStatus, ExpenseKind } from '@/types/database'
 
 const s = (...statuses: ApprovalStatus[]) => statuses.map(a => ({ approval_status: a }))
 
-describe('expense approval helpers', () => {
-  it('isExpenseApproved: true only when all splits approved', () => {
-    expect(isExpenseApproved(s('approved', 'approved'))).toBe(true)
-    expect(isExpenseApproved(s('approved', 'pending'))).toBe(false)
-    expect(isExpenseApproved(s('approved', 'rejected'))).toBe(false)
-    expect(isExpenseApproved([])).toBe(false)
+describe('countsTowardBalance', () => {
+  const counts = (kind: ExpenseKind, ...statuses: ApprovalStatus[]) =>
+    countsTowardBalance({ kind, expense_splits: s(...statuses) })
+
+  it('expense: counts at once, including splits left pending from before 0028', () => {
+    expect(counts('expense', 'approved', 'approved')).toBe(true)
+    expect(counts('expense', 'approved', 'pending')).toBe(true)
+    expect(counts('expense', 'pending', 'pending')).toBe(true)
   })
 
-  it('isExpenseRejected: true when any split rejected', () => {
-    expect(isExpenseRejected(s('approved', 'rejected'))).toBe(true)
-    expect(isExpenseRejected(s('approved', 'pending'))).toBe(false)
+  it('expense: any rejected split keeps the whole record out', () => {
+    expect(counts('expense', 'approved', 'rejected')).toBe(false)
+    expect(counts('expense', 'pending', 'rejected')).toBe(false)
   })
 
-  it('approvedExpenseIds: keeps only fully-approved expenses', () => {
-    const ids = approvedExpenseIds([
-      { expense_id: 'e1', approval_status: 'approved' },
-      { expense_id: 'e1', approval_status: 'approved' },
-      { expense_id: 'e2', approval_status: 'approved' },
-      { expense_id: 'e2', approval_status: 'pending' },
-      { expense_id: 'e3', approval_status: 'rejected' },
-    ])
-    expect([...ids].sort()).toEqual(['e1'])
+  it('settlement: only after the receiver confirmed', () => {
+    expect(counts('settlement', 'approved')).toBe(true)
+    expect(counts('settlement', 'pending')).toBe(false)
+    expect(counts('settlement', 'rejected')).toBe(false)
   })
 
-  it('approvalProgress: counts approved over total', () => {
-    expect(approvalProgress(s('approved', 'pending', 'approved'))).toEqual({ approved: 2, total: 3 })
+  it('fails closed on missing or unknown values', () => {
+    expect(counts('expense')).toBe(false)
+    expect(counts('settlement')).toBe(false)
+    expect(counts('expense', 'approved', null as unknown as ApprovalStatus)).toBe(false)
+    expect(counts('expense', 'whatever' as ApprovalStatus)).toBe(false)
+    expect(counts(undefined as unknown as ExpenseKind, 'pending')).toBe(false)
+  })
+})
+
+describe('split status helpers', () => {
+  it('isSettlementConfirmed: every split approved, and at least one', () => {
+    expect(isSettlementConfirmed(s('approved'))).toBe(true)
+    expect(isSettlementConfirmed(s('pending'))).toBe(false)
+    expect(isSettlementConfirmed([])).toBe(false)
+  })
+
+  it('isRejected: any split rejected', () => {
+    expect(isRejected(s('approved', 'rejected'))).toBe(true)
+    expect(isRejected(s('approved', 'pending'))).toBe(false)
   })
 })
 

@@ -1,19 +1,19 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import { calculateMemberStats, calculateNetBalances, minimizeTransfers } from '@/lib/utils/balance'
-import { approvedExpenseIds } from '@/lib/utils/expenses'
+import { countsTowardBalance } from '@/lib/utils/expenses'
 import { convertToTWD, formatAmount } from '@/lib/utils/currency'
 import { TransferFlow } from '@/components/balance/TransferFlow'
 import { RecordSettlementButton } from '@/components/balance/RecordSettlementButton'
 import { PaidVsShareChart } from '@/components/balance/PaidVsShareChart'
 import { CalcDisclosure } from '@/components/balance/CalcDisclosure'
 import { avatarBg, avatarFg, avatarChar, avatarHue } from '@/lib/utils/avatar'
-import type { Currency } from '@/types/database'
+import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 import Link from 'next/link'
 
 type MemberProfile = { id: string; display_name: string; offline_trip_id: string | null }
-type ExpenseRow = { id: string; amount: number; currency: Currency; paid_by: string; kind: 'expense' | 'settlement' }
-type SplitRow = { expense_id: string; user_id: string; amount: number }
+type SplitRow = { expense_id: string; user_id: string; amount: number; approval_status: ApprovalStatus }
+type ExpenseRow = { id: string; amount: number; currency: Currency; paid_by: string; kind: ExpenseKind; expense_splits: SplitRow[] }
 
 const twd = (n: number) => `NT$${Math.round(Math.abs(n)).toLocaleString('zh-TW')}`
 
@@ -67,29 +67,24 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     throw new Error('無法載入費用明細')
   }
 
-  const expenses = expenseRecords ?? []
-  const splits = expenses.flatMap(e => e.expense_splits ?? [])
+  const expenses = (expenseRecords ?? []) as ExpenseRow[]
 
-  // Only fully-approved expenses settle; pending/rejected are excluded everywhere below.
-  const approvedIds = approvedExpenseIds((splits ?? []) as { expense_id: string; approval_status: 'pending' | 'approved' | 'rejected' }[])
-  const approvedRows = ((expenses ?? []) as ExpenseRow[]).filter(e => approvedIds.has(e.id))
-  const approvedSplits = ((splits ?? []) as SplitRow[]).filter(s => approvedIds.has(s.expense_id))
+  // Unconfirmed settlements and rejected records are excluded everywhere below.
+  const countedRows = expenses.filter(countsTowardBalance)
+  const countedSplits = countedRows.flatMap(e => e.expense_splits)
 
   // 還款計入淨額,但不是消費——統計(墊付/應攤圖、總費用)只看 kind='expense'
-  const spendRows = approvedRows.filter(e => e.kind === 'expense')
-  const spendIds = new Set(spendRows.map(e => e.id))
-  const spendSplits = approvedSplits.filter(s => spendIds.has(s.expense_id))
+  const spendRows = countedRows.filter(e => e.kind === 'expense')
+  const spendSplits = spendRows.flatMap(e => e.expense_splits)
 
   // 純 TWD 帳本沒有匯率;傳 1 數學上等價(金額本來就是 TWD),不動 utils 簽名
   const exchangeRate = trip.exchange_rate ?? 1
   const stats = calculateMemberStats(spendRows, spendSplits, exchangeRate)
-  const net = calculateNetBalances(approvedRows, approvedSplits, exchangeRate)
+  const net = calculateNetBalances(countedRows, countedSplits, exchangeRate)
   const transfers = minimizeTransfers(net)
 
   // 已記錄、待收款方確認的還款——顯示提示避免重複記
-  const pendingSettlements = ((expenses ?? []) as (ExpenseRow & {
-    expense_splits: { user_id: string; approval_status: string }[]
-  })[])
+  const pendingSettlements = expenses
     .filter(e => e.kind === 'settlement')
     .map(e => ({ id: e.id, from: e.paid_by, amount: e.amount, currency: e.currency, split: e.expense_splits[0] }))
     .filter(s => s.split?.approval_status === 'pending')
@@ -156,7 +151,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
         <span className="text-xs text-ink-4 ml-auto truncate">{trip.name}</span>
       </div>
 
-      {approvedRows.length === 0 && (expenses ?? []).length === 0 ? (
+      {expenses.length === 0 ? (
         <p className="text-center text-sm text-ink-4 py-10">尚無費用紀錄</p>
       ) : (
         <div className="flex flex-col gap-6">
