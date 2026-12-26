@@ -3,10 +3,10 @@
 export type NotificationPayload = { title: string; body: string; url: string }
 
 /**
- * Splitters who must approve = everyone in the splits except the creator and
- * offline members (their splits are auto-approved and they have no device).
+ * Who to push to: everyone in the splits except the person who recorded it
+ * and offline members (they have no device).
  */
-export function pendingRecipients(
+export function pushRecipients(
   splits: { user_id: string }[],
   creatorId: string,
   offlineIds: Iterable<string> = [],
@@ -15,16 +15,17 @@ export function pendingRecipients(
   return [...new Set(splits.map(s => s.user_id))].filter(id => !skip.has(id))
 }
 
-export function approvalNeededPayload(expenseTitle: string): NotificationPayload {
-  return { title: '有費用等你審核', body: expenseTitle, url: '/review' }
+/** Information only: the expense already counts, there is nothing to confirm. */
+export function expenseAddedPayload(expenseTitle: string, tripId: string): NotificationPayload {
+  return { title: '你被加進一筆帳', body: `「${expenseTitle}」已計入結算`, url: `/trips/${tripId}` }
 }
 
-export function rejectedPayload(expenseTitle: string, tripId: string): NotificationPayload {
-  return { title: '費用被退回', body: `「${expenseTitle}」被退回,請修改後重新送審`, url: `/trips/${tripId}` }
+export function settlementConfirmedPayload(amountText: string, tripId: string): NotificationPayload {
+  return { title: '還款已確認', body: `對方確認收到還款 ${amountText},已計入結算`, url: `/trips/${tripId}` }
 }
 
-export function approvedPayload(expenseTitle: string, tripId: string): NotificationPayload {
-  return { title: '費用已全員通過', body: `「${expenseTitle}」已正式計入結算`, url: `/trips/${tripId}` }
+export function settlementRejectedPayload(amountText: string, tripId: string): NotificationPayload {
+  return { title: '還款被拒絕', body: `對方拒絕了還款 ${amountText},請和對方確認後刪除並重新記錄`, url: `/trips/${tripId}` }
 }
 
 export function settlementRecordedPayload(payerName: string, amountText: string): NotificationPayload {
