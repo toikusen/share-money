@@ -128,8 +128,7 @@ BEGIN
   BEGIN
     PERFORM update_trip_currency(v_id, 'JPY', NULL);
     RAISE EXCEPTION 'FAIL: half pair accepted by update_trip_currency';
-  EXCEPTION WHEN raise_exception THEN
-    IF SQLERRM NOT LIKE '%CURRENCY_RATE_MISMATCH%' THEN RAISE; END IF;
+  EXCEPTION WHEN check_violation THEN NULL;  -- since 0022 the table CHECK refuses it
   END;
 END $$;
 

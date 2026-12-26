@@ -96,6 +96,9 @@ BEGIN
                       jsonb_build_object('user_id', v_gran, 'amount', 25)));
 END $$;
 
+SELECT set_config('request.jwt.claims',
+  '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+
 INSERT INTO smoke_before SELECT user_id, net FROM smoke_net;
 INSERT INTO smoke_other SELECT snap FROM smoke_other_now;
 
