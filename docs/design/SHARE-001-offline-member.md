@@ -347,3 +347,43 @@ CREATE TABLE member_bindings (          -- 綁定紀錄；用來做唯一性檢�
 - `is_offline_member` 改成 SECURITY DEFINER，結果不受呼叫者能讀到哪些 profile 影響。
 - 綁定流程不變（專屬連結，建立者產生）。tabi 讓本人自己選「這是我」就能綁定；這裡涉及金額，沒有照做，理由見 4.1 方案 1 的安全性那一列。
 - 測試：`supabase/tests/guest_members_smoke.sql`；本機沒有 Docker 時用 `supabase/tests/run_local.sh` 跑所有 smoke。
+
+## 10. 後續變更：SHARE-APPROVAL-1（2026-12-27，migration 0028）
+
+費用不再需要審核，新增或修改後立刻計入結算。本文件前面提到「臨時成員的份自動核准」「帳號成員的份待審核」的地方，現在一律是直接計入。
+
+- **還款不變**：收款方有帳號就要確認收到才計入；確認後不能刪除；有一方是臨時成員時直接計入、可以刪除。
+- 計不計入只看一個函式：`src/lib/utils/expenses.ts` 的 `countsTowardBalance`。永遠是整筆算或整筆不算，所以所有人的餘額加總一定是 0。
+- `expense_splits.approval_status` 保留：還款要用，舊版網頁也會讀。
+- 舊資料：費用的 `pending` 改成 `approved`；`rejected` 不動，不計入結算，畫面標示「曾被拒絕 · 未計入」，建立者編輯儲存後才會計入，也可以直接刪除。
+- `/review` 和首頁鈴鐺只剩待確認的還款；「全部同意」已移除。
+
+### 上線步驟
+
+1. **先跑遷移，再合併部署網站。** 遷移會把原狀態存進 `expense_approval_backup_0028`，和轉換在同一個動作裡完成。
+2. 遷移前另外存一份清單（唯讀；結果含內部 id，只存在本機，不要放進 repo）：
+   ```sql
+   SELECT s.expense_id, s.user_id, s.amount, s.approval_status
+   FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
+   WHERE e.kind = 'expense' AND s.approval_status <> 'approved'
+   ORDER BY 1, 2;
+   ```
+3. 跑 `supabase/migrations/0028_remove_expense_approval.sql`。
+4. 檢查剩下的待審核費用，應該是 0；不是 0 就再跑一次同一個檔案（可以重複執行）：
+   ```sql
+   SELECT count(DISTINCT s.expense_id) FROM expense_splits s JOIN expenses e ON e.id = s.expense_id
+   WHERE e.kind = 'expense' AND s.approval_status = 'pending'
+     AND NOT EXISTS (SELECT 1 FROM expense_splits r WHERE r.expense_id = s.expense_id AND r.approval_status = 'rejected');
+   ```
+5. 合併，網站自動部署。
+
+中間那段時間的金額：
+
+| 狀態 | 結算金額 | 其他差異 |
+|---|---|---|
+| 遷移已跑、網站還是舊版 | 正確（資料都已是 `approved`） | 新增費用的推播還寫著「有費用等你審核」，點進去是空的 |
+| 網站已是新版、遷移還沒跑 | 正確（新版把 `pending` 也算進去） | 首頁鈴鐺的數字會多算費用，點進去看不到 |
+
+### 退回
+
+在單一交易裡執行 `supabase/rollback/0028_remove_expense_approval.sql`，並 revert 網站的 PR，兩者先後都可以。只有 0028 轉換過、而且之後沒有被改過的份會變回 `pending`；0028 之後新增的費用維持計入。
