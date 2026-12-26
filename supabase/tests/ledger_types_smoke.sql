@@ -133,14 +133,16 @@ BEGIN
   END;
 END $$;
 
--- 9. update_trip_currency refuses once expenses exist — this HAS_EXPENSES guard
---    is why update_trip_exchange_rate deliberately can't turn FX off (0020).
---    The dining trip gained an expense in section 6.
+-- 9. a foreign-currency trip with expenses can't change currency — this
+--    HAS_EXPENSES guard is why update_trip_exchange_rate deliberately can't
+--    turn FX off (0020). Since 0022 a pure-TWD trip may still turn FX on.
 DO $$
-DECLARE v_trip uuid;
+DECLARE v_id uuid;
 BEGIN
-  SELECT twd_trip_id INTO v_trip FROM smoke_ids;
-  PERFORM update_trip_currency(v_trip, NULL, NULL);
+  v_id := create_trip('smoke locked', 0.22, NULL, NULL, 'JPY', 'travel');
+  PERFORM create_expense_with_splits(v_id, 'ramen', 100, 'JPY', auth.uid(), now(),
+    jsonb_build_array(jsonb_build_object('user_id', auth.uid(), 'amount', 100)));
+  PERFORM update_trip_currency(v_id, NULL, NULL);
   RAISE EXCEPTION 'FAIL: FX toggled on a trip with expenses';
 EXCEPTION WHEN raise_exception THEN
   IF SQLERRM NOT LIKE '%HAS_EXPENSES%' THEN RAISE; END IF;
