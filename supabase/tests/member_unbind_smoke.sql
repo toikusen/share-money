@@ -232,7 +232,8 @@ DO $$ BEGIN
 END $$;
 
 -- 5. unbind keeps disputes: rejected stays rejected (expense and settlement,
---    and the settlement stays deletable); pending becomes approved (8-6)
+--    and the settlement stays deletable); pending becomes approved (8-6).
+--    Since 0028 only old data has a rejected expense, so that one is set by hand.
 DO $$ BEGIN
   INSERT INTO smoke_ids VALUES ('tok_mom3', create_member_claim((SELECT id FROM smoke_ids WHERE key = 'mom')));
 END $$;
@@ -252,13 +253,16 @@ BEGIN
       jsonb_build_array(jsonb_build_object('user_id', v_a, 'amount', 50),
                         jsonb_build_object('user_id', v_c, 'amount', 50)))),
     ('rej_set', create_settlement(v_t, v_c, 30, 'TWD', now())),
-    ('pend_exp', create_expense_with_splits(v_t, 'unreviewed', 40, 'TWD', v_a, now(),
-      jsonb_build_array(jsonb_build_object('user_id', v_c, 'amount', 40))));
+    ('pend_set', create_settlement(v_t, v_c, 40, 'TWD', now()));
 END $$;
 SELECT set_config('request.jwt.claims',
   '{"sub":"c0000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
-SELECT reject_expense((SELECT id FROM smoke_ids WHERE key = 'rej_exp'));
 SELECT reject_expense((SELECT id FROM smoke_ids WHERE key = 'rej_set'));
+RESET ROLE;
+UPDATE expense_splits SET approval_status = 'rejected'
+WHERE expense_id = (SELECT id FROM smoke_ids WHERE key = 'rej_exp')
+  AND user_id = 'c0000000-0000-4000-8000-000000000003';
+SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 SELECT unbind_member('d0000000-0000-4000-8000-000000000010', 'c0000000-0000-4000-8000-000000000003');
@@ -272,7 +276,7 @@ BEGIN
   WHERE expense_id = (SELECT id FROM smoke_ids WHERE key = 'rej_set') AND user_id = v_mom;
   IF v_s IS DISTINCT FROM 'rejected' THEN RAISE EXCEPTION 'FAIL: rejected settlement split became %', v_s; END IF;
   SELECT approval_status INTO v_s FROM expense_splits
-  WHERE expense_id = (SELECT id FROM smoke_ids WHERE key = 'pend_exp') AND user_id = v_mom;
+  WHERE expense_id = (SELECT id FROM smoke_ids WHERE key = 'pend_set') AND user_id = v_mom;
   IF v_s IS DISTINCT FROM 'approved' THEN RAISE EXCEPTION 'FAIL: pending split became %', v_s; END IF;
 
   PERFORM delete_expense((SELECT id FROM smoke_ids WHERE key = 'rej_set'));

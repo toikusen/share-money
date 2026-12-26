@@ -21,8 +21,9 @@ INSERT INTO trip_members (trip_id, user_id) VALUES
 CREATE TEMP TABLE smoke_ids (key text PRIMARY KEY, id uuid);
 GRANT ALL ON smoke_ids TO authenticated;
 
--- Net per member over fully-approved TWD expenses — the same rule as the
--- balance page (src/lib/utils/expenses.ts approvedExpenseIds + balance.ts).
+-- Net per member over fully-approved TWD records — what the balance page shows
+-- (src/lib/utils/expenses.ts countsTowardBalance + balance.ts).
+-- Since 0028 every expense this file creates is approved at once.
 CREATE TEMP VIEW smoke_net AS
 WITH approved AS (
   SELECT e.* FROM expenses e
@@ -76,7 +77,7 @@ BEGIN
   END IF;
 END $$;
 
--- 3. an account member's split still needs their own review
+-- 3. an account member's split counts at once too (0028)
 DO $$
 DECLARE v_id uuid; v_mom uuid := (SELECT id FROM smoke_ids WHERE key = 'mom'); v_status text;
 BEGIN
@@ -89,21 +90,22 @@ BEGIN
   INSERT INTO smoke_ids VALUES ('e3', v_id);
   SELECT approval_status INTO v_status FROM expense_splits
   WHERE expense_id = v_id AND user_id = 'b0000000-0000-4000-8000-000000000002';
-  IF v_status <> 'pending' THEN RAISE EXCEPTION 'FAIL: account split status = %', v_status; END IF;
+  IF v_status <> 'approved' THEN RAISE EXCEPTION 'FAIL: account split status = %', v_status; END IF;
   SELECT approval_status INTO v_status FROM expense_splits WHERE expense_id = v_id AND user_id = v_mom;
   IF v_status <> 'approved' THEN RAISE EXCEPTION 'FAIL: offline split status = %', v_status; END IF;
 END $$;
 
--- 4. net: alice +200 -100 -45 = 55, mom +90 -100 -45 = -55 (snack excluded: bob pending)
+-- 4. net: alice +200 -100 -45 +30 -10 = 75, mom +90 -100 -45 -10 = -65, bob -10
 DO $$
 DECLARE v_mom uuid := (SELECT id FROM smoke_ids WHERE key = 'mom'); v_a numeric; v_m numeric;
 BEGIN
   SELECT net INTO v_a FROM smoke_net WHERE user_id = 'a0000000-0000-4000-8000-000000000001';
   SELECT net INTO v_m FROM smoke_net WHERE user_id = v_mom;
-  IF v_a <> 55 OR v_m <> -55 THEN RAISE EXCEPTION 'FAIL: net alice=% mom=%, want 55/-55', v_a, v_m; END IF;
+  IF v_a <> 75 OR v_m <> -65 THEN RAISE EXCEPTION 'FAIL: net alice=% mom=%, want 75/-65', v_a, v_m; END IF;
+  IF (SELECT sum(net) FROM smoke_net) <> 0 THEN RAISE EXCEPTION 'FAIL: nets do not add up to 0'; END IF;
 END $$;
 
--- 5. editing keeps offline splits approved (edit resets account splits only)
+-- 5. editing keeps every split approved
 DO $$
 DECLARE v_id uuid := (SELECT id FROM smoke_ids WHERE key = 'e1'); v_mom uuid := (SELECT id FROM smoke_ids WHERE key = 'mom');
 BEGIN
@@ -113,17 +115,17 @@ BEGIN
       jsonb_build_object('user_id', 'a0000000-0000-4000-8000-000000000001', 'amount', 100),
       jsonb_build_object('user_id', v_mom, 'amount', 100)));
   IF EXISTS (SELECT 1 FROM expense_splits WHERE expense_id = v_id AND approval_status <> 'approved') THEN
-    RAISE EXCEPTION 'FAIL: edit reset offline split to pending';
+    RAISE EXCEPTION 'FAIL: edit reset a split to pending';
   END IF;
 END $$;
 
--- 6. offline → me: paid_by = mom, created_by = me, my split approved; settles to 0
+-- 6. offline → me: paid_by = mom, created_by = me, my split approved; mom settles to 0
 DO $$
 DECLARE v_id uuid; v_mom uuid := (SELECT id FROM smoke_ids WHERE key = 'mom');
         v_e expenses%ROWTYPE; v_status text; v_a numeric; v_m numeric;
 BEGIN
   v_id := create_settlement('d0000000-0000-4000-8000-000000000010',
-    'a0000000-0000-4000-8000-000000000001', 55, 'TWD', now(), v_mom);
+    'a0000000-0000-4000-8000-000000000001', 65, 'TWD', now(), v_mom);
   INSERT INTO smoke_ids VALUES ('s_mom_me', v_id);
   SELECT * INTO v_e FROM expenses WHERE id = v_id;
   IF v_e.paid_by <> v_mom OR v_e.created_by <> 'a0000000-0000-4000-8000-000000000001' OR v_e.kind <> 'settlement' THEN
@@ -138,7 +140,7 @@ BEGIN
 
   SELECT net INTO v_a FROM smoke_net WHERE user_id = 'a0000000-0000-4000-8000-000000000001';
   SELECT net INTO v_m FROM smoke_net WHERE user_id = v_mom;
-  IF v_a <> 0 OR v_m <> 0 THEN RAISE EXCEPTION 'FAIL: after settle alice=% mom=%, want 0/0', v_a, v_m; END IF;
+  IF v_a <> 10 OR v_m <> 0 THEN RAISE EXCEPTION 'FAIL: after settle alice=% mom=%, want 10/0', v_a, v_m; END IF;
 END $$;
 
 -- 7. me → offline: receiver split approved at once
