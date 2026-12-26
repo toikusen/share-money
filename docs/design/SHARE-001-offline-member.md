@@ -387,3 +387,10 @@ CREATE TABLE member_bindings (          -- 綁定紀錄；用來做唯一性檢�
 ### 退回
 
 在單一交易裡執行 `supabase/rollback/0028_remove_expense_approval.sql`，並 revert 網站的 PR，兩者先後都可以。只有 0028 轉換過、而且之後沒有被改過的份會變回 `pending`；0028 之後新增的費用維持計入。
+
+退回前先查上線後有沒有新確認的還款。有的話，退回會讓舊費用變回不計入、還款卻還在，餘額會反過來，要先和當事人確認再決定：
+```sql
+SELECT count(*) FROM activity_logs
+WHERE action = 'settlement.confirmed'
+  AND created_at > (SELECT max(saved_at) FROM expense_approval_backup_0028);
+```
