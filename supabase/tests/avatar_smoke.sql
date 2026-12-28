@@ -39,6 +39,9 @@ EXCEPTION WHEN OTHERS THEN RETURN SQLERRM; END $$;
 CREATE FUNCTION pg_temp.fetch(who text, target uuid, v uuid) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN PERFORM pg_temp.act(who); RETURN (SELECT mime FROM get_avatar_image(target, v)); END $$;
 CREATE FUNCTION pg_temp.ver(target uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT version FROM public.member_avatars WHERE user_id = target $$;
+CREATE FUNCTION pg_temp.ledger(trip uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(r, E'\n' ORDER BY r) FROM (SELECT x::text AS r FROM public.expenses x WHERE x.trip_id = trip
+    UNION ALL SELECT s::text FROM public.expense_splits s JOIN public.expenses x ON x.id = s.expense_id WHERE x.trip_id = trip) q $$;
 CREATE FUNCTION pg_temp.rows(target uuid) RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM public.member_avatars WHERE user_id = target $$;
 
 -- ---------- fixture ----------
@@ -229,7 +232,7 @@ END $$;
 
 -- 7. binding, undoing, leaving, deleting. Also the old web app's calls: join, spend, settle.
 DO $$ DECLARE a uuid := pg_temp.k('a'); b uuid := pg_temp.k('b'); d uuid := pg_temp.k('d'); t uuid := pg_temp.k('t');
-  mom uuid; dad uuid; v uuid; p jsonb; e uuid; BEGIN
+  mom uuid; dad uuid; v uuid; p jsonb; e uuid; ledger text; BEGIN
   mom := (SELECT id FROM profiles WHERE offline_trip_id = t);
   PERFORM pg_temp.put('a', mom, 'upload', pg_temp.b64('png')); v := pg_temp.ver(mom);
   PERFORM pg_temp.act('d');
@@ -254,19 +257,27 @@ DO $$ DECLARE a uuid := pg_temp.k('a'); b uuid := pg_temp.k('b'); d uuid := pg_t
   PERFORM pg_temp.eq('d keeps the photo', pg_temp.fetch('d', d, v), 'image/jpeg');
   PERFORM pg_temp.eq('list is closed', pg_temp.sees('d', b, t), 'NOT_MEMBER');
 
-  -- merge into an existing member, undo: only once 0030 is there
-  IF to_regprocedure('merge_offline_member(uuid,uuid,uuid,text,jsonb)') IS NOT NULL THEN
-    PERFORM pg_temp.put('a', mom, 'upload', pg_temp.b64('png')); v := pg_temp.ver(b);
-    PERFORM pg_temp.act('a');
-    EXECUTE 'SELECT preview_member_merge($1, $2, $3)' INTO p USING t, mom, b;
-    EXECUTE 'SELECT merge_offline_member($1, $2, $3, $4, $5)' USING t, mom, b, p->>'version', p->'choices';
-    PERFORM pg_temp.eq('merged: placeholder photo dropped', pg_temp.rows(mom), 0::bigint);
-    PERFORM pg_temp.eq('merged: b keeps their own', pg_temp.ver(b), v);
-    PERFORM unbind_member(t, b);
-    PERFORM pg_temp.eq('undone: letters', pg_temp.sees('a', mom, t), 'letters');
-    PERFORM pg_temp.eq('undone: b still keeps their own', pg_temp.sees('a', b, t), 'upload');
-    RAISE NOTICE 'merge and undo checked';
-  END IF;
+  -- merge into an existing member, undo: the ledger moves and comes back, photos stay with their owner
+  PERFORM pg_temp.put('a', mom, 'upload', pg_temp.b64('png')); v := pg_temp.ver(b);
+  PERFORM pg_temp.act('b');
+  PERFORM create_expense_with_splits(t, '住宿', 90, 'TWD', b, now(), jsonb_build_array(
+    jsonb_build_object('user_id', a, 'amount', 30), jsonb_build_object('user_id', b, 'amount', 30), jsonb_build_object('user_id', mom, 'amount', 30)));
+  ledger := pg_temp.ledger(t);
+  PERFORM pg_temp.eq('mom has records to move', ledger LIKE '%' || mom || '%', true);
+  PERFORM pg_temp.act('a');
+  p := preview_member_merge(t, mom, b);
+  PERFORM merge_offline_member(t, mom, b, p->>'version', p->'choices');
+  PERFORM pg_temp.eq('merged: placeholder photo dropped', pg_temp.rows(mom), 0::bigint);
+  PERFORM pg_temp.eq('merged: b keeps their own', pg_temp.ver(b), v);
+  PERFORM pg_temp.eq('merged: a still sees it', pg_temp.fetch('a', b, v), 'image/png');
+  PERFORM pg_temp.eq('merged: no record names mom', pg_temp.ledger(t) LIKE '%' || mom || '%', false);
+  PERFORM pg_temp.eq('merged: every record adds up', (SELECT count(*) FROM expenses x WHERE x.trip_id = t
+    AND x.amount <> (SELECT sum(amount) FROM expense_splits WHERE expense_id = x.id)), 0::bigint);
+  PERFORM pg_temp.act('a');
+  PERFORM unbind_member(t, b);
+  PERFORM pg_temp.eq('undone: every record is back', pg_temp.ledger(t), ledger);
+  PERFORM pg_temp.eq('undone: letters', pg_temp.sees('a', mom, t), 'letters');
+  PERFORM pg_temp.eq('undone: b still keeps their own', pg_temp.ver(b), v);
 
   PERFORM pg_temp.act('b');
   dad := add_offline_member(t, '爸爸');
