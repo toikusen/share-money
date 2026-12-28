@@ -132,7 +132,7 @@ export default function GuidePage() {
           演算法細節寫在<Link href="/settlement" className="text-accent hover:underline">結算原理</Link>。
         </p>
         <p>
-          轉完帳後按「記錄還款」，這筆還款會以一筆結算紀錄寫回帳本，之後的餘額就會歸零，
+          轉完帳後按「記錄我已付款」，這筆還款會以一筆結算紀錄寫回帳本，之後的餘額就會歸零，
           不需要手動刪掉任何費用。
         </p>
       </Section>
