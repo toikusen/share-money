@@ -186,7 +186,7 @@ const FLOWS = {
     const page = await openPage(browser, tripId, `/trips/${tripId}`)
     await page.getByRole('button', { name: /我付的晚餐/ }).click()
     await page.getByRole('dialog').getByRole('button', { name: '刪除費用' }).dblclick()
-    await page.getByText('我付的晚餐').waitFor({ state: 'detached' })
+    await page.getByText('我付的晚餐').first().waitFor({ state: 'detached' })  // in the list and in the details
     return page
   },
 }

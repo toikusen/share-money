@@ -132,12 +132,12 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
   const member = dialog?.kind === 'member' ? dialog.member : null
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-edge py-1">
+    <div className="relative flex flex-wrap items-center justify-between gap-x-2 border-b border-edge py-1">
       <button type="button" onClick={() => open({ kind: 'list' })} aria-haspopup="dialog" className={toolClass}>
         {members.length} 人{guests.length > 0 && `含 ${guests.length} 位臨時成員`}
       </button>
 
-      <div className="relative">
+      <div>
         <button
           ref={addButton}
           type="button"
@@ -151,7 +151,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
         {menuOpen && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
-            <div role="menu" className="absolute right-0 mt-1.5 z-50 w-56 max-w-[calc(100vw-2.5rem)] bg-white rounded-xl shadow-card-hover py-1.5">
+            <div role="menu" className="absolute right-0 top-full mt-1.5 z-50 w-56 max-w-[calc(100vw-2.5rem)] bg-white rounded-xl shadow-card-hover py-1.5">
               <button role="menuitem" type="button" onClick={copyInvite}
                 className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
                 <span className="block text-[13.5px] text-ink">複製邀請連結</span>
@@ -209,7 +209,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
                       className="flex w-full min-h-14 items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fill focus-visible:outline-2 focus-visible:outline-accent"
                     >
                       {row}
-                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0 text-ink-4">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="hidden size-4 shrink-0 text-ink-4 @[12rem]:block">
                         <path d="M9 18l6-6-6-6" />
                       </svg>
                     </button>
