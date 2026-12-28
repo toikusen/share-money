@@ -536,6 +536,93 @@ const TESTS = {
   },
 }
 
+/** Each notice that shares the bottom of the screen with 記一筆, on the ledger page and the settlement page */
+const NOTICES = {
+  push: { words: '開啟通知' },
+  offer: { words: '有新版本', version: [{ json: { version: 'other' } }] },
+  stale: { words: '資料可能不是最新', version: [{ status: 500 }] },
+  // no answer first, then a new version that was put off
+  outdated: { words: '有新版本，資料可能不是最新', version: [{ status: 500 }, { json: { version: 'other' } }] },
+}
+for (const [kind, { words, version = [] }] of Object.entries(NOTICES)) {
+  for (const size of [{ width: 390 }, { width: 320 }, { width: 390, text: 2 }, { width: 320, text: 2 }]) {
+    for (const which of ['', '/balance']) {
+      const name = `notice-${kind}${which.replace('/', '-')}-${size.width}${size.text ? '-text200' : ''}`
+      TESTS[name] = async browser => {
+        const { page, trip } = await open(browser, 'month', { ...size, page: which, change: t => { t.trip.end_date = day(-1); t.rows.pop() }, ...(kind === 'push' ? { init: () => {
+          Object.defineProperty(Notification, 'permission', { get: () => 'default' })
+          if (!window.PushManager) window.PushManager = class {}
+        } } : {}) })
+        const box = locator => locator.evaluate(el => { const { top, bottom, left, right } = el.getBoundingClientRect(); return { top, bottom, left, right } })
+        const words1 = page.locator('[data-notification-prompt], [data-app-update] section').getByText(words, { exact: true })
+        const bar = words1.locator('xpath=ancestor::*[self::section or contains(@class, "rounded-2xl")][1]')
+        const dock = page.locator('[data-dock]')
+        if (!which) { await rail(page).evaluate(el => { el.scrollLeft = 300 }); await page.waitForTimeout(200) }
+        const state = async () => (which ? '' : String([await picked(page), await rail(page).evaluate(el => el.scrollLeft)]))
+        const before = await state()
+
+        for (const answer of version) {
+          await page.unroute('**/version')
+          await page.route('**/version', route => route.fulfill(answer))
+          if (kind === 'outdated' && answer.json) {
+            // Unless its own retry was faster
+            await page.getByRole('button', { name: '再試一次' }).click({ timeout: 2000 }).catch(() => {})
+          } else await refresh(page)
+          if (kind === 'outdated' && answer.json) await page.getByRole('button', { name: '先不更新' }).click()
+          else if (kind === 'outdated') await page.getByRole('button', { name: '再試一次' }).waitFor()
+        }
+        await words1.waitFor({ timeout: 8000 })
+        await page.waitForTimeout(100)
+        await shot(page, name)
+
+        // Readable: not squeezed into a column of single characters
+        const { width, em } = await words1.evaluate(el => ({ width: el.getBoundingClientRect().width, em: parseFloat(getComputedStyle(el).fontSize) }))
+        check(width >= Math.min(5, words.length) * em, `the words get ${width}px at ${em}px a character`)
+        const notice = await box(bar)
+        for (const button of await bar.getByRole('button').all()) {
+          const inside = await box(button)
+          check(inside.top >= notice.top && inside.bottom <= notice.bottom && inside.right <= notice.right && inside.left >= notice.left, 'a button sticks out of the notice')
+          const word = await box(words1)
+          check(inside.top >= word.bottom - 0.5 || inside.left >= word.right - 0.5, 'a button lies over the words')
+        }
+        const tops = await bar.getByRole('button').evaluateAll(all => all.map(el => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2 }))
+        check(tops.every(top => Math.abs(top - tops[0]) < 2), 'the buttons are not in one row')
+        if (!which) check(await dock.isVisible() && notice.bottom <= (await box(dock)).top + 0.5, 'the notice lies over 記一筆')
+        check(notice.top >= 0, 'the notice is taller than the screen')
+        await checkLayout(page, kind)
+
+        if (kind !== 'push') { // that one is answered once and gone
+          await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+          const end = await page.locator(which ? 'main details' : 'main [data-group]').last().evaluate(el => el.getBoundingClientRect().bottom)
+          check(end <= (await box(bar)).top + 0.5, `the last row ends at ${end}, the notice starts at ${(await box(bar)).top}`)
+        }
+        if (kind === 'stale') {
+          trip.rows.find(r => r.amount === 30000).title = '別人改過'
+          await page.unroute('**/version')
+          await page.getByRole('button', { name: '再試一次' }).click()
+          await words1.waitFor({ state: 'detached' })
+          await page.getByText('別人改過').first().waitFor({ state: 'attached' })
+        }
+        check(await state() === before, `${before} became ${await state()}`)
+
+        // A form covers the notice, keeps what is typed, and says itself when amounts may be old
+        await page.getByRole('button', { name: which ? '記錄我已付款' : '記一筆' }).first().click()
+        const dialog = page.getByRole('dialog')
+        await dialog.waitFor()
+        check(!(await dock.isVisible()) && !(await words1.isVisible()), 'nothing lies over the form')
+        if (kind !== 'outdated') return
+        const field = which ? '#settle-amount' : '#ef-title'
+        await page.fill(field, '777')
+        await dialog.getByText('有新版本，金額可能不是最新，關閉後按更新').waitFor()
+        await refresh(page)
+        await page.waitForTimeout(500)
+        check(await page.inputValue(field) === '777', 'what was typed is gone')
+        await shot(page, `${name}-form`)
+      }
+    }
+  }
+}
+
 /** What Realtime does, without a socket: coming back to the app after a while */
 async function refresh(page) {
   await page.evaluate(() => {

@@ -250,6 +250,9 @@ async function shot(page, name) {
   if (process.env.SHOTS_DIR) await page.screenshot({ path: path.join(process.env.SHOTS_DIR, `${name}.png`) })
 }
 
+/** The list behind 「3 人含 1 位臨時成員」 */
+const openMembers = page => page.getByRole('button', { name: /^\d+ 人/ }).click()
+
 async function openPaymentForm(page) {
   await page.getByRole('button', { name: '記錄我已付款' }).click()
   await page.fill('#settle-amount', '777')
@@ -375,6 +378,7 @@ const FLOWS = {
   /** The merge finds the ledger changed, which refreshes the page behind it. */
   async merge(world, browser) {
     const page = await open(world, browser, TRIP)
+    await openMembers(page)
     await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
     await page.getByRole('button', { name: '這位已經用自己的帳號加入了' }).click()
     await page.getByRole('radio', { name: '張小美' }).check()
@@ -392,6 +396,7 @@ const FLOWS = {
   async unbind(world, browser) {
     world.bindings = [{ user_id: 'friend', offline_name: '小美', merged: true, can_undo: true }]
     const page = await open(world, browser, TRIP)
+    await openMembers(page)
     await page.getByRole('button', { name: '張小美（綁定自「小美」）' }).click()
     await page.getByRole('button', { name: '復原合併' }).click()
     world.deploy('b')
@@ -670,6 +675,7 @@ const FLOWS = {
   async unbindRecovers(world, browser) {
     world.bindings = [{ user_id: 'friend', offline_name: '小美', merged: true, can_undo: true }]
     const page = await open(world, browser, TRIP)
+    await openMembers(page)
     await page.getByRole('button', { name: '張小美（綁定自「小美」）' }).click()
     await page.getByRole('button', { name: '復原合併' }).click()
     world.lunchTitle = '別人改過的'
@@ -686,6 +692,7 @@ const FLOWS = {
 
   async mergeRecovers(world, browser) {
     const page = await open(world, browser, TRIP)
+    await openMembers(page)
     await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
     await page.getByRole('button', { name: '這位已經用自己的帳號加入了' }).click()
     await page.getByRole('radio', { name: '張小美' }).check()

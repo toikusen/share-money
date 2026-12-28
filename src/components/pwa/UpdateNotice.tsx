@@ -5,9 +5,18 @@ import { usePathname } from 'next/navigation'
 import { X } from 'lucide-react'
 import { APP_VERSION, appUpdate } from '@/lib/app-update'
 import { pageRefresh } from '@/lib/utils/refresh'
-import { StaleText, useDataState } from './StaleNote'
+import { noticeWords, StaleText, useDataState } from './StaleNote'
 
 const CHECK_WHILE_OPEN_MS = 30 * 60_000
+
+/** Keeps the space in front of the notice as high as the notice, which grows with the text size. */
+function makeRoom(notice: HTMLDivElement | null) {
+  const space = notice?.previousElementSibling
+  if (!notice || !(space instanceof HTMLElement)) return
+  const observer = new ResizeObserver(() => { space.style.height = `${notice.offsetHeight}px` })
+  observer.observe(notice)
+  return () => observer.disconnect()
+}
 
 /**
  * Offers the new version once one is deployed. An installed iOS app keeps its
@@ -106,18 +115,18 @@ export function UpdateNotice() {
       {text && (
         <>
           {/* Room to scroll the end of the page clear of the notice */}
-          <div aria-hidden="true" className="h-[calc(5rem+env(safe-area-inset-bottom))]" />
-          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-            <section aria-label={offered ? '版本更新' : '資料狀態'} className="anim-rise pointer-events-auto mx-auto flex max-w-lg items-center gap-1 rounded-2xl bg-white min-h-16 py-2.5 pl-4 pr-1.5 shadow-card-hover">
+          <div aria-hidden="true" />
+          <div ref={makeRoom} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            <section aria-label={offered ? '版本更新' : '資料狀態'} className="anim-rise pointer-events-auto mx-auto flex max-w-lg flex-wrap items-center justify-end gap-1 rounded-2xl bg-white min-h-16 py-2.5 pl-4 pr-1.5 shadow-card-hover">
               {!offered && data === 'stale' ? <StaleText /> : (
                 <>
-                  <div className="min-w-0 flex-1">
+                  <div className={noticeWords}>
                     <p className="text-sm font-medium text-ink text-pretty">{text}</p>
                     {failed && <p role="alert" className="mt-0.5 text-xs text-ink-4">現在連不上，請稍後再試</p>}
                   </div>
                   {!editing && (
                     <button type="button" onClick={update} disabled={busy}
-                      className="min-h-11 shrink-0 rounded-lg bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
+                      className="min-h-11 shrink-0 rounded-lg bg-accent px-3.5 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
                       {busy ? '更新中…' : '更新'}
                     </button>
                   )}
