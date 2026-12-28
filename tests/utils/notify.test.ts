@@ -53,7 +53,7 @@ describe('settlementRecordedPayload', () => {
 describe('memberBoundPayload', () => {
   it('words a fresh bind and a merge differently, links to the trip', () => {
     expect(memberBoundPayload('王小明', '媽媽', false, 't1'))
-      .toEqual({ title: '成員已綁定', body: '王小明 已綁定為「媽媽」', url: '/trips/t1' })
+      .toEqual({ title: '成員已綁定', body: '王小明 接手了「媽媽」的帳。如果不是本人，請帳本建立者解除綁定', url: '/trips/t1' })
     expect(memberBoundPayload('王小明', '媽媽', true, 't1').body).toBe('王小明 合併了「媽媽」的帳目')
   })
 })

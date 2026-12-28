@@ -169,7 +169,7 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
             <p className="text-sm text-ink-2">
               {dialog.binding.merged
                 ? `已把「${dialog.binding.offline_name}」的帳目合併到這個帳號。`
-                : `這個帳號是透過專屬連結綁定為「${dialog.binding.offline_name}」。`}
+                : `這個帳號加入時接手了臨時成員「${dialog.binding.offline_name}」的帳。`}
             </p>
             {dialog.binding.merged ? (
               <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5">這次綁定是合併，無法自動解除。</p>
@@ -286,13 +286,13 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
                     <span>7 天內有效，只能用一次；重新產生後舊連結會失效。</span>
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。</p>
+                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。還沒加入的人也可以用一般邀請連結，加入時選自己的名字。</p>
                 )}
               </div>
             )}
             {member && !isOwner && (
               <p className="border-t border-edge pt-4 text-xs text-ink-4">
-                {member.display_name}有帳號之後，請帳本建立者產生專屬綁定連結給他，原本的帳目會接到他的帳號上。
+                {member.display_name}用邀請連結加入時，選自己的名字，原本的帳目就會接到他的帳號上。如果他已經加入了，請帳本建立者產生專屬綁定連結給他。
               </p>
             )}
             {member && !confirmRemove && (

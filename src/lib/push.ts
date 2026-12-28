@@ -13,8 +13,9 @@ const vapid = () => ({
  * sends each, and prunes subscriptions the push service reports as gone
  * (404/410). NEVER throws — callers fire-and-forget so the main action
  * is unaffected by push failures.
+ * `ttl`: seconds the push service may hold it while the device is offline.
  */
-export async function sendPushToUsers(userIds: string[], payload: NotificationPayload): Promise<void> {
+export async function sendPushToUsers(userIds: string[], payload: NotificationPayload, ttl = 60): Promise<void> {
   try {
     if (userIds.length === 0) return
     const admin = createAdminClient()
@@ -25,7 +26,7 @@ export async function sendPushToUsers(userIds: string[], payload: NotificationPa
     if (error || !subs?.length) return
 
     // data accepts Jsonifiable — pass the object directly (not JSON.stringify)
-    const message = { data: payload, options: { ttl: 60 } }
+    const message = { data: payload, options: { ttl } }
 
     await Promise.all(subs.map(async sub => {
       try {
