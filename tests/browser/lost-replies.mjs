@@ -86,7 +86,7 @@ function answer(id, table, a, single) {
   const t = trips.get(id)
   switch (table) {
     case 'trips': return { id, name: '測試帳本', type: 'travel', created_by: 'me', foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null }
-    case 'trip_members': return Object.keys(NAMES).map(user => ({ trip_id: id, user_id: user, joined_at: '2026-01-01T00:00:00Z', is_manager: false, profiles: { id: user, display_name: NAMES[user], offline_trip_id: user === 'dad' ? id : null, deleted_at: null } }))
+    case 'trip_members': return Object.keys(NAMES).filter(user => user !== t.left).map(user => ({ trip_id: id, user_id: user, joined_at: '2026-01-01T00:00:00Z', is_manager: false, profiles: { id: user, display_name: NAMES[user], offline_trip_id: user === 'dad' ? id : null, deleted_at: null } }))
     case 'expenses': return single ? { amount: 1, currency: 'TWD', trip_id: id, created_by: 'me' } : t.rows
     case 'expense_splits': return t.pending.filter(r => r.expense_splits[0].approval_status === 'pending').map(r => ({ settlement: { ...r, trip_id: id, trip: { name: '測試帳本' }, payer: { display_name: NAMES.mei } } }))
     case 'profiles': return single ? { display_name: NAMES.me } : []
@@ -410,6 +410,25 @@ const TESTS = {
     await page.getByRole('alert').filter({ hasText: '已經被刪除，這次改的沒有存' }).waitFor()
     await page.waitForTimeout(1500); await shot(page, 'edit-deleted')
     await kept(page, '350'); check(ramen(trip).length === 0, 'it is back'); await stayed(page)
+  },
+  async 'late: somebody who shared it left while editing: their part is not spread over the others'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    const row = ramen(trip)[0]
+    row.expense_splits = ['me', 'dad'].map(user_id => ({ expense_id: row.id, user_id, amount: 150, approval_status: 'approved' }))
+    await page.reload(); await page.waitForLoadState('networkidle')
+    await edit(page, '350')
+    // 爸爸 was merged into 張小美
+    trip.left = 'dad'; row.version = 7; row.expense_splits[1].user_id = 'mei'
+    await update(page).click()
+    await page.getByRole('alert').filter({ hasText: '不一樣的有：金額、分擔' }).waitFor(); await page.waitForTimeout(1500)
+    await update(page).click()
+    await page.getByRole('alert').filter({ hasText: '有人已經不在帳本成員裡' }).waitFor()
+    await shot(page, 'member-left'); one(trip)
+    await page.getByRole('checkbox', { name: '張小美' }).check()
+    await update(page).click(); await closed(page); one(trip, 350)
+    const shares = ramen(trip)[0].expense_splits.map(s => `${s.user_id} ${s.amount}`).sort().join()
+    check(shares === 'me 175,mei 175', shares)
   },
   async 'late: a deletion from before the edit deletes nothing'(browser) {
     const { page, trip, id } = await open(browser)
