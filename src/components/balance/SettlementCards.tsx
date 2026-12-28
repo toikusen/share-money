@@ -86,7 +86,7 @@ function Note({ row, from, to, waiting }: { row: SettlementRow; from: Person; to
       ? '對方已登記付款，請核對是否收到。'
       : `等${to.name}確認收款，${waiting ? '這筆' : '待確認的'}不用再付。`
     : to.self && !from.guest ? '等對方登記付款' : null
-  return text && <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty">{text}</p>
+  return text && <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty wrap-anywhere">{text}</p>
 }
 
 /** Shown instead of the transfers when there is nothing for me to do. */
@@ -107,7 +107,7 @@ export function StatusCard({ people, title, children }: { people: Person[] | nul
         </>
       )}
       <h2 className="text-[1.65rem] font-bold leading-[1.4]">{title}</h2>
-      <p className="mt-2.5 text-[1.0625rem] text-ink-2 text-pretty">{children}</p>
+      <p className="mt-2.5 text-[1.0625rem] text-ink-2 text-pretty wrap-anywhere">{children}</p>
     </div>
   )
 }

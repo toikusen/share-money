@@ -34,6 +34,7 @@ const day = offset => dayFormat.format(new Date(Date.now() + offset * 86_400_000
 const short = offset => day(offset).split('-').slice(1).map(Number).join('/')
 const PEOPLE = {
   me: '林小華', mei: '張小美', ming: '陳志明', fen: '王淑芬', hao: '許家豪', rong: '吳佩蓉', qi: '林佳琪',
+  long: 'Bartholomew-Featherstonehaugh 一二三四五六七八',
 }
 let seq = 0
 const split = (id, shares, status) => Object.entries(shares).map(([user_id, amount]) => ({ expense_id: id, user_id, amount, approval_status: status }))
@@ -93,11 +94,20 @@ const LEDGERS = {
   // 7 people, 3 receivers: I already sent part, one is waiting, one is confirmed
   seven: () => ({
     trip: { name: '七人小旅行' },
-    people: Object.keys(PEOPLE),
+    people: Object.keys(PEOPLE).slice(0, 7),
     rows: [
       spend(-3, '民宿', 4300, 'mei', { currency: 'TWD', shares: { me: 2800, fen: 1000, qi: 500 } }),
       spend(-2, '租車', 2000, 'hao', { currency: 'TWD', shares: { ming: 1200, rong: 800 } }),
       repay(-1, 'me', 'mei', 800), repay(0, 'me', 'mei', 500, 'pending'), repay(0, 'ming', 'hao', 1200, 'pending'),
+    ],
+  }),
+  // somebody with a very long name, whom I paid in part and who pays somebody else
+  names: () => ({
+    trip: { name: '長名字' },
+    people: ['me', 'long', 'ming'],
+    rows: [
+      spend(-2, '民宿', 3000, 'long', { currency: 'TWD', shares: { me: 3000 } }), repay(0, 'me', 'long', 500, 'pending'),
+      spend(-1, '租車', 1000, 'ming', { currency: 'TWD', shares: { long: 1000 } }),
     ],
   }),
   done: () => ({
@@ -506,7 +516,7 @@ async function refresh(page) {
 }
 
 const SIZES = [{ width: 390 }, { width: 320 }, { width: 390, text: 2 }, { width: 320, text: 2 }]
-for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'done']) {
+for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'names', 'done']) {
   for (const size of SIZES) {
     for (const which of ['', '/balance']) {
       const name = `${ledger}${which.replace('/', '-')}-${size.width}${size.text ? '-text200' : ''}`
@@ -528,7 +538,8 @@ for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed'
 
 // ---------- Run ----------
 
-const env = { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://localhost:${API_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'stand-in', NEXT_PUBLIC_SITE_URL: APP, SUPABASE_SERVICE_ROLE_KEY: '', NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' }
+// Node gives up on localhost after 250 ms, too soon for a stand-in that shares this busy process
+const env = { ...process.env, NODE_OPTIONS: '--network-family-autoselection-attempt-timeout=5000', NEXT_PUBLIC_SUPABASE_URL: `http://localhost:${API_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'stand-in', NEXT_PUBLIC_SITE_URL: APP, SUPABASE_SERVICE_ROLE_KEY: '', NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' }
 const NEXT = 'node_modules/next/dist/bin/next'
 if (!process.env.SKIP_BUILD) {
   const build = spawnSync(process.execPath, [NEXT, 'build'], { env, encoding: 'utf8' })
