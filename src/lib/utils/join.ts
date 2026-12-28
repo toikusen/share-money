@@ -43,6 +43,9 @@ export function peekOutcome(error: { message: string; code?: string } | null): '
   // 22P02: the token in the URL is not a uuid
   if (error.message.includes('INVALID_TOKEN') || error.code === '22P02') return 'invalid'
   // the site was deployed before migration 0029: keep the join flow of that database
-  if (error.code === 'PGRST202' || error.code === '42883') return 'unsupported'
+  if (error.code === 'PGRST202' || error.code === '42883') {
+    console.error('peek_trip_invite is missing: run migration 0029', error)
+    return 'unsupported'
+  }
   return 'failed'
 }

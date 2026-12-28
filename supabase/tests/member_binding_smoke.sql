@@ -5,7 +5,7 @@
 --     -v ON_ERROR_STOP=1 -f supabase/tests/member_binding_smoke.sql
 -- Expected output: NOTICE "member binding smoke: ALL PASS" and ROLLBACK.
 -- Mutation check: drop "AND c.expires_at > now()" from claim_offline_member
--- (or the merge DELETE) and re-run; this file must then FAIL.
+-- (or the MERGE_NOT_OWNER check) and re-run; this file must then FAIL.
 
 BEGIN;
 
@@ -251,37 +251,30 @@ EXCEPTION WHEN OTHERS THEN
   IF SQLERRM NOT LIKE '%ALREADY_BOUND_ANOTHER%' THEN RAISE; END IF;
 END $$;
 
--- 9. bob (already a member) merges 爸爸: one split row per expense, totals kept
+-- 9. bob is already a member: the link does not merge (0030, only the creator
+--    does, see merge_smoke.sql). Nothing changes and the link stays good.
 SELECT set_config('request.jwt.claims',
   '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 DO $$
 DECLARE r record; v_e3 uuid := (SELECT id FROM smoke_ids WHERE key = 'e3');
+        v_dad uuid := (SELECT id FROM smoke_ids WHERE key = 'dad');
 BEGIN
   SELECT * INTO r FROM peek_member_claim((SELECT id FROM smoke_ids WHERE key = 'tok_dad'));
   IF r.current_name IS NULL OR r.expense_count <> 1 THEN RAISE EXCEPTION 'FAIL: merge peek returned %', r; END IF;
 
-  SELECT * INTO r FROM claim_offline_member((SELECT id FROM smoke_ids WHERE key = 'tok_dad'));
-  IF NOT r.merged THEN RAISE EXCEPTION 'FAIL: merge not detected'; END IF;
-
-  IF (SELECT count(*) FROM expense_splits WHERE expense_id = v_e3) <> 1
-     OR (SELECT amount FROM expense_splits WHERE expense_id = v_e3
-         AND user_id = 'b0000000-0000-4000-8000-000000000002') <> 60
-     OR (SELECT sum(amount) FROM expense_splits WHERE expense_id = v_e3)
-        <> (SELECT amount FROM expenses WHERE id = v_e3) THEN
-    RAISE EXCEPTION 'FAIL: merged splits not folded into one row';
+  BEGIN
+    PERFORM claim_offline_member((SELECT id FROM smoke_ids WHERE key = 'tok_dad'));
+    RAISE EXCEPTION 'FAIL: no error raised (member used the link)';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'MERGE_NOT_OWNER' THEN RAISE; END IF;
+  END;
+  IF (SELECT count(*) FROM expense_splits WHERE expense_id = v_e3 AND amount = 30
+      AND user_id IN ('b0000000-0000-4000-8000-000000000002', v_dad)) <> 2
+     OR NOT is_offline_member(v_dad)
+     OR (SELECT count(*) FROM trip_members WHERE trip_id = 'd0000000-0000-4000-8000-000000000010') <> 4 THEN
+    RAISE EXCEPTION 'FAIL: refused link changed something';
   END IF;
-  IF (SELECT approval_status FROM expense_splits WHERE expense_id = v_e3) <> 'approved' THEN
-    RAISE EXCEPTION 'FAIL: merged split lost its approval';
-  END IF;
-  -- bob's net = bob's + 爸爸's
-  IF (SELECT net FROM smoke_net WHERE user_id = 'b0000000-0000-4000-8000-000000000002')
-     <> (SELECT sum(net) FROM smoke_before
-         WHERE user_id IN ('b0000000-0000-4000-8000-000000000002', (SELECT id FROM smoke_ids WHERE key = 'dad'))) THEN
-    RAISE EXCEPTION 'FAIL: merged net wrong';
-  END IF;
-  IF (SELECT count(*) FROM trip_members WHERE trip_id = 'd0000000-0000-4000-8000-000000000010') <> 3 THEN
-    RAISE EXCEPTION 'FAIL: member count after merge';
-  END IF;
+  PERFORM peek_member_claim((SELECT id FROM smoke_ids WHERE key = 'tok_dad'));  -- still valid
 END $$;
 
 -- 10. the other trip is untouched (its own offline member stays offline)

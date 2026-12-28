@@ -11,17 +11,15 @@ export function PendingSettlementList({ settlements }: { settlements: PendingSet
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
-  // Track the row whose buttons are mid-flight so only it shows a busy state.
-  const [busyId, setBusyId] = useState<string | null>(null)
 
-  function run(action: () => Promise<{ error?: string; success?: boolean }>, id: string) {
+  function run(action: () => Promise<{ error?: string; success?: boolean }>) {
     setError(null)
-    setBusyId(id)
     startTransition(async () => {
       const res = await action()
-      setBusyId(null)
-      if (res?.error) setError(res.error)
-      else router.refresh()
+      if (res?.error) { setError(res.error); return }
+      // Wrapped again after the await, so `pending` keeps every button disabled
+      // until the handled row is gone.
+      startTransition(() => router.refresh())
     })
   }
 
@@ -33,7 +31,6 @@ export function PendingSettlementList({ settlements }: { settlements: PendingSet
 
       <div className="flex flex-col gap-2.5">
         {settlements.map(s => {
-          const busy = pending && busyId === s.id
           return (
             <div key={s.id} className="bg-white rounded-2xl shadow-card p-4 flex flex-col gap-3">
               <div className="flex items-start justify-between gap-3">
@@ -57,16 +54,16 @@ export function PendingSettlementList({ settlements }: { settlements: PendingSet
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => run(() => rejectSettlementAction(s.id, s.tripId), s.id)}
+                  disabled={pending}
+                  onClick={() => run(() => rejectSettlementAction(s.id, s.tripId))}
                   className="flex-1 rounded-lg border border-line text-[13px] font-medium text-ink-2 py-2 hover:bg-fill transition-colors disabled:opacity-50"
                 >
                   拒絕
                 </button>
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => run(() => confirmSettlementAction(s.id, s.tripId), s.id)}
+                  disabled={pending}
+                  onClick={() => run(() => confirmSettlementAction(s.id, s.tripId))}
                   className="flex-1 rounded-lg bg-gain/10 text-[13px] font-semibold text-gain py-2 hover:bg-gain/15 transition-colors disabled:opacity-50"
                 >
                   確認收款

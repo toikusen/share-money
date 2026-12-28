@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { convertToTWD, formatAmount, splitEqually, isEqualSplit, splitWithRemainder } from '@/lib/utils/currency'
+import { convertToTWD, formatAmount, splitEqually, splitEquallyAmong, isEqualSplit, splitWithRemainder } from '@/lib/utils/currency'
 
 describe('convertToTWD', () => {
   it('TWD amount returns unchanged', () => {
@@ -35,6 +35,27 @@ describe('splitEqually', () => {
   })
   it('returns [] for count 0', () => {
     expect(splitEqually(100, 0, 'JPY')).toEqual([])
+  })
+})
+
+describe('splitEquallyAmong', () => {
+  const amounts = (splits: { amount: number }[]) => splits.map(s => s.amount)
+  it('new expense: the first member takes the remainder', () => {
+    expect(amounts(splitEquallyAmong(1000, 'JPY', ['a', 'b', 'c']))).toEqual([334, 333, 333])
+  })
+  it('saving again keeps the remainder on whoever has it, in any member order', () => {
+    const current = splitEquallyAmong(10, 'TWD', ['b', 'a', 'c'])
+    expect(current[0]).toEqual({ user_id: 'b', amount: 3.34 })
+    for (const ids of [['a', 'b', 'c'], ['c', 'a', 'b']]) {
+      expect(splitEquallyAmong(10, 'TWD', ids, current).find(s => s.user_id === 'b')?.amount).toBe(3.34)
+      expect(amounts(splitEquallyAmong(10, 'TWD', ids, current)).sort()).toEqual([3.33, 3.33, 3.34])
+    }
+  })
+  it('falls back to the member order when that person is no longer on it', () => {
+    expect(splitEquallyAmong(10, 'JPY', ['a', 'c'], [{ user_id: 'b', amount: 4 }, { user_id: 'a', amount: 3 }, { user_id: 'c', amount: 3 }]))
+      .toEqual([{ user_id: 'a', amount: 5 }, { user_id: 'c', amount: 5 }])
+    expect(splitEquallyAmong(10, 'JPY', [])).toEqual([])
+    expect(splitEquallyAmong(10, 'JPY', ['a'])).toEqual([{ user_id: 'a', amount: 10 }])
   })
 })
 

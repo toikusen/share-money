@@ -1,17 +1,21 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction, unbindMemberAction } from '@/lib/actions/members'
+import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
+import { BoundMember, type Binding } from './BoundMember'
+import { MergeMember, type MergeCandidate } from './MergeMember'
 
-type Member = { id: string; display_name: string; offline_trip_id?: string | null }
-type Binding = { user_id: string; offline_name: string; merged: boolean }
+type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null }
 
 type Props = {
   tripId: string
   members: Member[]
+  currentUserId: string
+  /** null = 純 TWD 帳本 */
+  exchangeRate: number | null
   inviteUrl: string
   /** 建立者才能產生專屬綁定連結(後端也會擋);任何成員都能新增、改名、刪除臨時成員 */
   isOwner: boolean
@@ -24,10 +28,16 @@ type Props = {
 const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
 
-type Dialog = { kind: 'add' } | { kind: 'member'; member: Member } | { kind: 'bound'; member: Member; binding: Binding } | null
+type Dialog =
+  | { kind: 'add' }
+  | { kind: 'member'; member: Member }
+  | { kind: 'bound'; member: Member; binding: Binding }
+  // `members` as they were on opening: the result still names someone who is gone after the refresh
+  | { kind: 'merge'; member: Member; members: Member[]; candidates: MergeCandidate[] }
+  | null
 
 /** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 新增臨時成員)+ 臨時成員小卡 */
-export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings, photos }: Props) {
+export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, isOwner, bindings, photos }: Props) {
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
@@ -38,6 +48,22 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings, pho
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [claim, setClaim] = useState<{ url: string; copied: boolean } | null>(null)
   const [isPending, startTransition] = useTransition()
+  const addButton = useRef<HTMLButtonElement>(null)
+  /** What opened the dialog. A merge or undo may remove it, then 「＋ 成員」 takes the focus. */
+  const opener = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (dialog || !opener.current) return
+    const target = opener.current.isConnected ? opener.current : addButton.current
+    opener.current = null
+    target?.focus()
+  }, [dialog])
+
+  // Accounts still in use; a deleted one stays in the trip as a name only.
+  const candidates: MergeCandidate[] = members
+    .filter(m => !m.offline_trip_id && !m.deleted_at)
+    .map(m => ({ id: m.id, name: m.display_name, boundTo: bindings.find(b => b.user_id === m.id)?.offline_name ?? null }))
+  const canMerge = isOwner && candidates.some(c => c.boundTo === null)
 
   function copyInvite() {
     setMenuOpen(false)
@@ -51,6 +77,11 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings, pho
   }
 
   function open(next: Dialog) {
+    if (!dialog) {
+      // Safari does not focus a clicked button: then the body is active.
+      const active = document.activeElement
+      opener.current = !menuOpen && active instanceof HTMLElement && active !== document.body ? active : addButton.current
+    }
     setMenuOpen(false)
     setError(null)
     setConfirmRemove(false)
@@ -110,6 +141,7 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings, pho
 
       <div className="relative shrink-0">
         <button
+          ref={addButton}
           type="button"
           onClick={() => setMenuOpen(o => !o)}
           aria-expanded={menuOpen}
@@ -144,70 +176,28 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings, pho
       </div>
 
       {dialog?.kind === 'bound' && (
-        <div
-          className="fixed inset-0 bg-ink/40 flex items-end sm:items-center justify-center z-50 sm:p-4"
-          onClick={() => setDialog(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="bound-dialog-title"
-            className="bg-white text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h2 id="bound-dialog-title" className="font-bold text-[17px]">{dialog.member.display_name}</h2>
-              <button type="button" onClick={() => setDialog(null)}
-                className="text-[13px] text-ink-4 hover:text-ink-2 p-1 transition-colors">
-                關閉
-              </button>
-            </div>
-            <p className="text-sm text-ink-2">
-              {dialog.binding.merged
-                ? `已把「${dialog.binding.offline_name}」的帳目合併到這個帳號。`
-                : `這個帳號加入時接手了臨時成員「${dialog.binding.offline_name}」的帳。`}
-            </p>
-            {dialog.binding.merged ? (
-              <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5">這次綁定是合併，無法自動解除。</p>
-            ) : !confirmRemove ? (
-              <button
-                type="button"
-                onClick={() => { setError(null); setConfirmRemove(true) }}
-                className="w-full rounded-xl text-sm font-semibold py-2.5 text-owe hover:bg-owe/5 transition-colors"
-              >
-                解除綁定
-              </button>
-            ) : (
-              <div role="group" aria-label="確認解除綁定" className="bg-owe/5 rounded-xl p-3 flex flex-col gap-2.5">
-                <p className="text-sm text-ink">
-                  解除後，帳目會回到臨時成員「{dialog.binding.offline_name}」，{dialog.member.display_name} 會被移出帳本，他建立的費用改由你管理。
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => setConfirmRemove(false)}
-                    className="flex-1 rounded-lg text-sm font-medium py-2 text-ink-2 bg-white hover:bg-fill transition-colors disabled:opacity-50"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isPending}
-                    onClick={() => run(() => unbindMemberAction(tripId, dialog.member.id))}
-                    className="flex-1 rounded-lg text-sm font-semibold py-2 text-white bg-owe hover:opacity-90 transition-opacity disabled:opacity-50"
-                  >
-                    {isPending ? '處理中…' : '確定解除'}
-                  </button>
-                </div>
-              </div>
-            )}
-            {error && <p role="alert" className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>}
-          </div>
-        </div>
+        <BoundMember
+          tripId={tripId}
+          member={{ id: dialog.member.id, name: dialog.member.display_name }}
+          binding={dialog.binding}
+          self={dialog.member.id === currentUserId}
+          onClose={() => setDialog(null)}
+        />
       )}
 
-      {dialog && dialog.kind !== 'bound' && (
+      {dialog?.kind === 'merge' && (
+        <MergeMember
+          tripId={tripId}
+          offline={{ id: dialog.member.id, name: dialog.member.display_name }}
+          candidates={dialog.candidates}
+          members={dialog.members.map(m => ({ id: m.id, name: m.display_name }))}
+          currentUserId={currentUserId}
+          exchangeRate={exchangeRate}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {(dialog?.kind === 'add' || dialog?.kind === 'member') && (
         <div
           className="fixed inset-0 bg-ink/40 flex items-end sm:items-center justify-center z-50 sm:p-4"
           onClick={() => setDialog(null)}
@@ -268,6 +258,17 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings, pho
               {isPending ? '處理中…' : member ? '儲存名字' : '新增'}
             </button>
 
+            {member && canMerge && (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => open({ kind: 'merge', member, members, candidates })}
+                className="w-full min-h-11 rounded-xl text-sm font-semibold px-3 py-2.5 text-accent bg-accent/10 hover:bg-accent/15 transition-colors disabled:opacity-50"
+              >
+                這位已經用自己的帳號加入了
+              </button>
+            )}
+
             {member && isOwner && (
               <div className="border-t border-edge pt-4 flex flex-col gap-2">
                 <button
@@ -286,13 +287,13 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings, pho
                     <span>7 天內有效，只能用一次；重新產生後舊連結會失效。</span>
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。還沒加入的人也可以用一般邀請連結，加入時選自己的名字。</p>
+                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。已經加入這個帳本的人不能用，請按上面的「這位已經用自己的帳號加入了」。還沒加入的人也可以用一般邀請連結，加入時選自己的名字。</p>
                 )}
               </div>
             )}
             {member && !isOwner && (
               <p className="border-t border-edge pt-4 text-xs text-ink-4">
-                {member.display_name}用邀請連結加入時，選自己的名字，原本的帳目就會接到他的帳號上。如果他已經加入了，請帳本建立者產生專屬綁定連結給他。
+                {member.display_name}用邀請連結加入時，選自己的名字，原本的帳目就會接到他的帳號上。如果他已經加入了，請帳本建立者處理。
               </p>
             )}
             {member && !confirmRemove && (

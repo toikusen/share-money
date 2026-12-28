@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   pushRecipients,
   memberBoundPayload,
+  memberUndonePayload,
   expenseAddedPayload,
   settlementConfirmedPayload,
   settlementRejectedPayload,
@@ -54,6 +55,12 @@ describe('memberBoundPayload', () => {
   it('words a fresh bind and a merge differently, links to the trip', () => {
     expect(memberBoundPayload('王小明', '媽媽', false, 't1'))
       .toEqual({ title: '成員已綁定', body: '王小明 接手了「媽媽」的帳。如果不是本人，請帳本建立者解除綁定', url: '/trips/t1' })
-    expect(memberBoundPayload('王小明', '媽媽', true, 't1').body).toBe('王小明 合併了「媽媽」的帳目')
+    expect(memberBoundPayload('王小明', '媽媽', true, 't1').body).toBe('「媽媽」和 王小明 是同一個人，帳目已經合併，你要付或要收的金額可能有變')
+  })
+  it('words an undo, links to the trip', () => {
+    const p = memberUndonePayload('王小明', 't1')
+    expect(p.title).toBe('成員合併已復原')
+    expect(p.body).toContain('合併到 王小明 的臨時成員已經分開')
+    expect(p.url).toBe('/trips/t1')
   })
 })

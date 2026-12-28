@@ -290,7 +290,8 @@ END $$;
 -- ------------------------------------------------------------
 -- 6. rollback: exactly the converted splits wait again, and approval works
 -- ------------------------------------------------------------
--- newest first: the 0028 rollback refuses to run while 0029 is in place
+-- newest first: each rollback refuses to run while the next migration is in place
+\ir ../rollback/0030_merge_offline_member.sql
 \ir ../rollback/0029_join_as_offline_member.sql
 \ir ../rollback/0028_remove_expense_approval.sql
 DO $$

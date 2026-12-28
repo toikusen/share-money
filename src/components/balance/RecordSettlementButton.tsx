@@ -89,8 +89,12 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         fromUser: fromUserId,
       })
       if (res?.error) { setError(res.error); return }
-      setOpen(false)
-      router.refresh()
+      // State set after an await leaves the transition unless wrapped again.
+      // Inside it, the form closes together with the new amounts, never before.
+      startTransition(() => {
+        setOpen(false)
+        router.refresh()
+      })
     })
   }
 

@@ -35,11 +35,20 @@ export function settlementRecordedPayload(payerName: string, amountText: string)
 /** Seconds the push service keeps it for an offline device: a wrong pick should be noticed. */
 export const MEMBER_BOUND_TTL = 3 * 24 * 60 * 60
 
-/** To the other members: someone took over an offline member (invite pick or claim link). */
+/** To the other members: an offline member's records moved to an account (picked on joining, claim link, or merged by the creator). */
 export function memberBoundPayload(userName: string, offlineName: string, merged: boolean, tripId: string): NotificationPayload {
   return {
     title: merged ? '成員帳目已合併' : '成員已綁定',
-    body: merged ? `${userName} 合併了「${offlineName}」的帳目` : `${userName} 接手了「${offlineName}」的帳。如果不是本人，請帳本建立者解除綁定`,
+    body: merged ? `「${offlineName}」和 ${userName} 是同一個人，帳目已經合併，你要付或要收的金額可能有變` : `${userName} 接手了「${offlineName}」的帳。如果不是本人，請帳本建立者解除綁定`,
+    url: `/trips/${tripId}`,
+  }
+}
+
+/** To the other members: the creator undid a merge. */
+export function memberUndonePayload(userName: string, tripId: string): NotificationPayload {
+  return {
+    title: '成員合併已復原',
+    body: `合併到 ${userName} 的臨時成員已經分開，你要付或要收的金額可能有變`,
     url: `/trips/${tripId}`,
   }
 }

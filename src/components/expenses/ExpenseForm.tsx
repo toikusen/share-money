@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition, useEffect, useRef } from 'react'
-import { splitEqually, isEqualSplit, splitWithRemainder, formatAmount, CURRENCIES } from '@/lib/utils/currency'
+import { splitEquallyAmong, isEqualSplit, splitWithRemainder, formatAmount, CURRENCIES } from '@/lib/utils/currency'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
 import type { Profile, Currency, SplitInput } from '@/types/database'
 
@@ -103,8 +103,7 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
     const numAmount = parseFloat(amount) || 0
     if (splitMode === 'equal') {
       const selected = members.filter(m => selectedIds.includes(m.id))
-      const amounts = splitEqually(numAmount, selected.length, currency)
-      return selected.map((m, i) => ({ user_id: m.id, amount: amounts[i] }))
+      return splitEquallyAmong(numAmount, currency, selected.map(m => m.id), initial?.splits)
     }
     return hybridResult().splits
   }
@@ -270,10 +269,10 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
               const checked = selectedIds.includes(m.id)
               const selectedMembers = members.filter(x => selectedIds.includes(x.id))
               const equalAmounts = splitMode === 'equal' && numAmount > 0
-                ? splitEqually(numAmount, selectedMembers.length, currency)
+                ? splitEquallyAmong(numAmount, currency, selectedMembers.map(x => x.id), initial?.splits)
                 : null
               const equalAmt = equalAmounts && checked
-                ? equalAmounts[selectedMembers.findIndex(x => x.id === m.id)]
+                ? equalAmounts.find(s => s.user_id === m.id)?.amount
                 : null
               const rawCustom = customAmounts[m.id]
               const isCustom = rawCustom != null && rawCustom !== ''

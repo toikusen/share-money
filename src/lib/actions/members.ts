@@ -7,17 +7,18 @@ import { redirect } from 'next/navigation'
 import { claimErrorMessage, offlineMemberErrorMessage } from '@/lib/utils/offline-member'
 import { getRequestSiteUrl } from '@/lib/site-url'
 import { sendPushToUsers } from '@/lib/push'
-import { MEMBER_BOUND_TTL, memberBoundPayload, pushRecipients } from '@/lib/notify'
+import { MEMBER_BOUND_TTL, memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
+import { mergeError, type MergeChoices, type MergeError, type MergePreview, type UndoResult } from '@/lib/utils/member-merge'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
 /**
- * Tells everyone else in the trip who took over an offline member. Best
- * effort: the binding is already committed (and in the activity log), so
- * nothing here may throw.
+ * Tells everyone in the trip but `actorId` what happened to the member
+ * `userId`. Best effort: the change is already committed (and in the activity
+ * log), so nothing here may throw.
  */
-async function notifyMemberBound(
-  supabase: SupabaseClient, tripId: string, userId: string, offlineName: string, merged: boolean,
+async function notifyMembers(
+  supabase: SupabaseClient, tripId: string, actorId: string, userId: string, payloadFor: (userName: string) => NotificationPayload,
 ) {
   try {
     const { data } = await supabase
@@ -28,12 +29,12 @@ async function notifyMemberBound(
     const name = members.find(m => m.user_id === userId)?.profiles?.display_name ?? '成員'
     const offlineIds = members.filter(m => m.profiles?.offline_trip_id).map(m => m.user_id)
     await sendPushToUsers(
-      pushRecipients(members, userId, offlineIds),
-      memberBoundPayload(name, offlineName, merged, tripId),
+      pushRecipients(members, actorId, offlineIds),
+      payloadFor(name),
       MEMBER_BOUND_TTL,
     )
   } catch (err) {
-    console.error('Failed to notify members of a binding', err)
+    console.error('Failed to notify members of a member change', err)
   }
 }
 
@@ -75,7 +76,7 @@ export async function joinTripAsAction(inviteToken: string, offlineId: string) {
   }
 
   // already_done = double click or retry: everyone was told the first time.
-  if (!row.already_done) await notifyMemberBound(supabase, row.trip_id, user.id, row.offline_name, false)
+  if (!row.already_done) await notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, false, row.trip_id))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
@@ -114,7 +115,7 @@ export async function createMemberClaimAction(offlineId: string) {
   return { url: `${await getRequestSiteUrl()}/claim/${data}` }
 }
 
-/** Binds (or merges) the offline member behind `token` to the signed-in account. */
+/** Binds the offline member behind `token` to the signed-in account; refused for someone already in the trip. */
 export async function claimOfflineMemberAction(token: string) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -127,19 +128,76 @@ export async function claimOfflineMemberAction(token: string) {
     redirect(`/claim/${encodeURIComponent(token)}?error=${code}`)
   }
 
-  await notifyMemberBound(supabase, row.trip_id, user.id, row.offline_name, row.merged)
+  await notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
   redirect(`/trips/${row.trip_id}`)
 }
 
-/** Trip creator only (RPC enforces); refused for merge bindings. */
-export async function unbindMemberAction(tripId: string, userId: string) {
+/** Trip creator only (RPC enforces). Changes nothing; `picked` may name only some of the expenses. */
+export async function previewMemberMergeAction(
+  tripId: string, offlineId: string, userId: string, picked: MergeChoices,
+): Promise<{ preview: MergePreview } | MergeError> {
   const supabase = await createClient()
-  const { error } = await supabase.rpc('unbind_member', { p_trip_id: tripId, p_user_id: userId })
-  if (error) return { error: claimErrorMessage(error.message) }
+  const { data, error } = await supabase.rpc('preview_member_merge', {
+    p_trip_id: tripId, p_offline_id: offlineId, p_user_id: userId, p_choices: picked,
+  })
+  if (error || !data) return reportMergeError('Failed to preview a member merge', error, false)
+  return { preview: data as MergePreview }
+}
+
+/** Trip creator only (RPC enforces). `version` and `choices` come unchanged from the preview on screen. */
+export async function mergeOfflineMemberAction(
+  tripId: string, offlineId: string, userId: string, version: string, choices: MergeChoices,
+): Promise<{ offlineName: string } | MergeError> {
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('merge_offline_member', {
+    p_trip_id: tripId, p_offline_id: offlineId, p_user_id: userId, p_version: version, p_choices: choices,
+  })
+  const result = data as { offline_name: string; already_done: boolean } | null
+  if (error || !result) return reportMergeError('Failed to merge an offline member', error, true)
+
+  // already_done = double click or retry: everyone was told the first time.
+  if (!result.already_done) await notifyByCreator(supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId))
+  revalidateLedger(tripId)
+  return { offlineName: result.offline_name }
+}
+
+/**
+ * Trip creator only (RPC enforces). Undoes a merge (the account stays), or
+ * releases a member bound on joining (the account leaves the trip).
+ */
+export async function unbindMemberAction(tripId: string, userId: string): Promise<{ result: UndoResult } | MergeError> {
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('unbind_member', { p_trip_id: tripId, p_user_id: userId })
+  const result = data as UndoResult | null
+  if (error || !result) return reportMergeError('Failed to unbind a member', error, true)
+
+  if (result.merged) await notifyByCreator(supabase, tripId, userId, name => memberUndonePayload(name, tripId))
+  revalidateLedger(tripId)
+  return { result }
+}
+
+function reportMergeError(what: string, error: { message: string; code?: string } | null, sent: boolean): MergeError {
+  const mapped = mergeError(error, sent)
+  if (mapped.code === 'UNKNOWN') console.error(what, error)
+  return mapped
+}
+
+/** The caller is the trip creator: the RPC before this refused anyone else. */
+async function notifyByCreator(
+  supabase: SupabaseClient, tripId: string, userId: string, payloadFor: (userName: string) => NotificationPayload,
+) {
+  try {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (user) await notifyMembers(supabase, tripId, user.id, userId, payloadFor)
+  } catch (err) {
+    console.error('Failed to notify members of a member change', err)
+  }
+}
+
+function revalidateLedger(tripId: string) {
   revalidatePath(`/trips/${tripId}`)
   revalidatePath(`/trips/${tripId}/balance`)
-  return { success: true }
 }
