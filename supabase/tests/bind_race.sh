@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SHARE-MERGE-2: two real connections, binding vs everything that writes the
-# same trip, in both orders. Run through run_local.sh (it commits fixtures and
+# SHARE-MERGE-2 / 3: two real connections, binding, merging and undoing vs
+# everything that writes the same trip, in both orders. Run through run_local.sh (it commits fixtures and
 # adds a test trigger; never point it at a shared database).
 #
 # Each case has its own trip and runs in parallel with the others. The first
@@ -26,11 +26,11 @@ DO $$ DECLARE t text; BEGIN
     EXECUTE format('CREATE TRIGGER test_pause BEFORE INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION test_pause()', t);
   END LOOP;
 END $$;
-CREATE TABLE race (name text PRIMARY KEY, trip uuid, inv uuid, mom uuid, tok uuid, mom_exp uuid, me_exp uuid, shared uuid);
+CREATE TABLE race (name text PRIMARY KEY, trip uuid, inv uuid, mom uuid, tok uuid, mom_exp uuid, me_exp uuid, shared uuid, prev jsonb);
 -- a = creator, b = member, c / d = not members yet
 CREATE FUNCTION who(p_case text, p text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
   -- merge-*: b sorts after mom, so a delete reaches her split before b's
-  SELECT CASE WHEN p_case LIKE 'merge-%' AND p = 'b' THEN 'ffffffff-ffff-4fff-8fff-ffffffffffff' ELSE md5(p_case || p)::uuid END $$;
+  SELECT CASE WHEN p_case LIKE 'merge-%' AND p = 'b' THEN overlay(md5(p_case || p) PLACING 'ffffffff' FROM 1)::uuid ELSE md5(p_case || p)::uuid END $$;
 CREATE FUNCTION act(p_case text, p text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims', json_build_object('sub', who(p_case, p))::text, false) $$;
 CREATE FUNCTION sp(VARIADIC p uuid[]) RETURNS jsonb LANGUAGE sql AS $$
@@ -52,11 +52,13 @@ BEGIN
   -- remove-*: a member with records can't be removed
   IF p_case LIKE 'merge-%' OR p_case LIKE 'remove-%' THEN DELETE FROM expenses WHERE id = r.mom_exp; END IF;
   IF p_case LIKE 'remove-%' THEN DELETE FROM expenses WHERE id = r.shared; END IF;
+  r.prev := preview_member_merge(r.trip, r.mom, b);
   INSERT INTO race SELECT r.*;
 END $$;
 SQL
 
-# name, who1, sql1, pause, who2, sql2, expected error of 1, expected error of 2  ("-" = must succeed)
+# name, who1, sql1, pause, who2, sql2, expected error of 1, expected error of 2
+# ("-" = must succeed, "=text" = must succeed and print text)
 CASES=()
 add() { CASES+=("$1~$2~$3~$4~$5~$6~$7~$8"); }
 CLAIM='SELECT claim_offline_member(tok) FROM race WHERE name = :c'
@@ -89,7 +91,7 @@ for b in claim:"$CLAIM" pick:"$PICK"; do
   add "delete-then-$k"     a 'SELECT delete_expense(mom_exp) FROM race WHERE name = :c' activity_logs c "$q" - -
   add "link-then-$k"       a 'SELECT create_member_claim(mom) FROM race WHERE name = :c' member_claims c "$q" - "$([[ $k == claim ]] && echo INVALID_CLAIM || echo -)"
 done
-add "join-self-then-claim" c 'SELECT join_trip(inv) FROM race WHERE name = :c' activity_logs c "$CLAIM" - -
+add "join-self-then-claim" c 'SELECT join_trip(inv) FROM race WHERE name = :c' activity_logs c "$CLAIM" - MERGE_NOT_OWNER
 add "join-self-then-pick"  c 'SELECT join_trip(inv) FROM race WHERE name = :c' activity_logs c "$PICK"  - ALREADY_MEMBER
 add "two-pick"        c "$PICK"  trip_members d "$PICK"  - MEMBER_UNAVAILABLE
 add "two-claim"       c "$CLAIM" trip_members d "$CLAIM" - INVALID_CLAIM
@@ -98,8 +100,41 @@ add "pick-then-claim" c "$PICK"  trip_members d "$CLAIM" - INVALID_CLAIM
 add "double-click"    c "$PICK"  trip_members c "$PICK"  - -
 add "remove-then-claim" a 'SELECT remove_offline_member(mom) FROM race WHERE name = :c' activity_logs c "$CLAIM" - INVALID_CLAIM
 add "remove-then-pick"  a 'SELECT remove_offline_member(mom) FROM race WHERE name = :c' activity_logs c "$PICK"  - MEMBER_UNAVAILABLE
-# merge (b is already a member) vs a direct delete of a shared expense
-add "merge-then-rawdelete" b "$CLAIM" expense_splits a 'DELETE FROM expenses WHERE id = (SELECT shared FROM race WHERE name = :c)' - -
+# the creator merges mom into b, who is already a member. Merge first: writers
+# naming mom are refused. Writer first: the preview is outdated.
+MERGE='SELECT merge_offline_member(trip, mom, who(name,$$b$$), prev->>$$version$$, prev->$$choices$$) FROM race WHERE name = :c'
+RAWDEL='DELETE FROM expenses WHERE id = (SELECT shared FROM race WHERE name = :c)'
+add "merge-then-rawdelete" a "$MERGE" expense_splits a "$RAWDEL" - -
+add "merge-then-delete"    a "$MERGE" expense_splits a 'SELECT delete_expense(shared) FROM race WHERE name = :c' - -
+add "merge-then-create"    a "$MERGE" expense_splits a "$OWNSPLIT" - SPLIT_USER_NOT_MEMBER
+add "merge-then-paidby"    a "$MERGE" activity_logs  a "$PAIDBY"   - PAID_BY_NOT_MEMBER
+add "merge-then-update"    a "$MERGE" activity_logs  a "$UPD"      - SPLIT_USER_NOT_MEMBER
+add "merge-then-settle-to" a "$MERGE" activity_logs  a "$PAYMOM"   - SPLIT_USER_NOT_MEMBER
+add "merge-then-settle-by" a "$MERGE" activity_logs  a "$MOMPAYS"  - PAID_BY_NOT_MEMBER
+add "merge-then-claim"     a "$MERGE" trip_members   c "$CLAIM"    - INVALID_CLAIM
+add "merge-then-pick"      a "$MERGE" trip_members   c "$PICK"     - MEMBER_UNAVAILABLE
+add "merge-then-same"      a "$MERGE" trip_members   a "$MERGE"    - '="already_done": true'
+add "merge-then-other"     a "$MERGE" trip_members   a 'SELECT merge_offline_member(trip, mom, who(name,$$a$$), $$x$$, $${}$$) FROM race WHERE name = :c' - MEMBER_UNAVAILABLE
+add "create-then-merge"    a "$OWNSPLIT" expense_splits a "$MERGE" - PREVIEW_OUTDATED
+add "update-then-merge"    a "$UPD"      activity_logs  a "$MERGE" - PREVIEW_OUTDATED
+add "settle-then-merge"    a "$PAYMOM"   activity_logs  a "$MERGE" - PREVIEW_OUTDATED
+add "delete-then-merge"    a 'SELECT delete_expense(shared) FROM race WHERE name = :c' activity_logs a "$MERGE" - PREVIEW_OUTDATED
+add "rawdelete-then-merge" a "$RAWDEL"   expense_splits a "$MERGE" - PREVIEW_OUTDATED
+add "claim-then-merge"     c "$CLAIM"    trip_members   a "$MERGE" - MEMBER_UNAVAILABLE
+# undo-*: mom is merged into b first
+UNMERGE='SELECT unbind_member(trip, who(name,$$b$$)) FROM race WHERE name = :c'
+EDIT='SELECT update_expense_with_splits(shared, $$x$$, 20, $$TWD$$, who(name,$$a$$), now(), sp(who(name,$$a$$), who(name,$$b$$))) FROM race WHERE name = :c'
+add "undo-then-update"     a "$UNMERGE" activity_logs  a "$EDIT"    - -
+add "undo-then-rawdelete"  a "$UNMERGE" expense_splits a "$RAWDEL"  - -
+add "undo-then-undo"       a "$UNMERGE" activity_logs  a "$UNMERGE" - NOT_BOUND
+add "undo-after-update"    a "$EDIT"    activity_logs  a "$UNMERGE" - '="changed": [{'
+add "undo-after-rawdelete" a "$RAWDEL"  expense_splits a "$UNMERGE" - '="deleted": 1'
+# deadlock-*: one direct DELETE of many rows, highest id first, against our
+# lowest first. It holds the trip's last expense when we start, then wants the
+# first. We give up (timeouts below), unchanged, with a code that says to retry.
+MANYDEL='BEGIN; DELETE FROM expenses WHERE id = (SELECT greatest(me_exp, mom_exp, shared) FROM race WHERE name = :c); SELECT pg_sleep(1), :c; DELETE FROM expenses WHERE trip_id = (SELECT trip FROM race WHERE name = :c); COMMIT'
+add "deadlock-merge"      a "$MANYDEL" "" a "$MERGE"   - TRY_AGAIN
+add "deadlock-undo"       a "$MANYDEL" "" a "$UNMERGE" - TRY_AGAIN
 # unbind: the account must not keep writing after it was removed
 UNBIND='SELECT unbind_member(trip, who(name,$$c$$)) FROM race WHERE name = :c'
 CMINE='SELECT create_expense_with_splits(trip, $$x$$, 20, $$TWD$$, who(name,$$c$$), now(), sp(who(name,$$a$$), who(name,$$c$$))) FROM race WHERE name = :c'
@@ -115,6 +150,7 @@ add "bound-confirmall-then-unbind" c 'SELECT approve_all_pending()' activity_log
 
 run() { # file, case, who, pause, sql
   { echo "SELECT act('$2', '$3');"; [[ -n "$4" ]] && echo "SELECT set_config('test.pause', '$4', false);"
+    [[ $2 == deadlock-* ]] && echo "SET deadlock_timeout = '$([[ $1 == *.1 ]] && echo 20s || echo 2s)';"
     local quoted="'$2'"; echo "${5//:c/$quoted};"; } | psql -Atq >"$1" 2>&1 || true
 }
 one() {
@@ -127,6 +163,9 @@ SELECT create_expense_with_splits(trip, 'by-c' || name, 10, 'TWD', who(name, 'c'
 SELECT act('$name', 'a'); SELECT create_settlement(trip, who(name, 'c'), 3, 'TWD', now()) FROM race WHERE name = '$name';
 SQL
   fi
+  if [[ $name == undo-* || $name == deadlock-undo ]]; then
+    psql -q -v ON_ERROR_STOP=1 -c "SELECT act('$name', 'a')" -c "${MERGE//:c/'$name'}" >/dev/null
+  fi
   run "$OUT/$name.1" "$name" "$w1" "$pause" "$q1" & local p=$!
   # start the second one once the first is really asleep inside its RPC
   for _ in $(seq 40); do
@@ -138,7 +177,8 @@ SQL
   local bad=""
   for i in 1 2; do
     local want=$e1; [[ $i == 2 ]] && want=$e2
-    if [[ $want == - ]]; then grep -q ERROR "$OUT/$name.$i" && bad+=" session$i: $(grep ERROR "$OUT/$name.$i")"
+    if [[ $want == =* ]]; then grep -qF -- "${want#=}" "$OUT/$name.$i" || bad+=" session$i: expected ${want#=}, got: $(tr '\n' ' ' <"$OUT/$name.$i")"
+    elif [[ $want == - ]]; then grep -q ERROR "$OUT/$name.$i" && bad+=" session$i: $(grep ERROR "$OUT/$name.$i")"
     else grep -q "ERROR:  $want" "$OUT/$name.$i" || bad+=" session$i: expected $want, got: $(tr '\n' ' ' <"$OUT/$name.$i")"; fi
   done
   local left; left="$(psql -Atc "
@@ -150,8 +190,8 @@ SQL
       (SELECT 'log names a vanished member' FROM activity_logs a, t, race r WHERE r.name = '$name' AND r.name NOT LIKE 'remove-%' AND a.trip_id = t.trip
          AND a.details::text LIKE '%' || r.mom || '%' AND a.action <> 'member.unbound' AND r.mom NOT IN (SELECT * FROM m) LIMIT 1),
       (SELECT 'member count ' || count(*) FROM m HAVING count(*) <> 3))")"
-  [[ "$name" == *join-self-then-pick && "$left" == "member count 4" ]] && left=""   # plain join won: nobody bound
-  [[ ( "$name" == merge-* || "$name" == remove-* ) && "$left" == "member count 2" ]] && left=""                 # one person fewer, as asked
+  [[ "$name" == join-self-then-* && "$left" == "member count 4" ]] && left=""   # plain join won: nobody bound
+  [[ ( "$name" == merge-* || "$name" == remove-* || "$name" == deadlock-undo ) && "$left" == "member count 2" ]] && left=""                 # one person fewer, as asked
   [[ -n "$left" ]] && bad+=" data: $left"
   if [[ -n "$bad" ]]; then echo "FAIL  $name:$bad"; else echo "ok    $name"; fi
 }

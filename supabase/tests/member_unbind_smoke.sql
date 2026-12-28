@@ -206,10 +206,12 @@ DO $$ BEGIN
 END $$;
 SET LOCAL ROLE authenticated;
 
--- 4. merge bindings are refused; unknown bindings too
-SELECT set_config('request.jwt.claims',
-  '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-SELECT claim_offline_member((SELECT id FROM smoke_ids WHERE key = 'tok_dad'));
+-- 4. merges from before 0030 (nothing saved) are refused; unknown bindings too.
+--    Undoing newer ones: merge_smoke.sql.
+RESET ROLE;
+SELECT bind_offline_member('d0000000-0000-4000-8000-000000000010', (SELECT id FROM smoke_ids WHERE key = 'dad'),
+                           'b0000000-0000-4000-8000-000000000002');
+SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 DO $$ BEGIN
