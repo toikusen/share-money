@@ -311,6 +311,7 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
                       {checked && isCustom && (
                         <button
                           type="button"
+                          data-edits
                           aria-label={`清除 ${m.display_name} 的自訂金額`}
                           onClick={() => { edited.current = true; setCustomAmounts(prev => ({ ...prev, [m.id]: '' })) }}
                           className="text-ink-4 hover:text-ink-2 text-sm leading-none transition-colors"

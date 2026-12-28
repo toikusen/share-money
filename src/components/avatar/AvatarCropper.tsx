@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { TroubleNote } from '@/components/TroubleNote'
+import { markUnsent, sendsFrom } from '@/lib/unsent'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { AVATAR_SIZE } from '@/lib/utils/avatar'
@@ -47,6 +48,7 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
   }, [image, width, height, view])
 
   function save() {
+    sendsFrom(dialog.current)
     void run(async () => {
       const blob = await new Promise<Blob | null>(resolve => canvas.current!.toBlob(resolve, 'image/jpeg', 0.85)).catch(() => null)
       if (!blob) return { error: '照片處理失敗，請換一張試試' }
@@ -78,6 +80,7 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
           onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY } }}
           onPointerMove={e => {
             if (!drag.current) return
+            markUnsent(e.currentTarget)
             const side = e.currentTarget.clientWidth
             move({ dx: (drag.current.x - e.clientX) / side, dy: (drag.current.y - e.clientY) / side })
             drag.current = { x: e.clientX, y: e.clientY }
@@ -87,6 +90,7 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
           onKeyDown={e => {
             if (!ARROWS[e.key]) return
             e.preventDefault()
+            markUnsent(e.currentTarget)
             move(ARROWS[e.key])
           }}
         />

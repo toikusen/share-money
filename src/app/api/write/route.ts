@@ -9,7 +9,8 @@ import {
 } from '@/lib/actions/members'
 import { deleteAccountAction, deletePaymentAccountAction, signOutAction, updateDisplayNameAction, upsertPaymentAccountAction } from '@/lib/actions/profile'
 import { createClient } from '@/lib/supabase/server'
-import { NOT_ALLOWED, SIGN_IN } from '@/lib/utils/access'
+import { getCaller } from '@/lib/supabase/caller'
+import { NOT_ALLOWED } from '@/lib/utils/access'
 import { createTripAction, deleteTripAction, updateExchangeRateAction, updateTripCurrencyAction, updateTripInfoAction } from '@/lib/actions/trips'
 
 /** Everything the pages may write. Each one checks for itself who is asking. */
@@ -64,10 +65,9 @@ async function readUpTo(request: Request, limit: number): Promise<Blob | null> {
 /** The database says the same to somebody signed out and to somebody without the right. */
 async function explainDenied(result: unknown): Promise<unknown> {
   if (typeof result !== 'object' || result === null || !('access' in result) || result.access !== 'denied') return result
-  const { data: { user }, error } = await (await createClient()).auth.getUser()
-  // Asking may fail too: only a clear answer means signed out.
-  const signedOut = !user && error?.name !== 'AuthRetryableFetchError'
-  return { ...result, error: signedOut ? SIGN_IN : NOT_ALLOWED, access: signedOut ? 'login' : 'denied' }
+  const caller = await getCaller(await createClient())
+  if (caller.user) return { ...result, error: NOT_ALLOWED }
+  return { ...result, error: caller.error, access: caller.signedOut ? 'login' : 'unknown' }
 }
 
 /**

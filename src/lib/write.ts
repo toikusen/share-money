@@ -15,11 +15,37 @@ const TOO_SLOW = `等太久沒有回應，${UNSURE}`
 const TOO_LARGE = '內容太大，沒有送出。請縮短文字，或換一張小一點的照片。'
 const OTHER_VERSION = '網站剛剛更新，沒有送出。請重新整理後再試一次。'
 
+/** These change nothing, so nothing is lost when a reload cuts them off. */
+const READS: (keyof Writes)[] = ['wasRecorded', 'previewMemberMerge']
+let onTheWay = 0
+let anyTrouble = false
+
+/**
+ * Whether loading the page again would cut off a write that is still waiting for
+ * its answer, or wipe the error of one that was under way at the same time.
+ */
+export const mayInterrupt = () => onTheWay > 0 || anyTrouble
+
+/** Sends one write (see `send`) and counts it until its answer is here. */
+export async function write<Name extends keyof Writes>(name: Name, ...args: Parameters<Writes[Name]>): Promise<Awaited<ReturnType<Writes[Name]>> | Trouble> {
+  if (READS.includes(name)) return send(name, ...args)
+  if (onTheWay++ === 0) anyTrouble = false
+  let fine = false
+  try {
+    const reply = await send(name, ...args)
+    fine = !isTrouble(reply)
+    return reply
+  } finally {
+    onTheWay--
+    if (!fine) anyTrouble = true
+  }
+}
+
 /**
  * Sends one write and always comes back with an answer: what the server said, or
  * what to tell the user. Never throws and never repeats a request by itself.
  */
-export async function write<Name extends keyof Writes>(
+async function send<Name extends keyof Writes>(
   name: Name, ...args: Parameters<Writes[Name]>
 ): Promise<Awaited<ReturnType<Writes[Name]>> | Trouble> {
   if (navigator.onLine === false) return { error: NOT_SENT }

@@ -6,10 +6,20 @@ import { appUpdate } from '@/lib/app-update'
 import { hasUnsent, sendingForm } from '@/lib/unsent'
 import { rememberSaved } from '@/lib/saved-notice'
 import { pageRefresh, refreshInPlace } from '@/lib/utils/refresh'
-import { isTrouble, type Trouble } from '@/lib/write'
+import { isTrouble, mayInterrupt, type Trouble } from '@/lib/write'
 
 const REFRESH_WITHIN_MS = 8_000
 export const NO_CONNECTION = '現在連不上，請稍後再試。'
+
+/** Two answers may arrive together; the page is loaded again once. */
+let reloading = false
+
+/**
+ * `reload`: the page may be loaded again to show what was saved. `stay`: not
+ * here, `apply` shows something that would be lost. `notSaved`: the same, and
+ * what was sent now was not saved, only something sent before.
+ */
+type Outcome = 'reload' | 'stay' | 'notSaved'
 
 /**
  * Shows the outcome of a write together with the new data: `apply` (closing the
@@ -32,22 +42,27 @@ export function useShowDone() {
     return () => { gone.current = true; clearTimeout(timer.current) }
   }, [])
 
-  /** `mayReload`: false when `apply` shows something that a reload would lose */
-  async function showDone(apply: () => void, mayReload = true) {
+  async function showDone(apply: () => void, outcome: Outcome = 'reload') {
     let applied = false
     const once = () => { if (!applied && !gone.current) { applied = true; apply() } }
     clearTimeout(timer.current)
     setLate(false)
     let refreshed = false
-    const version = await pageRefresh.saved(() => {
+    const refresh = () => {
       refreshed = true
       startTransition(() => { once(); router.refresh() })
-    })
+    }
+    const version = await (outcome === 'notSaved' ? pageRefresh.changedBefore(refresh) : pageRefresh.saved(refresh))
     if (!refreshed) once()
     if (version === 'new') {
       // Only the whole page can show what was saved. The notice says so instead
-      // when that would lose something.
-      if (mayReload && !hasUnsent()) { rememberSaved(); window.location.reload() }
+      // when that would lose something; with other writes on their way the last
+      // one to succeed does it.
+      if (outcome === 'reload' && !reloading && !mayInterrupt() && !hasUnsent()) {
+        reloading = true
+        rememberSaved()
+        window.location.reload()
+      }
       return
     }
     // Still loading: the answer is known, so stop waiting for the amounts.

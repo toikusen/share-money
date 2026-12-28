@@ -95,10 +95,32 @@ describe('POST /api/write', () => {
       expect(error).toContain('沒有權限')
       expect(error).not.toMatch(/登入|[a-z]/)
     })
-    it('42501 while nobody can tell who it is: does not send them to sign in', async () => {
+    const signedOut: [string, object | null][] = [
+      ['no session', { name: 'AuthSessionMissingError', status: 400 }], ['a 401', { status: 401 }], ['a 403', { status: 403 }],
+      ['a login that cannot be renewed', { status: 400, code: 'refresh_token_not_found' }],
+    ]
+    const noAnswer: [string, object][] = [
+      ['no connection', { name: 'AuthRetryableFetchError', status: 0 }], ['a 500', { name: 'AuthApiError', status: 500 }], ['a 429', { name: 'AuthApiError', status: 429 }],
+    ]
+    // Refused by the database, and asked before anything is written
+    const asks: [string, unknown[]][] = [['deleteExpense', ['e1', 't1']], ['createExpense', [expense]], ['deleteTrip', ['t1']], ['deletePaymentAccount', []], ['switchAvatar', [null, 'text']]]
+    it.each(signedOut)('%s: sign in again', async (_, error) => {
       rpc.mockResolvedValue(denied)
-      getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthRetryableFetchError' } })
-      expect((await result(post('deleteExpense', ['e1', 't1']))).error).not.toContain('登入')
+      getUser.mockResolvedValue({ data: { user: null }, error })
+      for (const [name, args] of asks) expect((await result(post(name, args))).error, name).toContain('請重新登入')
+    })
+    it.each(noAnswer)('%s: cannot connect, nothing about signing in', async (_, error) => {
+      rpc.mockResolvedValue(denied)
+      getUser.mockResolvedValue({ data: { user: null }, error })
+      for (const [name, args] of asks) {
+        const reply = await result(post(name, args))
+        expect(reply.error, name).toContain('現在連不上，沒有存')
+        expect(reply.error, name).not.toContain('登入')
+      }
+    })
+    it('asking fails altogether: the same', async () => {
+      getUser.mockRejectedValue(new Error('x'))
+      expect((await result(post('createExpense', [expense]))).error).toContain('現在連不上，沒有存')
     })
   })
 

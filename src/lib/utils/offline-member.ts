@@ -21,6 +21,7 @@ export function offlineMemberErrorMessage(message: string, name: string): string
 }
 
 const CLAIM_MESSAGES: Record<string, string> = {
+  NO_ANSWER: '現在連不上，還沒有接手。請稍後再試一次。',
   // order matters: ALREADY_BOUND_ANOTHER contains ALREADY_BOUND
   ALREADY_BOUND_ANOTHER: '你在這個帳本已經綁定過另一位成員，一個帳號只能綁定一位',
   ALREADY_BOUND: '這位成員已經被綁定了',

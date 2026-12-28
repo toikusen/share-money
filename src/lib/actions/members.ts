@@ -1,6 +1,7 @@
 // src/lib/actions/members.ts
 'use server'
 
+import { getCaller } from '@/lib/supabase/caller'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
@@ -41,8 +42,11 @@ async function notifyMembers(
 
 export async function joinTripAction(inviteToken: string) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect(`/login?next=${encodeURIComponent(`/join/${inviteToken}`)}`)
+  const caller = await getCaller(supabase)
+  if (!caller.user) {
+    if (!caller.signedOut) return { error: caller.error }
+    redirect(`/login?next=${encodeURIComponent(`/join/${inviteToken}`)}`)
+  }
 
   const { data, error } = await supabase.rpc('join_trip', {
     p_invite_token: inviteToken,
@@ -64,8 +68,11 @@ export async function joinTripAction(inviteToken: string) {
 export async function joinTripAsAction(inviteToken: string, offlineId: string) {
   const joinPath = `/join/${encodeURIComponent(inviteToken)}`
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect(`/login?next=${encodeURIComponent(joinPath)}`)
+  const caller = await getCaller(supabase)
+  if (!caller.user) {
+    if (!caller.signedOut) redirect(`${joinPath}?error=JOIN_FAILED`)
+    redirect(`/login?next=${encodeURIComponent(joinPath)}`)
+  }
 
   const { data, error } = await supabase.rpc('join_trip_as', { p_invite_token: inviteToken, p_offline_id: offlineId })
   const row = (data as { trip_id: string; offline_name: string; already_done: boolean }[] | null)?.[0]
@@ -77,7 +84,7 @@ export async function joinTripAsAction(inviteToken: string, offlineId: string) {
   }
 
   // already_done = double click or retry: everyone was told the first time.
-  if (!row.already_done) await notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, false, row.trip_id))
+  if (!row.already_done) await notifyMembers(supabase, row.trip_id, caller.user.id, caller.user.id, name => memberBoundPayload(name, row.offline_name, false, row.trip_id))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
@@ -119,8 +126,11 @@ export async function createMemberClaimAction(offlineId: string) {
 /** Binds the offline member behind `token` to the signed-in account; refused for someone already in the trip. */
 export async function claimOfflineMemberAction(token: string) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect(`/login?next=${encodeURIComponent(`/claim/${token}`)}`)
+  const caller = await getCaller(supabase)
+  if (!caller.user) {
+    if (!caller.signedOut) redirect(`/claim/${encodeURIComponent(token)}?error=NO_ANSWER`)
+    redirect(`/login?next=${encodeURIComponent(`/claim/${token}`)}`)
+  }
 
   const { data, error } = await supabase.rpc('claim_offline_member', { p_token: token })
   const row = (data as { trip_id: string; offline_name: string; merged: boolean }[] | null)?.[0]
@@ -129,7 +139,7 @@ export async function claimOfflineMemberAction(token: string) {
     redirect(`/claim/${encodeURIComponent(token)}?error=${code}`)
   }
 
-  await notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id))
+  await notifyMembers(supabase, row.trip_id, caller.user.id, caller.user.id, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
