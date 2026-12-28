@@ -197,7 +197,7 @@ export default function DemoPage() {
           <p>
             這頁是靜態的畫面，真正登入之後還有幾件事是這裡看不到的：
             邀請連結、被列為分攤對象時的確認與異議、同一本帳有人記帳時其他人畫面的即時更新、
-            推播通知，以及按「記錄還款」讓餘額歸零而不用刪掉任何費用。
+            推播通知，以及按「記錄我已付款」讓餘額歸零而不用刪掉任何費用。
           </p>
           <p>
             這些功能的說明在<Link href="/guide" className="text-accent hover:underline mx-1">使用教學</Link>，
