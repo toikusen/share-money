@@ -45,7 +45,7 @@ function spend(offset, title, amount, paidBy, { currency = 'JPY', among = ['me',
   const id = `e${++seq}`
   const at = `${day(offset)}T${time}:00+08:00`
   return {
-    id, kind: 'expense', title, amount, currency, paid_by: paidBy, created_by: by, note: null, paid_at: new Date(at).toISOString(),
+    id, kind: 'expense', title, amount, currency, paid_by: paidBy, created_by: by, note: null, version: 1, paid_at: new Date(at).toISOString(),
     created_at: `2026-01-01T00:00:00.${String(seq).padStart(6, '0')}Z`, payer: { id: paidBy, display_name: PEOPLE[paidBy] },
     expense_splits: split(id, shares ?? evenly(amount, among), status),
   }
@@ -155,7 +155,7 @@ function answer(tripId, table, body) {
     // Newest first, like the ledger page asks for; the settlement page does not care
     case 'expenses': return [...t.rows].sort((a, b) => b.paid_at.localeCompare(a.paid_at))
     case 'profiles': return { display_name: PEOPLE.me }
-    case 'rpc/remove_expense': t.rows = t.rows.filter(r => r.id !== body.p_expense_id); return null
+    case 'rpc/drop_expense': t.rows = t.rows.filter(r => r.id !== body.p_expense_id); return { status: 'gone' }
     default: return []
   }
 }

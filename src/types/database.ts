@@ -50,6 +50,8 @@ export type Expense = {
   note: string | null
   created_at: string
   kind: ExpenseKind
+  /** 0035+: one higher with every change; an edit says which one it started from */
+  version: number
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'

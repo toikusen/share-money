@@ -364,10 +364,16 @@ BEGIN
   END IF;
 
   UPDATE expense_splits SET approval_status = 'approved'
-  WHERE expense_id = p_expense_id AND user_id = auth.uid() AND approval_status <> 'approved';
+  WHERE expense_id = p_expense_id AND user_id = auth.uid() AND approval_status = 'pending';
   GET DIAGNOSTICS v_changed = ROW_COUNT;
 
-  IF v_changed = 0 THEN RETURN NULL; END IF;
+  IF v_changed = 0 THEN
+    -- Rejected while this waited for the row (0035)
+    IF EXISTS (SELECT 1 FROM expense_splits WHERE expense_id = p_expense_id AND user_id = auth.uid() AND approval_status = 'rejected') THEN
+      RAISE EXCEPTION 'EXPENSE_REJECTED';
+    END IF;
+    RETURN NULL;
+  END IF;
 
   -- A settlement's only split is the receiver, so this approval IS the
   -- confirmation. paid_by is the debtor who recorded it.
@@ -409,10 +415,16 @@ BEGIN
   END IF;
 
   UPDATE expense_splits SET approval_status = 'rejected'
-  WHERE expense_id = p_expense_id AND user_id = auth.uid() AND approval_status <> 'rejected';
+  WHERE expense_id = p_expense_id AND user_id = auth.uid() AND approval_status = 'pending';
   GET DIAGNOSTICS v_changed = ROW_COUNT;
 
-  IF v_changed = 0 THEN RETURN false; END IF;
+  IF v_changed = 0 THEN
+    -- Whatever arrives late, a confirmed settlement stays confirmed (0035).
+    IF EXISTS (SELECT 1 FROM expense_splits WHERE expense_id = p_expense_id AND user_id = auth.uid() AND approval_status = 'approved') THEN
+      RAISE EXCEPTION 'SETTLEMENT_CONFIRMED';
+    END IF;
+    RETURN false;
+  END IF;
 
   -- paid_by is the debtor who recorded the settlement.
   INSERT INTO activity_logs (trip_id, actor_id, action, details)

@@ -21,6 +21,7 @@ type Props = {
     paid_at: string
     note: string | null
     kind: ExpenseKind
+    version: number
     payer: MemberProfile | null
     expense_splits: Array<{ user_id: string; amount: number }>
   }
@@ -43,6 +44,8 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
   const payerName = memberMap[expense.paid_by] ?? expense.payer?.display_name ?? '成員'
   const title = isSettlement ? `${payerName}還給${memberMap[receiverId ?? ''] ?? '成員'}` : expense.title
   const { run, busy: isDeleting, trouble, setTrouble } = useWrite()
+  /** What it was called to be now, when deleting was refused because of a change */
+  const told = useRef(0)
   const panelRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   useEffect(() => { onCloseRef.current = onClose })
@@ -79,7 +82,11 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
 
   function remove() {
     if (!confirm(isSettlement ? '確定要刪除這筆還款嗎？刪除後會重新計算結算金額。' : '確定要刪除這筆費用嗎？分帳資料會一併刪除。')) return
-    void run(() => write('deleteExpense', expense.id, tripId), () => onCloseRef.current())
+    void run(async () => {
+      const reply = await write('deleteExpense', expense.id, tripId, Math.max(expense.version, told.current))
+      if ('version' in reply && reply.version) told.current = reply.version
+      return reply
+    }, () => onCloseRef.current())
   }
 
   return (

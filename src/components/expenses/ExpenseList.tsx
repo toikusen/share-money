@@ -26,6 +26,7 @@ export type ExpenseDisplayRow = {
   paid_at: string
   note: string | null
   kind: ExpenseKind
+  version: number
   expense_splits: Array<{ user_id: string; amount: number; approval_status: ApprovalStatus }>
   payer: MemberProfile | null
 }
@@ -137,12 +138,15 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
 
   // ---------- Details, edit ----------
 
-  const [dialog, setDialog] = useState<{ id: string; edit: boolean } | null>(null)
+  const [dialog, setDialog] = useState<{ id: string; edit?: ExpenseDisplayRow } | null>(null)
   const opener = useRef<HTMLElement | null>(null)
   const current = dialog ? expenses.find(e => e.id === dialog.id) ?? null : null
+  // As it was when the form was opened: what is typed belongs to that, whatever
+  // a refresh brings, and stays when the expense is deleted meanwhile.
+  const editing = dialog?.edit
   function openDetails(id: string, button: HTMLElement) {
     opener.current = button
-    setDialog({ id, edit: false })
+    setDialog({ id })
   }
   function closeDialog() {
     setDialog(null)
@@ -309,7 +313,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
 
     </section>
       {/* Outside the size container: there position: fixed would not mean the screen */}
-      {current && !dialog?.edit && (
+      {current && !editing && (
         <ExpenseDetailModal
           tripId={tripId}
           expense={current}
@@ -317,14 +321,14 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
           currentUserId={currentUserId}
           timeZone={timeZone}
           status={current.kind === 'settlement' ? settlementStatus(current) : countsTowardBalance(current) ? null : '不計入結算和合計'}
-          onEdit={current.created_by === currentUserId && current.kind === 'expense' ? () => setDialog({ id: current.id, edit: true }) : null}
+          onEdit={current.created_by === currentUserId && current.kind === 'expense' ? () => setDialog({ id: current.id, edit: current }) : null}
           canDelete={current.created_by === currentUserId && !settlementLocked(current)}
           onClose={closeDialog}
         />
       )}
-      {current && dialog?.edit && (
+      {editing && (
         <EditExpense
-          key={current.id}
+          key={editing.id}
           heading="編輯費用"
           submitLabel="儲存變更"
           pendingLabel="儲存中..."
@@ -332,15 +336,16 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
           currentUserId={currentUserId}
           foreignCurrency={foreignCurrency}
           initial={{
-            title: current.title,
-            amount: current.amount,
-            currency: current.currency,
-            paidBy: current.paid_by,
-            paidAt: current.paid_at,
-            note: current.note ?? '',
-            splits: current.expense_splits.map(s => ({ user_id: s.user_id, amount: s.amount })),
+            title: editing.title,
+            amount: editing.amount,
+            currency: editing.currency,
+            paidBy: editing.paid_by,
+            paidAt: editing.paid_at,
+            note: editing.note ?? '',
+            splits: editing.expense_splits.map(s => ({ user_id: s.user_id, amount: s.amount })),
           }}
-          save={values => write('updateExpense', { expenseId: current.id, tripId, ...values })}
+          version={editing.version}
+          save={(values, attempt) => write('updateExpense', { ...attempt, expenseId: editing.id, tripId, ...values })}
           onClose={closeDialog}
         />
       )}
@@ -348,9 +353,30 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
   )
 }
 
-type FormProps = Omit<React.ComponentProps<typeof ExpenseForm>, 'busy' | 'trouble' | 'onTrouble' | 'onSubmit'>
+type FormProps = Omit<React.ComponentProps<typeof ExpenseForm>, 'busy' | 'trouble' | 'onTrouble' | 'onSubmit' | 'checkMembers'>
 
-function EditExpense({ save, ...props }: FormProps & { save: (values: ExpenseFormValues) => Promise<object> }) {
+/** What tells the server which request is older: see save_expense (0035). */
+type Attempt = { requestId: string; version: number; earlier: string[] }
+
+function EditExpense({ save, version, ...props }: FormProps & { version: number; save: (values: ExpenseFormValues, attempt: Attempt) => Promise<object> }) {
   const { run, busy, trouble, setTrouble } = useWrite()
-  return <ExpenseForm {...props} busy={busy} trouble={trouble} onTrouble={setTrouble} onSubmit={values => void run(() => save(values), props.onClose)} />
+  const attempt = useRef<Attempt>({ requestId: '', version, earlier: [] })
+  const lastSent = useRef('')
+
+  async function send(values: ExpenseFormValues) {
+    const { requestId, earlier } = attempt.current
+    const sent = JSON.stringify(values)
+    // The same again keeps its number, so that it is known to be saved already.
+    if (!requestId || sent !== lastSent.current) {
+      attempt.current = { ...attempt.current, requestId: crypto.randomUUID(), earlier: requestId ? [...earlier, requestId] : earlier }
+      lastSent.current = sent
+    }
+    const reply = await save(values, attempt.current)
+    // Refused because of something newer. The user now knows what that is, so
+    // sending again is a new request that starts from there.
+    if ('version' in reply && typeof reply.version === 'number') attempt.current = { requestId: '', version: reply.version, earlier: [] }
+    return reply
+  }
+
+  return <ExpenseForm {...props} checkMembers busy={busy} trouble={trouble} onTrouble={setTrouble} onSubmit={values => void run(() => send(values), props.onClose)} />
 }

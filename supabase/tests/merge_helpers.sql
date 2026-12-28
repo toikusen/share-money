@@ -70,7 +70,7 @@ CREATE FUNCTION pg_temp.pnets(p jsonb, p_field text) RETURNS jsonb LANGUAGE sql 
 -- entries (new history) and the claim link (a merge ends it for good).
 CREATE FUNCTION pg_temp.state() RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(r, E'\n' ORDER BY r) FROM (
-    SELECT 'expense ' || e::text AS r FROM expenses e WHERE e.trip_id = pg_temp.k('t')
+    SELECT 'expense ' || (to_jsonb(e) - 'version')::text AS r FROM expenses e WHERE e.trip_id = pg_temp.k('t')
     UNION ALL SELECT 'split ' || s::text FROM expense_splits s JOIN expenses e ON e.id = s.expense_id WHERE e.trip_id = pg_temp.k('t')
     UNION ALL SELECT 'member ' || tm::text || p::text FROM trip_members tm JOIN profiles p ON p.id = tm.user_id WHERE tm.trip_id = pg_temp.k('t')
     UNION ALL SELECT 'binding ' || b::text FROM member_bindings b WHERE b.trip_id = pg_temp.k('t')

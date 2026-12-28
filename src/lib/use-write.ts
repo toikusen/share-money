@@ -90,8 +90,11 @@ export function useWrite() {
       const reply = await send()
       if (isTrouble(reply)) notSent()
       const done = () => apply?.(reply as Exclude<Reply, Trouble>)
-      if (isTrouble(reply)) setTrouble(reply)
-      else if (refresh) await showDone(done)
+      if (isTrouble(reply)) {
+        setTrouble(reply)
+        // Refused because of something newer: that belongs on the page behind the message.
+        if ('changed' in reply) await showDone(() => {}, 'notSaved')
+      } else if (refresh) await showDone(done)
       else done()
     } finally {
       sending.current = false

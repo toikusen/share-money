@@ -171,7 +171,7 @@ BEGIN
              WHERE to_jsonb(s) - 'approval_status' <> to_jsonb(b) - 'approval_status')
      OR (SELECT count(*) FROM expense_splits) <> (SELECT count(*) FROM splits_before)
      OR EXISTS (SELECT 1 FROM expenses e FULL JOIN expenses_before b ON b.id = e.id
-                WHERE to_jsonb(e) IS DISTINCT FROM to_jsonb(b)) THEN
+                WHERE to_jsonb(e) - 'version' IS DISTINCT FROM to_jsonb(b) - 'version') THEN
     RAISE EXCEPTION 'FAIL: migration touched more than approval_status';
   END IF;
   IF pg_temp.st('old_rej', v_b) <> 'rejected' OR pg_temp.st('old_rej', v_c) <> 'pending' THEN

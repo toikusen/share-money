@@ -64,20 +64,20 @@ const sent = (): Sent[] => world.push.mock.calls.map(([url, req]) => {
 const told = () => Object.fromEntries(sent().map(s => [s.to, s.body]))
 const settle = async () => { await Promise.all(world.jobs) }
 
-const form = { expenseId: 'e1', tripId: 'other-trip', title: '拉麵', amount: 10, currency: 'TWD' as const, paidBy: 'hua', paidAt: '2026-01-01T00:00:00Z', splits: [{ user_id: 'hua', amount: 10 }] }
+const form = { requestId: 'q', version: 1, earlier: [], expenseId: 'e1', tripId: 'other-trip', title: '拉麵', amount: 10, currency: 'TWD' as const, paidBy: 'hua', paidAt: '2026-01-01T00:00:00Z', splits: [{ user_id: 'hua', amount: 10 }] }
 async function change(before: unknown, after: unknown) {
-  answers({ actor: 'hua', before, after })
+  answers({ status: 'saved', actor: 'hua', before, after })
   expect(await updateExpenseAction(form)).toEqual({ success: true })
   await settle()
 }
 async function remove(before: unknown, actor = 'hua') {
-  answers(before && { actor, before })
-  expect(await deleteExpenseAction('e1', 'other-trip')).toEqual({ success: true })
+  answers(before ? { status: 'deleted', actor, before } : { status: 'gone' })
+  expect(await deleteExpenseAction('e1', 'other-trip', 1)).toEqual({ success: true })
   await settle()
 }
 /** hua confirms what `by` recorded */
 async function confirm(book: unknown, by = 'mei') {
-  answers({ actor: 'hua', record: repaid(by, 'hua', 500), ledger: book })
+  answers({ status: 'approved', changed: true, actor: 'hua', record: repaid(by, 'hua', 500), ledger: book })
   expect(await confirmSettlementAction('s1', 'other-trip')).toEqual({ success: true })
   await settle()
 }
@@ -127,7 +127,7 @@ describe('a changed expense', () => {
     const before = record('mei', { hua: 100, mei: 200 })
     await change(before, { ...before, title: '晚餐', paid_at: '2026-02-02T00:00:00+00:00', expense_splits: [...before.expense_splits].reverse() })
     await change(before, before)
-    expect(world.rpc).toHaveBeenCalledWith('change_expense', expect.objectContaining({ p_expense_id: 'e1' }))
+    expect(world.rpc).toHaveBeenCalledWith('save_expense', expect.objectContaining({ p_expense_id: 'e1', p_request_id: 'q', p_version: 1, p_earlier: [] }))
     expect(sent()).toEqual([])
   })
 })
@@ -157,7 +157,7 @@ describe('a deleted record', () => {
     await remove(repaid('hua', 'mei', 500, 'rejected'))
     await remove(record('mei', { hua: 1, mei: 1 }, { status: 'rejected' }))
     await remove(null)
-    expect(world.rpc).toHaveBeenCalledWith('remove_expense', { p_expense_id: 'e1' })
+    expect(world.rpc).toHaveBeenCalledWith('drop_expense', { p_expense_id: 'e1', p_version: 1 })
     expect(sent()).toEqual([])
   })
 })
@@ -201,10 +201,10 @@ describe('settled', () => {
     }
   })
   it('is not told again when the confirmation changed nothing', async () => {
-    answers(null)
+    answers({ status: 'approved', changed: false })
     expect(await confirmSettlementAction('s1', 't1')).toEqual({ success: true })
     await settle()
-    expect(world.rpc).toHaveBeenCalledWith('confirm_settlement', { p_expense_id: 's1' })
+    expect(world.rpc).toHaveBeenCalledWith('answer_settlement', { p_expense_id: 's1', p_accept: true })
     expect(sent()).toEqual([])
   })
 
@@ -232,7 +232,7 @@ describe('settled', () => {
 })
 
 it('still tells who recorded a repayment that it was refused', async () => {
-  answers(true)
+  answers({ status: 'rejected', changed: true })
   expect(await rejectSettlementAction('s1', 't1')).toEqual({ success: true })
   await settle()
   expect(sent()).toEqual([expect.objectContaining({ to: 'mei', title: '還款被拒絕' })])
@@ -243,7 +243,7 @@ describe('saving does not depend on telling', () => {
   const after = record('mei', { hua: 100, mei: 250, ming: 250 })
   it('answers while the push service is still silent', async () => {
     world.push.mockImplementation(() => new Promise(() => {}))
-    answers({ actor: 'hua', before, after })
+    answers({ status: 'saved', actor: 'hua', before, after })
     expect(await updateExpenseAction(form)).toEqual({ success: true })
     await vi.waitFor(() => expect(world.push).toHaveBeenCalledTimes(2))
   })
@@ -266,7 +266,7 @@ describe('saving does not depend on telling', () => {
     for (const error of [{ code: 'P0001', message: 'NOT_OWNER' }, { code: '', message: 'fetch failed' }]) {
       world.rpc.mockResolvedValue({ data: null, error })
       expect(await updateExpenseAction(form)).toHaveProperty('error')
-      expect(await deleteExpenseAction('e1', 't1')).toHaveProperty('error')
+      expect(await deleteExpenseAction('e1', 't1', 1)).toHaveProperty('error')
       expect(await confirmSettlementAction('s1', 't1')).toHaveProperty('error')
     }
     await settle()

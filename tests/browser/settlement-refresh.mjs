@@ -34,7 +34,7 @@ let nextId = 0
 const record = (kind, title, paidBy, owedBy, amount, status) => {
   const id = `${kind}-${++nextId}`
   return {
-    id, kind, title, amount, currency: 'TWD', paid_by: paidBy, created_by: paidBy, note: null,
+    id, kind, title, amount, currency: 'TWD', paid_by: paidBy, created_by: paidBy, note: null, version: 1,
     paid_at: new Date().toISOString(), created_at: new Date().toISOString(), payer: { id: paidBy, display_name: NAMES[paidBy] },
     expense_splits: [{ expense_id: id, user_id: owedBy, amount, approval_status: status }],
   }
@@ -56,9 +56,15 @@ const WRITES = {
     trip.rows.push(record('settlement', '還款', a.p_from_user, a.p_to_user, a.p_amount, 'pending'))
     return { status: 'created', actor: 'me' }
   },
-  confirm_settlement: (trip, a) => { trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id) },
-  reject_expense: (trip, a) => { trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id) },
-  remove_expense: (trip, a) => { trip.rows = trip.rows.filter(r => r.id !== a.p_expense_id) },
+  answer_settlement: (trip, a) => {
+    trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id)
+    return { status: a.p_accept ? 'approved' : 'rejected', changed: true }
+  },
+  drop_expense: (trip, a) => {
+    const before = trip.rows.find(r => r.id === a.p_expense_id)
+    trip.rows = trip.rows.filter(r => r !== before)
+    return { status: 'deleted', actor: 'me', before }
+  },
 }
 
 function answer(req, url, body) {

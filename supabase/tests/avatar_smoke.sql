@@ -40,7 +40,7 @@ CREATE FUNCTION pg_temp.fetch(who text, target uuid, v uuid) RETURNS text LANGUA
 BEGIN PERFORM pg_temp.act(who); RETURN (SELECT mime FROM get_avatar_image(target, v)); END $$;
 CREATE FUNCTION pg_temp.ver(target uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT version FROM public.member_avatars WHERE user_id = target $$;
 CREATE FUNCTION pg_temp.ledger(trip uuid) RETURNS text LANGUAGE sql AS $$
-  SELECT string_agg(r, E'\n' ORDER BY r) FROM (SELECT x::text AS r FROM public.expenses x WHERE x.trip_id = trip
+  SELECT string_agg(r, E'\n' ORDER BY r) FROM (SELECT (to_jsonb(x) - 'version')::text AS r FROM public.expenses x WHERE x.trip_id = trip
     UNION ALL SELECT s::text FROM public.expense_splits s JOIN public.expenses x ON x.id = s.expense_id WHERE x.trip_id = trip) q $$;
 CREATE FUNCTION pg_temp.rows(target uuid) RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM public.member_avatars WHERE user_id = target $$;
 

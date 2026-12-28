@@ -9,7 +9,11 @@ import { UNSURE, writeError } from '@/lib/utils/rpc-outcome'
 import { LEDGER_TYPE_VALUES } from '@/lib/utils/ledger-type'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
 
-export async function createTripAction(formData: FormData) {
+/** `request_id`: the same however often one filled-in form is sent. `user_id`: who filled it in. */
+export async function createTripAction(formData: FormData): Promise<{ tripId: string } | { error: string; changed: true; tripId?: string; gone?: true } | ReturnType<typeof writeError>> {
+  const requestId = formData.get('request_id')
+  if (!requestId) return { error: '網站剛剛更新，這次沒有建立。請重新整理後再試一次。' }
+
   const name = formData.get('name') as string
   const type = formData.get('type') as string
   const dateMode = formData.get('date_mode') as string
@@ -33,7 +37,11 @@ export async function createTripAction(formData: FormData) {
   }
 
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('create_trip', {
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
+  if (user.id !== formData.get('user_id')) return { error: '登入的帳號換了，這次沒有建立。請重新整理。' }
+  const { data, error } = await supabase.rpc('create_trip_once', {
+    p_request_id: requestId,
     p_name: name.trim(),
     p_type: type as LedgerType,
     p_exchange_rate: exchangeRate,
@@ -43,8 +51,11 @@ export async function createTripAction(formData: FormData) {
   })
 
   if (error) return writeError(error, error.message)
-  if (typeof data !== 'string') return { error: UNSURE, unsure: true }
-  return { tripId: data }
+  const { status, trip_id: tripId } = (data ?? {}) as { status?: unknown; trip_id?: unknown }
+  if (status === 'gone') return { error: '這本帳本先前已經建立，後來被刪除了。要再建一本，請再按一次「建立」。', changed: true, gone: true }
+  if (typeof tripId !== 'string') return { error: UNSURE, unsure: true }
+  if (status === 'changed') return { error: '前一次送出的已經建立好了，這次改的沒有存。請打開那本帳本，再到「設定」修改。', changed: true, tripId }
+  return status === 'created' || status === 'already_done' ? { tripId } : { error: UNSURE, unsure: true }
 }
 
 export async function updateTripInfoAction(tripId: string, formData: FormData) {

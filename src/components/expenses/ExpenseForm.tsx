@@ -27,6 +27,8 @@ type Props = {
   /** null = 純 TWD 帳本:幣別切換整個隱藏,一律 TWD */
   foreignCurrency: Currency | null
   initial?: ExpenseFormValues
+  /** Do not send while the payer or somebody sharing it has left the trip since the form was opened */
+  checkMembers?: boolean
   busy: boolean
   trouble: Trouble | null
   onTrouble: (trouble: Trouble | null) => void
@@ -42,7 +44,7 @@ type Props = {
 const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
 
-export function ExpenseForm({ heading, submitLabel, pendingLabel, members, currentUserId, foreignCurrency, initial, busy, trouble, onTrouble, onRefresh, onSubmit, onStartOver, onClose }: Props) {
+export function ExpenseForm({ heading, submitLabel, pendingLabel, members, currentUserId, foreignCurrency, initial, checkMembers, busy, trouble, onTrouble, onRefresh, onSubmit, onStartOver, onClose }: Props) {
   const edited = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -125,6 +127,14 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
     const paidAtDate = new Date(paidAt)
     if (!paidAt || Number.isNaN(paidAtDate.getTime())) {
       setError('請選擇付款時間')
+      return
+    }
+    // Without this the others would silently share what that person had.
+    const isMember = (id: string) => members.some(m => m.id === id)
+    if (checkMembers && !(isMember(paidBy) && selectedIds.every(isMember))) {
+      if (!isMember(paidBy)) setPaidBy(currentUserId)
+      setSelectedIds(selectedIds.filter(isMember))
+      setError('付款或分擔的人裡，有人已經不在帳本成員裡（可能剛有人接手他的帳），還沒有送出。請重新確認付款人和分擔的人，再按一次。')
       return
     }
     if (splitMode === 'custom' && !hybridResult().valid) {
