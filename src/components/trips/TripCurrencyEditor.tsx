@@ -2,7 +2,9 @@
 
 import { useState } from 'react'
 import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
-import { updateTripCurrencyAction } from '@/lib/actions/trips'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import type { ForeignCurrency } from '@/types/database'
 
 type Props = {
@@ -27,8 +29,7 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
   const [open, setOpen] = useState(initialCurrency != null)
   const [currency, setCurrency] = useState<ForeignCurrency>(initialCurrency ?? DEFAULT_CURRENCY)
   const [rate, setRate] = useState(String(initialRate ?? rates[DEFAULT_CURRENCY] ?? ''))
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
+  const { run, busy: pending, trouble, setTrouble } = useWrite()
 
   function onCurrencyChange(next: ForeignCurrency) {
     setCurrency(next)
@@ -36,13 +37,9 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
     if (live != null) setRate(String(live))
   }
 
-  async function onSubmit(e: React.FormEvent) {
+  function onSubmit(e: React.FormEvent) {
     e.preventDefault()
-    setError(null)
-    setPending(true)
-    const res = await updateTripCurrencyAction(tripId, currency, parseFloat(rate))
-    setPending(false)
-    if (res?.error) setError(res.error)
+    void run(() => write('updateTripCurrency', tripId, currency, parseFloat(rate)))
   }
 
   if (!open) {
@@ -91,7 +88,7 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
       {initialCurrency == null && (
         <p className="w-full text-ink-2">已記錄的台幣支出維持台幣，不會被換算</p>
       )}
-      {error && <span className="text-owe w-full" role="alert">{error}</span>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
     </form>
   )
 }

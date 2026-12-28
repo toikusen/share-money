@@ -178,3 +178,21 @@ describe('timers', () => {
     expect(check).toHaveBeenCalledTimes(asked)
   })
 })
+
+describe('after a write failed', () => {
+  it('waits until the page itself answers, not only /version', async () => {
+    const pageAnswers = vi.fn(async () => false)
+    const pageRefresh = createPageRefresh(check, pageAnswers)
+    const unmount = pageRefresh.watch()
+    answer = 'same'
+    await pageRefresh.request(refresh, true)
+    expect(refresh).not.toHaveBeenCalled()
+    pageAnswers.mockResolvedValue(true)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    pageAnswers.mockClear()
+    await pageRefresh.request(refresh)
+    expect(pageAnswers).not.toHaveBeenCalled()
+    unmount()
+  })
+})

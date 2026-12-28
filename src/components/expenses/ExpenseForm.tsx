@@ -1,9 +1,11 @@
 'use client'
 
-import { useState, useTransition, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { StaleNoteInForm } from '@/components/pwa/StaleNote'
+import { TroubleNote } from '@/components/TroubleNote'
 import { splitEquallyAmong, isEqualSplit, splitWithRemainder, formatAmount, CURRENCIES } from '@/lib/utils/currency'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
+import type { Trouble } from '@/lib/write'
 import type { Profile, Currency, SplitInput } from '@/types/database'
 
 export type ExpenseFormValues = {
@@ -25,15 +27,23 @@ type Props = {
   /** null = 純 TWD 帳本:幣別切換整個隱藏,一律 TWD */
   foreignCurrency: Currency | null
   initial?: ExpenseFormValues
-  onSubmit: (values: ExpenseFormValues) => Promise<{ error?: string; success?: boolean } | undefined>
+  busy: boolean
+  trouble: Trouble | null
+  onTrouble: (trouble: Trouble | null) => void
+  /** 「重新整理」 after an unknown outcome; omitted = load the page's data again */
+  onRefresh?: (edited: boolean) => Promise<Trouble | null>
+  /** `edited`: since it was sent last, or since it was opened */
+  onSubmit: (values: ExpenseFormValues, edited: boolean) => void
+  /** The form came back with something sent before: leave that and start an empty one */
+  onStartOver?: () => void
   onClose: () => void
 }
 
 const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
 
-export function ExpenseForm({ heading, submitLabel, pendingLabel, members, currentUserId, foreignCurrency, initial, onSubmit, onClose }: Props) {
-  const [isPending, startTransition] = useTransition()
+export function ExpenseForm({ heading, submitLabel, pendingLabel, members, currentUserId, foreignCurrency, initial, busy, trouble, onTrouble, onRefresh, onSubmit, onStartOver, onClose }: Props) {
+  const edited = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
   const [title, setTitle] = useState(initial?.title ?? '')
@@ -109,7 +119,7 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
     return hybridResult().splits
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
     const paidAtDate = new Date(paidAt)
@@ -122,23 +132,17 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
       return
     }
 
-    let result: { error?: string; success?: boolean } | undefined
-    await new Promise<void>(resolve => {
-      startTransition(async () => {
-        result = await onSubmit({
-          title,
-          amount: parseFloat(amount),
-          currency,
-          paidBy,
-          paidAt: paidAtDate.toISOString(),
-          note: note.trim(),
-          splits: computedSplits(),
-        }) ?? { success: true }
-        resolve()
-      })
-    })
-    if (result?.error) { setError(result.error); return }
-    onClose()
+    const changed = edited.current
+    edited.current = false
+    onSubmit({
+      title,
+      amount: parseFloat(amount),
+      currency,
+      paidBy,
+      paidAt: paidAtDate.toISOString(),
+      note: note.trim(),
+      splits: computedSplits(),
+    }, changed)
   }
 
   const numAmount = parseFloat(amount) || 0
@@ -153,6 +157,7 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
       <form
         ref={formRef}
         onSubmit={handleSubmit}
+        onChange={() => { edited.current = true }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="expense-form-title"
@@ -248,7 +253,7 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
             {(['equal', 'custom'] as const).map(mode => (
               <button
                 key={mode} type="button"
-                onClick={() => setSplitMode(mode)}
+                onClick={() => { edited.current = true; setSplitMode(mode) }}
                 aria-pressed={splitMode === mode}
                 className={`flex-1 py-1.5 rounded-lg text-[13px] font-semibold transition-all ${
                   splitMode === mode
@@ -307,7 +312,7 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
                         <button
                           type="button"
                           aria-label={`清除 ${m.display_name} 的自訂金額`}
-                          onClick={() => setCustomAmounts(prev => ({ ...prev, [m.id]: '' }))}
+                          onClick={() => { edited.current = true; setCustomAmounts(prev => ({ ...prev, [m.id]: '' })) }}
                           className="text-ink-4 hover:text-ink-2 text-sm leading-none transition-colors"
                         >
                           ×
@@ -365,12 +370,19 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
         </div>
 
         {error && <p className="text-sm text-owe" role="alert">{error}</p>}
+        <TroubleNote trouble={trouble} onChange={onTrouble} refresh={onRefresh && (() => onRefresh(edited.current))} />
+        {onStartOver && (
+          <button type="button" onClick={onStartOver} disabled={busy}
+            className="min-h-11 w-full rounded-xl text-sm font-semibold text-accent-deep transition-colors hover:bg-fill disabled:opacity-50">
+            不管這筆，另外記一筆
+          </button>
+        )}
 
         <button
-          type="submit" disabled={isPending || splitsInvalid}
+          type="submit" disabled={busy || splitsInvalid}
           className="w-full bg-accent text-white rounded-xl py-3 text-sm font-semibold hover:bg-accent-deep disabled:opacity-50 transition-colors"
         >
-          {isPending ? pendingLabel : submitLabel}
+          {busy ? pendingLabel : submitLabel}
         </button>
       </form>
     </div>

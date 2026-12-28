@@ -1,7 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState, useTransition } from 'react'
-import { deleteExpenseAction } from '@/lib/actions/expenses'
+import { useEffect, useRef } from 'react'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { formatAmount } from '@/lib/utils/currency'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
 import type { Currency, ExpenseKind } from '@/types/database'
@@ -40,8 +42,7 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
   // Reads the same as its row in ExpenseList
   const payerName = memberMap[expense.paid_by] ?? expense.payer?.display_name ?? '成員'
   const title = isSettlement ? `${payerName}還給${memberMap[receiverId ?? ''] ?? '成員'}` : expense.title
-  const [error, setError] = useState<string | null>(null)
-  const [isDeleting, startDeleting] = useTransition()
+  const { run, busy: isDeleting, trouble, setTrouble } = useWrite()
   const panelRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   useEffect(() => { onCloseRef.current = onClose })
@@ -78,13 +79,7 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
 
   function remove() {
     if (!confirm(isSettlement ? '確定要刪除這筆還款嗎？刪除後會重新計算結算金額。' : '確定要刪除這筆費用嗎？分帳資料會一併刪除。')) return
-    setError(null)
-    startDeleting(async () => {
-      const res = await deleteExpenseAction(expense.id, tripId)
-        .catch(() => ({ error: '不確定有沒有刪除。請檢查網路，再看一次清單。' }))
-      if (res && 'error' in res && res.error) { setError(res.error); return }
-      onCloseRef.current()
-    })
+    void run(() => write('deleteExpense', expense.id, tripId), () => onCloseRef.current())
   }
 
   return (
@@ -154,7 +149,7 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
           </div>
         )}
 
-        {error && <p role="alert" className="rounded-xl bg-owe/5 px-3.5 py-3 text-ink text-pretty">{error}</p>}
+        <TroubleNote trouble={trouble} onChange={setTrouble} />
 
         {(onEdit || canDelete) && (
           <div className="flex flex-wrap gap-2 border-t border-edge pt-4">

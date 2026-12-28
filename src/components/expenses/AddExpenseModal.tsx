@@ -1,8 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { createExpenseAction } from '@/lib/actions/expenses'
-import { ExpenseForm } from './ExpenseForm'
+import { forget, readKept, useForgetRecorded, useSubmission } from '@/lib/submission'
+import { write } from '@/lib/write'
+import { ExpenseForm, type ExpenseFormValues } from './ExpenseForm'
 import type { Profile, Currency } from '@/types/database'
 
 type Props = {
@@ -19,6 +20,10 @@ type Props = {
  */
 export function AddExpenseModal({ tripId, members, currentUserId, foreignCurrency }: Props) {
   const [open, setOpen] = useState(false)
+  /** Counts the forms, so that 另外記一筆 starts an empty one */
+  const [round, setRound] = useState(0)
+  const storageKey = `expense:${currentUserId}:${tripId}`
+  useForgetRecorded(storageKey)
 
   return (
     <>
@@ -35,17 +40,51 @@ export function AddExpenseModal({ tripId, members, currentUserId, foreignCurrenc
         </button>
       </div>
       {open && (
-        <ExpenseForm
-          heading="記一筆"
-          submitLabel="新增費用"
-          pendingLabel="新增中..."
+        <NewExpense
+          key={round}
+          tripId={tripId}
           members={members}
           currentUserId={currentUserId}
           foreignCurrency={foreignCurrency}
-          onSubmit={values => createExpenseAction({ tripId, ...values })}
+          storageKey={storageKey}
           onClose={() => setOpen(false)}
+          onStartOver={() => {
+            const kept = readKept(storageKey)
+            if (kept) forget(storageKey, kept.id)
+            setRound(r => r + 1)
+          }}
         />
       )}
     </>
+  )
+}
+
+function NewExpense({ tripId, members, currentUserId, foreignCurrency, storageKey, onClose, onStartOver }: Props & {
+  storageKey: string
+  onClose: () => void
+  onStartOver: () => void
+}) {
+  const { restored, submit, refresh, busy, trouble, setTrouble } = useSubmission<ExpenseFormValues>({
+    storageKey,
+    send: (requestId, values) => write('createExpense', { requestId, userId: currentUserId, tripId, ...values }),
+    onDone: onClose,
+  })
+  return (
+    <ExpenseForm
+      heading="記一筆"
+      submitLabel="新增費用"
+      pendingLabel="新增中..."
+      members={members}
+      currentUserId={currentUserId}
+      foreignCurrency={foreignCurrency}
+      initial={restored?.sent}
+      busy={busy}
+      trouble={trouble}
+      onTrouble={setTrouble}
+      onRefresh={refresh}
+      onSubmit={submit}
+      onStartOver={restored ? onStartOver : undefined}
+      onClose={onClose}
+    />
   )
 }

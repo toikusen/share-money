@@ -3,9 +3,10 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { AVATAR_MAX_BYTES, avatarErrorMessage } from '@/lib/utils/avatar'
+import { writeError } from '@/lib/utils/rpc-outcome'
 import { revalidatePath } from 'next/cache'
 
-type Result = { success: true } | { error: string }
+type Result = { success: true } | { error: string; unsure?: true }
 
 async function setAvatar(memberId: string | null, mode: 'google' | 'text' | 'upload', image?: string): Promise<Result> {
   const supabase = await createClient()
@@ -16,7 +17,7 @@ async function setAvatar(memberId: string | null, mode: 'google' | 'text' | 'upl
   const { error } = await supabase.rpc('set_avatar', { p_user_id: memberId ?? user.id, p_mode: mode, p_image: image ?? null })
   if (error) {
     console.error('Failed to set an avatar', error.code, error.message)
-    return { error: avatarErrorMessage(error.message) }
+    return writeError(error, avatarErrorMessage(error.message))
   }
 
   // Faces appear across trips, balance and settings pages

@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRef, useState } from 'react'
 import { StaleNoteInForm } from '@/components/pwa/StaleNote'
-import { createSettlementAction } from '@/lib/actions/expenses'
+import { TroubleNote } from '@/components/TroubleNote'
+import { forget, useForgetRecorded, useSubmission, readKept } from '@/lib/submission'
+import { write } from '@/lib/write'
 import { CURRENCIES, formatTWD } from '@/lib/utils/currency'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
 import { bankLabel } from '@/lib/utils/banks'
@@ -18,6 +19,7 @@ type RecipientAccount = {
 
 type Props = {
   tripId: string
+  currentUserId: string
   toUserId: string
   toName: string
   suggestedTWD: number
@@ -62,15 +64,47 @@ function suggestedFor(currency: Currency, suggestedTWD: number, exchangeRate: nu
   return CURRENCIES[currency].decimals === 0 ? String(Math.round(raw)) : raw.toFixed(2)
 }
 
-export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount, fromUserId, fromName, autoApproved = false, className }: Props) {
-  const router = useRouter()
+type Values = { amount: number; currency: Currency; paidAt: string }
+
+const actionLabelFor = (fromUserId?: string) => fromUserId ? '記錄收款' : '記錄我已付款'
+
+export function RecordSettlementButton({ className, ...props }: Props) {
   const [open, setOpen] = useState(false)
-  const [isPending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
-  const [currency, setCurrency] = useState<Currency>('TWD')
-  const [amount, setAmount] = useState(() => suggestedFor('TWD', suggestedTWD, exchangeRate))
-  const actionLabel = fromUserId ? '記錄收款' : '記錄我已付款'
-  const [paidAt, setPaidAt] = useState(() => toDateTimeLocalValue())
+  /** Counts the forms, so that 另外記一筆 starts afresh */
+  const [round, setRound] = useState(0)
+  const storageKey = `settlement:${props.currentUserId}:${props.tripId}:${props.fromUserId ?? props.currentUserId}:${props.toUserId}`
+  useForgetRecorded(storageKey)
+
+  if (!open) {
+    return <button type="button" onClick={() => setOpen(true)} className={className}>{actionLabelFor(props.fromUserId)}</button>
+  }
+  return (
+    <SettlementForm
+      key={round}
+      {...props}
+      storageKey={storageKey}
+      onClose={() => setOpen(false)}
+      onStartOver={() => {
+        const kept = readKept(storageKey)
+        if (kept) forget(storageKey, kept.id)
+        setRound(r => r + 1)
+      }}
+    />
+  )
+}
+
+type FormProps = Omit<Props, 'className'> & { storageKey: string; onClose: () => void; onStartOver: () => void }
+
+function SettlementForm({ tripId, currentUserId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount, fromUserId, fromName, autoApproved = false, storageKey, onClose, onStartOver }: FormProps) {
+  const { restored, submit, refresh, busy, trouble, setTrouble } = useSubmission<Values>({
+    storageKey,
+    send: (requestId, values) => write('createSettlement', { requestId, userId: currentUserId, tripId, toUser: toUserId, fromUser: fromUserId, ...values }),
+    onDone: onClose,
+  })
+  const edited = useRef(false)
+  const [currency, setCurrency] = useState<Currency>(restored?.sent.currency ?? 'TWD')
+  const [amount, setAmount] = useState(() => restored ? String(restored.sent.amount) : suggestedFor('TWD', suggestedTWD, exchangeRate))
+  const [paidAt, setPaidAt] = useState(() => toDateTimeLocalValue(restored?.sent.paidAt))
 
   function switchCurrency(next: Currency) {
     setCurrency(next)
@@ -79,51 +113,19 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    setError(null)
-    startTransition(async () => {
-      const res = await createSettlementAction({
-        tripId,
-        toUser: toUserId,
-        amount: parseFloat(amount),
-        currency,
-        paidAt: new Date(paidAt).toISOString(),
-        fromUser: fromUserId,
-      })
-      if (res?.error) { setError(res.error); return }
-      // State set after an await leaves the transition unless wrapped again.
-      // Inside it, the form closes together with the new amounts, never before.
-      startTransition(() => {
-        setOpen(false)
-        router.refresh()
-      })
-    })
-  }
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          setCurrency('TWD')
-          setAmount(suggestedFor('TWD', suggestedTWD, exchangeRate))
-          setPaidAt(toDateTimeLocalValue())
-          setError(null)
-          setOpen(true)
-        }}
-        className={className}
-      >
-        {actionLabel}
-      </button>
-    )
+    const changed = edited.current
+    edited.current = false
+    void submit({ amount: parseFloat(amount), currency, paidAt: new Date(paidAt).toISOString() }, changed)
   }
 
   return (
     <div
       className="fixed inset-0 bg-ink/40 flex items-end sm:items-center justify-center z-50 sm:p-4"
-      onClick={() => setOpen(false)}
+      onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
+        onChange={() => { edited.current = true }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settle-form-title"
@@ -136,7 +138,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
           </h2>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={onClose}
             className="text-[13px] text-ink-4 hover:text-ink-2 min-h-11 -my-2 px-2 transition-colors"
           >
             取消
@@ -208,14 +210,20 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
             : `送出後待 ${toName} 確認才計入結算。`}
         </p>
 
-        {error && <p className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>}
+        <TroubleNote trouble={trouble} onChange={setTrouble} refresh={() => refresh(edited.current)} />
+        {restored && (
+          <button type="button" onClick={onStartOver} disabled={busy}
+            className="min-h-11 w-full rounded-xl text-sm font-semibold text-accent-deep transition-colors hover:bg-fill disabled:opacity-50">
+            不管這筆，另外記一筆
+          </button>
+        )}
 
         <button
           type="submit"
-          disabled={isPending}
+          disabled={busy}
           className="w-full rounded-xl bg-accent text-white text-sm font-semibold py-3 hover:bg-accent-deep transition-colors disabled:opacity-50"
         >
-          {isPending ? '送出中…' : actionLabel}
+          {busy ? '送出中…' : actionLabelFor(fromUserId)}
         </button>
       </form>
     </div>

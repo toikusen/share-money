@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState } from 'react'
 import { MemberAvatar } from '@/components/MemberAvatar'
-import { setTripManagerAction } from '@/lib/actions/members'
-import { refreshInPlace } from '@/lib/utils/refresh'
-import { MemberSheet, primaryClass, SheetAlert } from './MemberSheet'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
+import { MemberSheet, primaryClass } from './MemberSheet'
 
 type Props = {
   tripId: string
@@ -16,27 +16,13 @@ type Props = {
 
 /** Trip creator only: who may help with the 臨時成員. */
 export function ManagerSettings({ tripId, members, onClose }: Props) {
-  const router = useRouter()
   const [saving, setSaving] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
 
   function toggle(id: string, manager: boolean) {
-    setError(null)
     setSaving(id)
-    startTransition(async () => {
-      const res = await setTripManagerAction(tripId, id, manager)
-        .catch(() => ({ error: '不確定有沒有設定成功。請檢查網路，再看一次開關。' }))
-      // Wrapped again after the await: the switch moves with the refreshed page.
-      startTransition(() => {
-        if ('error' in res) {
-          setError(res.error)
-          void refreshInPlace(() => router.refresh())
-          return
-        }
-        router.refresh()
-      })
-    })
+    // The switch moves with the refreshed page.
+    void run(() => write('setTripManager', tripId, id, manager))
   }
 
   return (
@@ -61,7 +47,7 @@ export function ManagerSettings({ tripId, members, onClose }: Props) {
           ))}
         </ul>
       )}
-      {error && <SheetAlert>{error}</SheetAlert>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
       <button type="button" disabled={isPending} onClick={onClose} className={primaryClass}>完成</button>
     </MemberSheet>
   )

@@ -1,9 +1,12 @@
 'use client'
 
-import { useId, useState, useSyncExternalStore, useTransition } from 'react'
+import { useId, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import { MemberAvatar } from '@/components/MemberAvatar'
-import { mergeOfflineMemberAction, previewMemberMergeAction } from '@/lib/actions/members'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useShowDone } from '@/lib/use-write'
+import { isTrouble, write, type Trouble } from '@/lib/write'
+import type { MergeError } from '@/lib/utils/member-merge'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
 import { balanceText, choiceText, mergeError, moneyText, summarizeNets, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview } from '@/lib/utils/member-merge'
 import { createMergeSession, type MergeSession, type MergeState } from '@/lib/utils/merge-session'
@@ -29,38 +32,35 @@ type Props = {
   onClose: () => void
 }
 
+/** A reply without a code never came from the merge itself: leave the wording to the session. */
+function coded<Reply extends object>(reply: Reply | Trouble): Exclude<Reply, Trouble> | MergeError {
+  if (isTrouble(reply) && !('code' in reply)) throw new Error(reply.error)
+  return reply as Exclude<Reply, Trouble> | MergeError
+}
+
 /** 「這位已經用自己的帳號加入了」: pick the account → see what changes → merge. */
 export function MergeMember({ tripId, offline, candidates, members, currentUserId, exchangeRate, onClose }: Props) {
   const router = useRouter()
   const [target, setTarget] = useState<MergeCandidate | null>(null)
   const [session, setSession] = useState<MergeSession | null>(null)
   const [done, setDone] = useState(false)
-  const [isPending, startTransition] = useTransition()
+  const { showDone, showing: isPending } = useShowDone()
 
   function showPreview() {
     if (!target) return
     const next = createMergeSession({
-      fetchPreview: picked => previewMemberMergeAction(tripId, offline.id, target.id, picked),
-      merge: async preview => mergeOfflineMemberAction(tripId, offline.id, target.id, preview.version, preview.choices),
+      fetchPreview: async picked => coded(await write('previewMemberMerge', tripId, offline.id, target.id, picked)),
+      merge: async preview => coded(await write('mergeOfflineMember', tripId, offline.id, target.id, preview.version, preview.choices)),
       thrown: sent => mergeError(null, sent),
-      onStale: () => void refreshInPlace(() => router.refresh()),
+      onStale: () => void refreshInPlace(() => router.refresh(), true),
     })
     setSession(next)
     void next.load()
   }
 
-  function confirm() {
+  async function confirm() {
     if (!session) return
-    startTransition(async () => {
-      const merged = await session.confirm()
-      if (merged === null) return
-      // Wrapped again after the await, so the result appears together with the
-      // new members and amounts, never before.
-      startTransition(() => {
-        setDone(true)
-        router.refresh()
-      })
-    })
+    if (await session.confirm() !== null) await showDone(() => setDone(true))
   }
 
   const self = target?.id === currentUserId
@@ -91,7 +91,7 @@ export function MergeMember({ tripId, offline, candidates, members, currentUserI
           exchangeRate={exchangeRate}
           isPending={isPending}
           confirmLabel={`把「${offline.name}」合併到 ${targetName}`}
-          onConfirm={confirm}
+          onConfirm={() => void confirm()}
           onBack={() => setSession(null)}
         />
       </MemberSheet>
@@ -138,6 +138,7 @@ function Review({ session, offline, target, members, currentUserId, exchangeRate
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState)
   const { preview, loading, outdated, error, final } = state
   const busy = isPending || state.merging
+  const [looked, setLooked] = useState<Trouble | null>(null)
 
   return (
     <>
@@ -156,10 +157,12 @@ function Review({ session, offline, target, members, currentUserId, exchangeRate
         />
       ) : loading && <p className="py-10 text-center text-ink-2">正在算合併後的金額…</p>}
       <p role="status" className="sr-only">{loading ? '正在重新計算' : preview ? '金額已經更新' : ''}</p>
-      {error && <SheetAlert>{error}</SheetAlert>}
+      {error && (state.unsure
+        ? <TroubleNote key={error} trouble={looked ?? { error, unsure: true }} onChange={left => setLooked(left ?? { error: '下面是最新的資料。還沒合併的話，可以再按一次。' })} />
+        : <SheetAlert>{error}</SheetAlert>)}
       <div className="flex flex-col gap-2">
         {preview && (
-          <button type="button" disabled={busy || loading} onClick={onConfirm} className={primaryClass}>
+          <button type="button" disabled={busy || loading} onClick={() => { setLooked(null); onConfirm() }} className={primaryClass}>
             {busy ? '合併中…' : loading ? '重新計算中…' : confirmLabel}
           </button>
         )}

@@ -1,13 +1,14 @@
 'use client'
 
-import { deleteAccountAction } from '@/lib/actions/profile'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { disablePush } from '@/lib/push-client'
-import { useState, useTransition } from 'react'
+import { useState } from 'react'
 
 export function DeleteAccountButton() {
   const [confirming, setConfirming] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
 
   if (!confirming) {
     return (
@@ -26,7 +27,7 @@ export function DeleteAccountButton() {
       <p className="text-xs text-ink-3 leading-relaxed">
         帳號與登入資訊將永久刪除，無法復原。你在各帳本中的費用紀錄會保留給其他成員結算，名稱顯示為「已刪除使用者」。
       </p>
-      {error && <p className="text-xs text-owe">{error}</p>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
       <div className="flex gap-2">
         <button
           type="button"
@@ -39,12 +40,10 @@ export function DeleteAccountButton() {
         <button
           type="button"
           disabled={isPending}
-          onClick={() => startTransition(async () => {
-            setError(null)
+          onClick={() => void run(async () => {
             await disablePush().catch(() => {})
-            const result = await deleteAccountAction()
-            if (result?.error) setError(result.error)
-          })}
+            return write('deleteAccount')
+          }, () => window.location.assign('/login'), false)}
           className="flex-1 rounded-[10px] bg-owe px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-owe/90 disabled:opacity-50"
         >
           {isPending ? '刪除中…' : '確認永久刪除'}

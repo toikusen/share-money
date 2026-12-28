@@ -1,10 +1,12 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MemberAvatar } from '@/components/MemberAvatar'
-import { unbindMemberAction } from '@/lib/actions/members'
-import { isFinalError, isStaleAfter, mergeError, type UndoResult } from '@/lib/utils/member-merge'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useShowDone } from '@/lib/use-write'
+import { write } from '@/lib/write'
+import { isFinalError, isStaleAfter, type UndoResult } from '@/lib/utils/member-merge'
 import { refreshInPlace } from '@/lib/utils/refresh'
 import { MemberSheet, primaryClass, quietClass, SheetAlert } from './MemberSheet'
 
@@ -32,31 +34,29 @@ type Props = {
 export function BoundMember({ tripId, member, binding, self, isCreator, blocked, onClose }: Props) {
   const router = useRouter()
   const [confirming, setConfirming] = useState(false)
-  const [error, setError] = useState<{ text: string; final: boolean } | null>(null)
+  const [error, setError] = useState<{ text: string; final: boolean; unsure?: boolean } | null>(null)
   const [undone, setUndone] = useState<Extract<UndoResult, { merged: true }> | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const [sending, setSending] = useState(false)
+  const { showDone, showing } = useShowDone()
+  const isPending = sending || showing
   const offlineName = binding.offline_name
   const who = self ? '你' : member.name
 
-  function unbind() {
+  async function unbind() {
     setError(null)
-    startTransition(async () => {
-      const res = await unbindMemberAction(tripId, member.id).catch(() => mergeError(null, true))
-      // Wrapped again after the await, so the result appears together with the
-      // new members and amounts, never before.
-      startTransition(() => {
-        if ('error' in res) {
-          setError({ text: res.error, final: isFinalError(res.code) })
-          if (isStaleAfter(res.code)) void refreshInPlace(() => router.refresh())
-          return
-        }
-        if (res.result.merged) setUndone(res.result)
-        // Released themselves: this trip is no longer theirs to see.
-        else if (self) { router.push('/trips'); return }
-        else onClose()
-        router.refresh()
-      })
-    })
+    setSending(true)
+    const res = await write('unbindMember', tripId, member.id)
+    if (!('result' in res)) {
+      const code = 'code' in res ? res.code : null
+      setError({ text: res.error, final: code !== null && isFinalError(code), unsure: 'unsure' in res ? res.unsure : code === 'UNKNOWN' })
+      if (code !== null && isStaleAfter(code)) void refreshInPlace(() => router.refresh(), true)
+    } else {
+      const { result } = res
+      // Released themselves: this trip is no longer theirs to see.
+      if (!result.merged && self) router.push('/trips')
+      else await showDone(() => { if (result.merged) setUndone(result); else onClose() })
+    }
+    setSending(false)
   }
 
   if (undone) {
@@ -96,7 +96,9 @@ export function BoundMember({ tripId, member, binding, self, isCreator, blocked,
           )}
         </div>
       )}
-      {error && <SheetAlert>{error.text}</SheetAlert>}
+      {error && (error.unsure
+        ? <TroubleNote trouble={{ error: error.text, unsure: true }} onChange={left => setError(left && { text: left.error, final: false, unsure: left.unsure })} />
+        : <SheetAlert>{error.text}</SheetAlert>)}
       {canUndo && !error?.final && (confirming ? (
         <div className="flex flex-col gap-2">
           <button type="button" disabled={isPending} onClick={unbind} className={primaryClass}>

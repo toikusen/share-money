@@ -21,12 +21,14 @@ type Timer = ReturnType<typeof setTimeout>
  * it is retried, and after a few seconds the page says it may be out of date.
  * It stays owed when the answer then is a new version.
  */
-export function createPageRefresh(check: () => Promise<VersionCheck>) {
+export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswers: () => Promise<boolean> = async () => true) {
   const listeners = new Set<() => void>()
   /** Any number of requests is paid with one refresh. */
   let owed: (() => void) | null = null
   /** An owed refresh was put off at least once */
   let missed = false
+  /** Something just went wrong, so the page itself is asked first too */
+  let careful = false
   let state: DataState = 'fresh'
   let watching = false
   let retries = 0
@@ -53,7 +55,8 @@ export function createPageRefresh(check: () => Promise<VersionCheck>) {
     if (!sayTimer && state === 'fresh' && mayWait()) {
       sayTimer = setTimeout(() => { sayTimer = null; setState('stale') }, SAY_SO_AFTER_MS)
     }
-    const result = await check()
+    let result = await check()
+    if (result === 'same' && careful && !(await pageAnswers())) result = 'unknown'
     if (!owed) return result // paid by another check meanwhile
     if (result === 'unknown') {
       missed = true
@@ -71,7 +74,7 @@ export function createPageRefresh(check: () => Promise<VersionCheck>) {
     // With nothing missed before, the offer of the new version is enough.
     const refresh = owed
     owed = null
-    missed = false
+    missed = careful = false
     setState('fresh')
     if (result === 'same') refresh()
     return result
@@ -85,7 +88,8 @@ export function createPageRefresh(check: () => Promise<VersionCheck>) {
   }
 
   return {
-    async request(refresh: () => void): Promise<void> {
+    async request(refresh: () => void, afterTrouble = false): Promise<void> {
+      careful ||= afterTrouble
       owed = refresh
       // A retry is on its way and pays for this one too.
       if (!retryTimer) await pay()
@@ -120,12 +124,27 @@ export function createPageRefresh(check: () => Promise<VersionCheck>) {
   }
 }
 
-export const pageRefresh = createPageRefresh(appUpdate.check)
+/**
+ * /version can answer while the page cannot (the database is down, say), and an
+ * answer that is no page data makes router.refresh() load the whole page.
+ */
+async function pageAnswers(): Promise<boolean> {
+  try {
+    const response = await fetch(window.location.pathname + window.location.search, { headers: { RSC: '1' }, cache: 'no-store', signal: AbortSignal.timeout(8_000) })
+    void response.body?.cancel()
+    return response.ok && (response.headers.get('content-type') ?? '').startsWith('text/x-component')
+  } catch {
+    return false
+  }
+}
+
+export const pageRefresh = createPageRefresh(appUpdate.check, pageAnswers)
 
 /**
  * Use this for every refresh the user did not just ask for by saving
  * something: a plain router.refresh() can throw away whatever is being typed,
  * and an error message with it. Pass a plain router.refresh: inside a dialog's
- * own transition it would look busy again.
+ * own transition it would look busy again. `afterTrouble`: a write just failed,
+ * so make sure first that the page can be loaded.
  */
-export const refreshInPlace = (refresh: () => void): Promise<void> => pageRefresh.request(refresh)
+export const refreshInPlace = (refresh: () => void, afterTrouble = false): Promise<void> => pageRefresh.request(refresh, afterTrouble)

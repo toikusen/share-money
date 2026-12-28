@@ -15,6 +15,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import http from 'node:http'
 import { chromium } from 'playwright-core'
+import { endWithMe } from './leave-nothing.mjs'
 
 const ROUNDS = Number(process.argv[2] ?? 10)
 const APP_PORT = Number(process.env.APP_PORT ?? 3277)
@@ -51,7 +52,7 @@ const seed = () => ({
 
 /** Writes land after a delay, so the in-flight state is observable. */
 const WRITES = {
-  create_settlement: (trip, a) =>
+  create_settlement_once: (trip, a) =>
     trip.rows.push(record('settlement', '還款', a.p_from_user, a.p_to_user, a.p_amount, 'pending')),
   approve_expense: (trip, a) => { trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id) },
   reject_expense: (trip, a) => { trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id) },
@@ -82,7 +83,7 @@ function answer(req, url, body) {
       trip.writes++
       if (tripId.includes('fail')) return { failure: true }
       write(trip, body)
-      return 'ok'
+      return 'created'
     }
   }
 }
@@ -228,7 +229,7 @@ let browser
 try {
   api.listen(API_PORT, 'localhost')
   await once(api, 'listening')
-  app = spawn(process.execPath, [NEXT, 'start', '-p', String(APP_PORT)], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  app = endWithMe(spawn(process.execPath, [NEXT, 'start', '-p', String(APP_PORT)], { env, stdio: ['ignore', 'pipe', 'ignore'] }))
   const exited = once(app, 'exit').then(() => { throw new Error('next start exited; is the port in use?') })
   const ready = (async () => { for await (const chunk of app.stdout) if (String(chunk).includes('Ready')) return })()
   await Promise.race([ready, exited])

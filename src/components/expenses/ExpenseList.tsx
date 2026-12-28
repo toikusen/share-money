@@ -4,8 +4,9 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Amount } from '@/components/Amount'
 import { DailySpendChart } from '@/components/expenses/DailySpendChart'
 import { ExpenseDetailModal } from '@/components/expenses/ExpenseDetailModal'
-import { ExpenseForm } from '@/components/expenses/ExpenseForm'
-import { updateExpenseAction } from '@/lib/actions/expenses'
+import { ExpenseForm, type ExpenseFormValues } from '@/components/expenses/ExpenseForm'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { readLedgerView, saveLedgerView, useLedgerView, type LedgerView } from '@/lib/ledger-view'
 import { formatAmount } from '@/lib/utils/currency'
 import { buildDailyChart, countsAsSpend, sumSpend, UNKNOWN_AMOUNT } from '@/lib/utils/daily-spend'
@@ -322,7 +323,8 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
         />
       )}
       {current && dialog?.edit && (
-        <ExpenseForm
+        <EditExpense
+          key={current.id}
           heading="編輯費用"
           submitLabel="儲存變更"
           pendingLabel="儲存中..."
@@ -338,10 +340,17 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
             note: current.note ?? '',
             splits: current.expense_splits.map(s => ({ user_id: s.user_id, amount: s.amount })),
           }}
-          onSubmit={values => updateExpenseAction({ expenseId: current.id, tripId, ...values })}
+          save={values => write('updateExpense', { expenseId: current.id, tripId, ...values })}
           onClose={closeDialog}
         />
       )}
     </>
   )
+}
+
+type FormProps = Omit<React.ComponentProps<typeof ExpenseForm>, 'busy' | 'trouble' | 'onTrouble' | 'onSubmit'>
+
+function EditExpense({ save, ...props }: FormProps & { save: (values: ExpenseFormValues) => Promise<object> }) {
+  const { run, busy, trouble, setTrouble } = useWrite()
+  return <ExpenseForm {...props} busy={busy} trouble={trouble} onTrouble={setTrouble} onSubmit={values => void run(() => save(values), props.onClose)} />
 }

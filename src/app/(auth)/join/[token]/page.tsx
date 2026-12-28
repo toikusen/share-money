@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { joinTripAction, joinTripAsAction } from '@/lib/actions/members'
+import { SafeForm } from '@/components/SafeForm'
 import { createClient } from '@/lib/supabase/server'
 import { joinView, peekOutcome, type JoinCandidate } from '@/lib/utils/join'
 
@@ -72,9 +73,9 @@ export default async function JoinPage({
         <h1 className="text-2xl font-bold text-ink leading-snug break-words max-w-full">你是「{name}」嗎？</h1>
         <p className="text-lg text-ink-2 leading-relaxed break-words max-w-full">加入後，「{name}」的帳會算在你身上。</p>
         <p className="text-[15px] text-ink-3 leading-relaxed">帳本會改成顯示你帳號的名字，也會通知其他成員。選錯了，可以請帳本建立者或管理者解除。</p>
-        <form action={joinAs} className="w-full">
+        <SafeForm action={joinAs} className="w-full">
           <button type="submit" className={`${primaryClass} break-words`}>對，我是「{name}」</button>
-        </form>
+        </SafeForm>
         <Link href={joinPath} className={secondaryClass}>不是，回去重選</Link>
       </Card>
     )
@@ -118,14 +119,14 @@ export default async function JoinPage({
         <p className="text-sm text-ink-3">點下方按鈕加入此帳本</p>
       </div>
       <Notice text={view.notice && `${view.notice}${view.canPick ? '' : '你可以用新成員的身分加入。'}`} />
-      <form action={join} className="w-full">
+      <SafeForm action={join} className="w-full">
         <button
           type="submit"
           className="w-full bg-accent text-white py-3 rounded-xl text-sm font-semibold hover:bg-accent-deep transition-colors"
         >
           確認加入
         </button>
-      </form>
+      </SafeForm>
       {view.canPick ? (
         <Link href={joinPath} className={secondaryClass}>回去選名字</Link>
       ) : (

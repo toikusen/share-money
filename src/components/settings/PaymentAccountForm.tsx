@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
-import { upsertPaymentAccountAction, deletePaymentAccountAction } from '@/lib/actions/profile'
+import { useState } from 'react'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { BANKS, bankName, resolveBankCode } from '@/lib/utils/banks'
 import { ACCOUNT_HOLDER_MAX_LENGTH } from '@/lib/utils/payment-account'
 
@@ -14,8 +15,7 @@ const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
 
 export function PaymentAccountForm({ initial }: Props) {
-  const router = useRouter()
-  const [isPending, startTransition] = useTransition()
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [deleted, setDeleted] = useState(false)
@@ -31,22 +31,13 @@ export function PaymentAccountForm({ initial }: Props) {
     const code = resolveBankCode(String(formData.get('bank') ?? ''))
     if (!code) { setError('找不到符合的銀行,請輸入代號或名稱後從清單選擇'); return }
     formData.set('bank_code', code)
-    startTransition(async () => {
-      const result = await upsertPaymentAccountAction(formData)
-      if (result?.error) { setError(result.error); return }
-      setSaved(true)
-      router.refresh()
-    })
+    void run(() => write('upsertPaymentAccount', formData), () => setSaved(true))
   }
 
   function handleDelete() {
     setError(null)
     setSaved(false)
-    startTransition(async () => {
-      const result = await deletePaymentAccountAction()
-      if (result?.error) { setError(result.error); return }
-      setDeleted(true)
-    })
+    void run(() => write('deletePaymentAccount'), () => setDeleted(true))
   }
 
   if (deleted) {
@@ -109,7 +100,8 @@ export function PaymentAccountForm({ initial }: Props) {
 
       <p className="text-xs text-ink-4">與你同帳本的成員在結算時可以看到這個帳戶，方便轉帳給你。</p>
 
-      {error && <p className="text-sm text-owe">{error}</p>}
+      {error && <p role="alert" className="text-sm text-owe">{error}</p>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
       {saved && <p className="text-sm text-gain">已更新</p>}
 
       <div className="flex items-center gap-3">

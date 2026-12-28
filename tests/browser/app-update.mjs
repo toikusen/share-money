@@ -21,6 +21,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { chromium, webkit } from 'playwright-core'
+import { endWithMe } from './leave-nothing.mjs'
 
 const ONLY = process.argv.slice(2)
 const API_PORT = Number(process.env.API_PORT ?? 54477)
@@ -55,7 +56,7 @@ function answer(world, table, single) {
     case 'rpc/unbind_member':
     case 'rpc/set_trip_manager':
     case 'rpc/preview_member_merge': return { failure: 'MEMBER_UNAVAILABLE' }
-    case 'rpc/create_settlement': world.writes++; return 'ok'
+    case 'rpc/create_settlement_once': world.writes++; return 'created'
     default: return []
   }
 }
@@ -884,7 +885,7 @@ function build(name) {
 }
 
 async function start(name) {
-  const app = spawn(process.execPath, [NEXT, 'start', path.join(buildsDir, name), '-p', String(PORTS[name])], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  const app = endWithMe(spawn(process.execPath, [NEXT, 'start', path.join(buildsDir, name), '-p', String(PORTS[name])], { env, stdio: ['ignore', 'pipe', 'ignore'] }))
   apps.push(app)
   const exited = once(app, 'exit').then(() => { throw new Error('next start exited; is the port in use?') })
   const ready = (async () => { for await (const chunk of app.stdout) if (String(chunk).includes('Ready')) return })()

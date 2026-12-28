@@ -15,6 +15,7 @@ import { once } from 'node:events'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium, webkit } from 'playwright-core'
+import { endWithMe } from './leave-nothing.mjs'
 
 const APP_PORT = Number(process.env.APP_PORT ?? 3277)
 const API_PORT = Number(process.env.API_PORT ?? 54477)
@@ -669,7 +670,7 @@ let app
 try {
   api.listen(API_PORT, 'localhost')
   await once(api, 'listening')
-  app = spawn(process.execPath, [NEXT, 'start', '-p', String(APP_PORT)], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  app = endWithMe(spawn(process.execPath, [NEXT, 'start', '-p', String(APP_PORT)], { env, stdio: ['ignore', 'pipe', 'ignore'] }))
   const exited = once(app, 'exit').then(() => { throw new Error('next start exited; is the port in use?') })
   const ready = (async () => { for await (const chunk of app.stdout) if (String(chunk).includes('Ready')) return })()
   await Promise.race([ready, exited])

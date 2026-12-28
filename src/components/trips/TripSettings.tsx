@@ -1,7 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { deleteTripAction, updateExchangeRateAction } from '@/lib/actions/trips'
+import { useState } from 'react'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
 import { DeleteTripButton } from './DeleteTripButton'
 import { EditTripInfoForm } from './EditTripInfoForm'
@@ -62,7 +64,7 @@ export function TripSettings({ tripId, name, type, startDate, endDate, isCreator
                 <button type="button" onClick={() => setOpen('managers')} className={`${quietClass} bg-fill`}>設定管理者</button>
               </section>
               <section className={sectionClass}>
-                <DeleteTripButton action={deleteTripAction.bind(null, tripId)} label="刪除帳本" />
+                <DeleteTripButton tripId={tripId} label="刪除帳本" />
               </section>
             </>
           )}
@@ -77,18 +79,14 @@ export function TripSettings({ tripId, name, type, startDate, endDate, isCreator
 function RateForm({ tripId, currency, rate }: { tripId: string; currency: ForeignCurrency; rate: number | null }) {
   const [value, setValue] = useState(String(rate ?? ''))
   const [result, setResult] = useState<{ error?: string } | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault()
     setResult(null)
     const next = parseFloat(value)
     if (!(next > 0)) { setResult({ error: '匯率必須大於 0' }); return }
-    startTransition(async () => {
-      const res = await updateExchangeRateAction(tripId, next)
-        .catch(() => ({ error: '不確定有沒有更新。請檢查網路，再看一次匯率。' }))
-      startTransition(() => setResult('error' in res ? res : {}))
-    })
+    void run(() => write('updateExchangeRate', tripId, next), () => setResult({}))
   }
 
   return (
@@ -111,6 +109,7 @@ function RateForm({ tripId, currency, rate }: { tripId: string; currency: Foreig
       </button>
       <span role="status" className="basis-full empty:hidden">{result && !result.error && '已更新匯率'}</span>
       {result?.error && <div className="basis-full"><SheetAlert>{result.error}</SheetAlert></div>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
     </form>
   )
 }
