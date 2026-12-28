@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ApprovalStatus, Currency } from '@/types/database'
 
-const db = vi.hoisted(() => ({ tables: {} as Record<string, unknown> }))
+const db = vi.hoisted(() => ({ tables: {} as Record<string, unknown>, photos: { data: [], error: null } as { data: unknown; error: unknown } }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), notFound: () => { throw new Error('404') } }))
 vi.mock('@/lib/actions/expenses', () => ({ createSettlementAction: vi.fn() }))
@@ -14,7 +14,7 @@ vi.mock('@/lib/supabase/server', () => ({
       const query = { select: () => query, eq: () => query, single: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve(result).then(ok) }
       return query
     },
-    rpc: async () => ({ data: [], error: null }),
+    rpc: async (name: string) => (name === 'get_trip_avatars' ? db.photos : { data: [], error: null }),
   }),
 }))
 
@@ -24,7 +24,7 @@ let seq = 0
 const row = (kind: string, paid_by: string, shares: Record<string, number>, approval_status: ApprovalStatus = 'approved', currency: Currency = 'TWD') => {
   const id = `x${++seq}`
   return {
-    id, kind, paid_by, currency, title: `費用${seq}`, paid_at: '2026-07-01T04:00:00Z',
+    id, kind, paid_by, currency, title: `費用${seq}`, paid_at: '2026-07-01T04:00:00Z', created_at: '2026-07-01T04:00:00Z',
     amount: Object.values(shares).reduce((a, b) => a + b, 0),
     expense_splits: Object.entries(shares).map(([user_id, amount]) => ({ expense_id: id, user_id, amount, approval_status })),
   }
@@ -43,11 +43,30 @@ const text = (markup: string) => markup
   .replace(/<[^>]+>/g, '').replace(/\s+/g, '')
 
 beforeEach(() => {
+  db.photos = { data: [], error: null }
   db.tables.trip_members = [['me', '林小華'], ['mei', '張小美'], ['fen', '王淑芬'], ['guest', '周子晴']]
     .map(([id, display_name]) => ({ user_id: id, profiles: { id, display_name, offline_trip_id: id === 'guest' ? 't1' : null } }))
 })
 
 describe('balance page', () => {
+  it('puts the photo over the letter, only for people who have one, without telling Google the page', async () => {
+    db.photos = { data: [{ user_id: 'mei', google_url: 'https://lh3.googleusercontent.com/a/M', version: null }, { user_id: 'me', google_url: null, version: 'v1' }], error: null }
+    const page = await html([spend('mei', { me: 2000 })])
+    const face = (letter: string) => page.match(new RegExp(`<span aria-hidden="true"[^>]*><span[^>]*>${letter}(<img[^>]*>)?</span></span>`, 'u'))
+    expect(face('美')?.[1]).toMatch(/src="https:\/\/lh3\.googleusercontent\.com\/a\/M"/)
+    expect(face('美')?.[1]).toMatch(/referrerPolicy="no-referrer"/i)
+    expect(face('華')?.[1]).toContain('src="/avatars/me/v1"')
+    expect(face('芬')?.[1]).toBeUndefined()
+    expect(text(page.replace(/<img[^>]*>/g, ''))).toContain('你要給張小美NT$2,000')
+  })
+  it('still settles, with letters, when photos cannot be read', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    db.photos = { data: null, error: { message: 'down' } }
+    const page = await html([spend('mei', { me: 2000 })])
+    expect(text(page)).toContain('你要給張小美NT$2,000')
+    expect(page).not.toContain('<img')
+    log.mockRestore()
+  })
   it('says who gives whom, mine first, others without fading, no transfer count', async () => {
     const page = await html([spend('mei', { me: 2000 }), spend('fen', { guest: 850 })])
     const t = text(page)

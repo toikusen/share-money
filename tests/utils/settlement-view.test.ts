@@ -22,6 +22,7 @@ function record(
     currency: opts.currency ?? 'TWD',
     paid_by: paidBy,
     paid_at: opts.paidAt ?? '2026-07-01T04:00:00Z',
+    created_at: new Date(seq * 1000).toISOString(),
     expense_splits: Object.entries(shares).map(([user_id, share]) => ({
       expense_id: id, user_id, amount: share, approval_status: opts.status ?? 'approved',
     })),
@@ -31,7 +32,7 @@ const spend = (paidBy: string, shares: Record<string, number>, opts = {}) => rec
 const repay = (from: string, to: string, amount: number, opts = {}) => record('settlement', from, { [to]: amount }, opts)
 
 const view = (records: LedgerRecord[], meId = 'me', rate = 1, memberIds = ['me', 'mei', 'fen', 'ming']) =>
-  buildSettlementView({ records, memberIds, meId, exchangeRate: rate })
+  buildSettlementView({ records, memberIds, meId, foreignCurrency: rate === 1 ? null : 'JPY', exchangeRate: rate })
 
 const of = (v: SettlementView, userId: string) => v.breakdowns.find(b => b.userId === userId)!
 
@@ -97,7 +98,9 @@ function expectConsistent(records: LedgerRecord[], v: SettlementView, rate = 1, 
   const total = v.breakdowns.reduce((sum, b) => sum + cents(b.netTWD), 0)
   expect(Math.abs(total)).toBeLessThanOrEqual(tailCents)
 
-  expect(v.transfers).toEqual(legacyTransfers(records, rate))
+  // Same algorithm as before; only equal amounts now pair in a fixed order (splits by member)
+  const ordered = records.map(r => ({ ...r, expense_splits: [...r.expense_splits].sort((x, y) => x.user_id.localeCompare(y.user_id)) }))
+  expect(v.transfers).toEqual(legacyTransfers(ordered, rate))
 }
 
 describe('settlement view: who gives whom', () => {
@@ -105,8 +108,8 @@ describe('settlement view: who gives whom', () => {
     const records = [spend('mei', { me: 2000 }), spend('fen', { me: 837 })]
     const v = view(records)
     expect(v.mine).toEqual([
-      { from: 'me', to: 'mei', amountTWD: 2000, pendingTWD: 0, remainingTWD: 2000 },
-      { from: 'me', to: 'fen', amountTWD: 837, pendingTWD: 0, remainingTWD: 837 },
+      { from: 'me', to: 'mei', amountTWD: 2000, pendingTWD: 0, remainingTWD: 2000, overTWD: 0 },
+      { from: 'me', to: 'fen', amountTWD: 837, pendingTWD: 0, remainingTWD: 837, overTWD: 0 },
     ])
     expect(v.others).toEqual([])
     expect(v.status).toBe('open')
@@ -150,7 +153,7 @@ describe('settlement view: who gives whom', () => {
     const v = view(records)
     expect(of(v, 'me')).toMatchObject({ sentTWD: 0, netTWD: -2837 })
     expect(v.transfers).toEqual([{ from: 'me', to: 'mei', amountTWD: 2837 }])
-    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 2837, pendingTWD: 1000, remainingTWD: 1837 }])
+    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 2837, pendingTWD: 1000, remainingTWD: 1837, overTWD: 0 }])
     expectConsistent(records, v)
   })
 
@@ -166,7 +169,7 @@ describe('settlement view: who gives whom', () => {
     const records = [spend('me', { me: 100 }), repay('me', 'mei', 300, { status: 'pending' })]
     const v = view(records)
     expect(v.transfers).toEqual([])
-    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 0, pendingTWD: 300, remainingTWD: 0 }])
+    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 0, pendingTWD: 300, remainingTWD: 0, overTWD: 300 }])
     expect(v.status).toBe('open')
     expectConsistent(records, v)
   })
@@ -205,7 +208,7 @@ describe('settlement view: who gives whom', () => {
       spend('me', { me: 100, [guest]: 100 }), spend(guest, { me: 45, [guest]: 45 }), repay(guest, 'me', 20),
     ]
     const v = view(records, 'me', 1, ['me', guest])
-    expect(v.mine).toEqual([{ from: guest, to: 'me', amountTWD: 35, pendingTWD: 0, remainingTWD: 35 }])
+    expect(v.mine).toEqual([{ from: guest, to: 'me', amountTWD: 35, pendingTWD: 0, remainingTWD: 35, overTWD: 0 }])
     expectConsistent(records, v)
   })
 

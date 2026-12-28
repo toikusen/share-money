@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
-import { avatarBg, avatarFg, avatarChar } from '@/lib/utils/avatar'
+import { MemberAvatar } from '@/components/MemberAvatar'
+import { AvatarEditor } from '@/components/avatar/AvatarEditor'
 import { BoundMember, type Binding } from './BoundMember'
 import { MergeMember, type MergeCandidate } from './MergeMember'
 
@@ -20,6 +21,8 @@ type Props = {
   isOwner: boolean
   /** 建立者才拿得到(trip_member_bindings) */
   bindings: Binding[]
+  /** 成員 id → 照片網址;沒有照片的人不在裡面 */
+  photos: Record<string, string>
 }
 
 const inputClass =
@@ -34,7 +37,7 @@ type Dialog =
   | null
 
 /** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 新增臨時成員)+ 臨時成員小卡 */
-export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, isOwner, bindings }: Props) {
+export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, isOwner, bindings, photos }: Props) {
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
@@ -115,14 +118,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
         {members.map(m => {
           const offline = !!m.offline_trip_id
           const face = (
-            <span
-              className={`h-7 w-7 rounded-full text-xs font-semibold flex items-center justify-center ring-2 ring-surface select-none ${
-                offline ? 'outline-[1.5px] outline-dashed outline-ink-3 -outline-offset-[1.5px]' : ''
-              }`}
-              style={{ background: avatarBg(m.id), color: avatarFg(m.id) }}
-            >
-              {avatarChar(m.display_name)}
-            </span>
+            <MemberAvatar id={m.id} name={m.display_name} photo={photos[m.id]} guest={offline} className="text-sm ring-2 ring-surface" />
           )
           const binding = bindings.find(b => b.user_id === m.id)
           return offline || binding ? (
@@ -131,12 +127,12 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
               type="button"
               onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
               aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
-              className="-ml-1.5 first:ml-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="flex -ml-1.5 first:ml-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {face}
             </button>
           ) : (
-            <span key={m.id} role="img" aria-label={m.display_name} className="-ml-1.5 first:ml-0">
+            <span key={m.id} role="img" aria-label={m.display_name} className="flex -ml-1.5 first:ml-0">
               {face}
             </span>
           )
@@ -210,7 +206,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
             role="dialog"
             aria-modal="true"
             aria-labelledby="member-dialog-title"
-            className="bg-white text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4"
+            className="bg-white text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4 max-h-[96dvh] overflow-y-auto"
             onClick={e => e.stopPropagation()}
             onSubmit={e => {
               e.preventDefault()
@@ -233,6 +229,10 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
             <p className="text-xs text-ink-4 bg-fill rounded-xl px-3.5 py-2.5">
               臨時成員不用帳號、不用登入，可以當付款人和分攤人。分攤給他的費用會直接計入結算，由記帳的人負責，紀錄頁會留下是誰記的。
             </p>
+
+            {member && isOwner && (
+              <AvatarEditor id={member.id} name={member.display_name} photo={photos[member.id] ?? null} guest />
+            )}
 
             <div>
               <label htmlFor="member-name" className="block text-xs font-medium text-ink-3 mb-1.5">名字</label>

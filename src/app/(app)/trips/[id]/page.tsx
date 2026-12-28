@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { DailySpendChart } from '@/components/expenses/DailySpendChart'
+import { loadTripPhotos } from '@/lib/avatars'
 import { TripMembers } from '@/components/trips/TripMembers'
 import { deleteTripAction, updateExchangeRateAction, fetchForeignRates } from '@/lib/actions/trips'
 import { TripCurrencyEditor } from '@/components/trips/TripCurrencyEditor'
@@ -12,11 +13,13 @@ import { DeleteTripButton } from '@/components/trips/DeleteTripButton'
 import { EditTripInfoButton } from '@/components/trips/EditTripInfoButton'
 import { calculateMemberStats } from '@/lib/utils/balance'
 import { countsTowardBalance } from '@/lib/utils/expenses'
+import { formatTWD, usableRate } from '@/lib/utils/currency'
+import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
 
-type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id: string | null; deleted_at: string | null }
+type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id: string | null; deleted_at: string | null }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -29,23 +32,25 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     { data: trip, error: tripError },
     { data: memberships, error: membershipsError },
     { data: expenses, error: expensesError },
+    photos,
   ] = await Promise.all([
     getAuthUser(),
     getRequestSiteUrl(),
     supabase.from('trips').select('*').eq('id', id).single(),
     supabase
       .from('trip_members')
-      .select('user_id, profiles(id, display_name, avatar_url, created_at, offline_trip_id, deleted_at)')
+      .select('user_id, profiles(id, display_name, created_at, offline_trip_id, deleted_at)')
       .eq('trip_id', id)
       // Fixed order: the first one pays the odd cents of a new equal split.
       .order('joined_at')
       .order('user_id'),
     supabase
       .from('expenses')
-      .select('*, expense_splits(*), payer:profiles!paid_by(id, display_name, avatar_url, created_at)')
+      .select('*, expense_splits(*), payer:profiles!paid_by(id, display_name, created_at)')
       .eq('trip_id', id)
       .order('paid_at', { ascending: false })
       .order('created_at', { ascending: false }),
+    loadTripPhotos(supabase, id),
   ])
 
   if (tripError && tripError.code !== 'PGRST116') {
@@ -84,13 +89,31 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const splitRows = countedRows.flatMap(e =>
     e.expense_splits.map(s => ({ expense_id: e.id, user_id: s.user_id, amount: s.amount }))
   )
-  // 純 TWD 帳本沒有匯率,傳 1 數學上等價(金額本來就是 TWD)
-  const stats = calculateMemberStats(statRows, splitRows, trip.exchange_rate ?? 1)
+  // 純 TWD 帳本沒有匯率,用 1 數學上等價(金額本來就是 TWD)
+  const stats = calculateMemberStats(statRows, splitRows, usableRate(trip.exchange_rate))
   const myNet = stats.find(s => s.userId === user!.id)?.netTWD ?? 0
-  const settled = Math.abs(myNet) < 0.005
-  const netWord = settled ? '已結清' : myNet > 0 ? '你應收' : '你應付'
-  const netClass = settled ? 'text-ink-3' : myNet > 0 ? 'text-gain' : 'text-owe'
-  const netAmount = settled ? '—' : `NT$${Math.round(Math.abs(myNet)).toLocaleString('zh-TW')}`
+  // Settled or not is decided by the same view the balance page shows
+  const { mine, leftoverText } = buildSettlementView({
+    records: (expenses ?? []) as unknown as LedgerRecord[],
+    memberIds: members.map(m => m.id),
+    meId: user!.id,
+    foreignCurrency: trip.foreign_currency,
+    exchangeRate: trip.exchange_rate,
+  })
+  const settled = mine.length === 0
+  const waiting = !settled && mine.every(r => r.remainingTWD === 0)
+  const netWord = settled ? '已結清' : waiting ? '待確認' : myNet > 0 ? '你應收' : '你應付'
+  const netClass = settled || waiting ? 'text-ink-3' : myNet > 0 ? 'text-gain' : 'text-owe'
+  // Whole dollars, except below NT$1 where rounding would show 0 or double it
+  const money = (twd: number) => twd < 1 ? formatTWD(twd) : `NT$${Math.round(twd).toLocaleString('zh-TW')}`
+  const pendingSum = (rows: typeof mine) => rows.reduce((sum, r) => sum + r.pendingTWD, 0)
+  const sentTWD = pendingSum(mine.filter(r => r.from === user!.id))
+  const receivedTWD = pendingSum(mine.filter(r => r.from !== user!.id))
+  // Money going out and coming in is never added together
+  const netAmounts = settled ? ['—']
+    : !waiting ? [money(Math.abs(myNet))]
+    : sentTWD > 0 && receivedTWD > 0 ? [`付出 ${money(sentTWD)}`, `收到 ${money(receivedTWD)}`]
+    : [money(sentTWD + receivedTWD)]
 
   // 副標:有值才顯示,用 · 串接(匯率僅外幣帳本)
   const metaSuffix = [
@@ -155,7 +178,10 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       >
         <div className="flex flex-col gap-0.5">
           <span className="text-[11.5px] text-ink-3">目前結算 · {netWord}</span>
-          <span className={`text-xl font-bold font-mono tabular-nums ${netClass}`}>{netAmount}</span>
+          {netAmounts.map(amount => (
+            <span key={amount} className={`text-xl font-bold font-mono tabular-nums ${netClass}`}>{amount}</span>
+          ))}
+          {leftoverText && <span className="text-[11.5px] text-ink-3">{leftoverText}</span>}
         </div>
         <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-accent">
           結算帳目
@@ -178,7 +204,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       )}
 
       {/* 成員 + 邀請 / 新增臨時成員 */}
-      <TripMembers tripId={id} members={members} currentUserId={user!.id} exchangeRate={trip.exchange_rate} inviteUrl={inviteUrl} isOwner={canDeleteTrip} bindings={bindings ?? []} />
+      <TripMembers tripId={id} members={members} currentUserId={user!.id} exchangeRate={trip.exchange_rate} inviteUrl={inviteUrl} isOwner={canDeleteTrip} photos={photos} bindings={bindings ?? []} />
 
       {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
           有費用後幣別鎖定，只改匯率。 */}

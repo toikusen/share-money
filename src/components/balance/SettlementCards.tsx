@@ -3,7 +3,7 @@ import { MemberAvatar } from '@/components/MemberAvatar'
 import { formatTWD, twdDigits } from '@/lib/utils/currency'
 import type { SettlementRow } from '@/lib/utils/settlement-view'
 
-export type Person = { id: string; name: string; guest: boolean; self: boolean }
+export type Person = { id: string; name: string; guest: boolean; self: boolean; photo: string | null }
 export type PersonOf = (userId: string) => Person
 
 export const actionClass =

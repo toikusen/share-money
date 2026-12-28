@@ -1,4 +1,6 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
+import { AvatarEditor } from '@/components/avatar/AvatarEditor'
+import { photoSrc } from '@/lib/avatars'
 import { DisplayNameForm } from '@/components/settings/DisplayNameForm'
 import { PaymentAccountForm } from '@/components/settings/PaymentAccountForm'
 import { SignOutButton } from '@/components/settings/SignOutButton'
@@ -12,19 +14,25 @@ export default async function SettingsPage() {
   const user = await getAuthUser()
   if (!user) redirect('/login')
 
-  const [{ data: profile, error }, { data: paymentAccount }] = await Promise.all([
+  const [{ data: profile, error }, { data: paymentAccount }, { data: avatars, error: avatarError }] = await Promise.all([
     supabase.from('profiles').select('display_name').eq('id', user.id).single(),
     supabase
       .from('payment_accounts')
       .select('bank_code, account_number, account_holder')
       .eq('user_id', user.id)
       .maybeSingle(),
+    supabase.rpc('get_my_avatar'),
   ])
 
   if (error) {
     console.error('Failed to load profile', error)
     throw new Error('無法載入個人設定')
   }
+
+  // 讀不到照片就顯示文字頭像,其他設定照常可用
+  if (avatarError) console.error('Failed to load my avatar', avatarError)
+  const avatar = (avatars as { mode: string; google_url: string | null; version: string | null }[] | null)?.[0]
+  const usesGoogle = avatar?.mode === 'google'
 
   const email = user.email ?? ''
   const initial = email.charAt(0).toUpperCase()
@@ -50,6 +58,19 @@ export default async function SettingsPage() {
           <p className="text-xs font-semibold text-ink-3 mb-2 px-1">顯示名稱</p>
           <div className="bg-white rounded-2xl shadow-card p-5">
             <DisplayNameForm initialName={profile.display_name} />
+          </div>
+        </section>
+
+        {/* Avatar */}
+        <section>
+          <p className="text-xs font-semibold text-ink-3 mb-2 px-1">大頭貼</p>
+          <div className="bg-white rounded-2xl shadow-card p-5">
+            <AvatarEditor
+              id={user.id}
+              name={profile.display_name}
+              photo={avatar && avatar.mode !== 'text' ? photoSrc(user.id, avatar) : null}
+              offerGoogle={!!avatar?.google_url && !usesGoogle}
+            />
           </div>
         </section>
 
