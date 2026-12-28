@@ -1,0 +1,575 @@
+/**
+ * Browser test for SHARE-LEDGER-UI-1: the ledger page (one-line settlement,
+ * scrolling daily chart, 記一筆 at the bottom) and the settlement page (who pays
+ * whom, how the amounts come about), in Chromium and WebKit.
+ *
+ *   node tests/browser/ledger-ui.mjs [chromium|webkit]
+ *
+ * Headless, with its own in-memory Supabase, on the same stand-in build as
+ * settlement-refresh.mjs: SKIP_BUILD=1 reuses one. ONLY=<text> runs the tests
+ * whose name contains it. SHOTS=<existing folder> saves screenshots. Needs
+ * `npx playwright-core install chromium-headless-shell webkit` once.
+ */
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import http from 'node:http'
+import path from 'node:path'
+import { chromium, webkit } from 'playwright-core'
+
+const APP_PORT = Number(process.env.APP_PORT ?? 3277)
+const API_PORT = Number(process.env.API_PORT ?? 54477)
+const APP = `http://localhost:${APP_PORT}`
+const { SHOTS, ONLY } = process.env
+const ENGINES = Object.entries({ chromium, webkit }).filter(([name]) => !process.argv[2] || name === process.argv[2])
+const TIME_ZONE = 'Asia/Taipei'
+
+function check(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+// ---------- Ledgers. Days are counted from today, so "today" is really today. ----------
+
+const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE })
+const day = offset => dayFormat.format(new Date(Date.now() + offset * 86_400_000))
+const short = offset => day(offset).split('-').slice(1).map(Number).join('/')
+const PEOPLE = {
+  me: '林小華', mei: '張小美', ming: '陳志明', fen: '王淑芬', hao: '許家豪', rong: '吳佩蓉', qi: '林佳琪',
+}
+let seq = 0
+const split = (id, shares, status) => Object.entries(shares).map(([user_id, amount]) => ({ expense_id: id, user_id, amount, approval_status: status }))
+const evenly = (amount, ids) => Object.fromEntries(ids.map(id => [id, amount / ids.length]))
+
+function spend(offset, title, amount, paidBy, { currency = 'JPY', among = ['me', 'mei', 'ming', 'fen'], shares, time = '12:00', status = 'approved', by = 'me' } = {}) {
+  const id = `e${++seq}`
+  const at = `${day(offset)}T${time}:00+08:00`
+  return {
+    id, kind: 'expense', title, amount, currency, paid_by: paidBy, created_by: by, note: null, paid_at: new Date(at).toISOString(),
+    created_at: `2026-01-01T00:00:00.${String(seq).padStart(6, '0')}Z`, payer: { id: paidBy, display_name: PEOPLE[paidBy] },
+    expense_splits: split(id, shares ?? evenly(amount, among), status),
+  }
+}
+function repay(offset, from, to, amount, status = 'approved', currency = 'TWD') {
+  return { ...spend(offset, '還款', amount, from, { currency, shares: { [to]: amount }, status, by: from }), kind: 'settlement' }
+}
+
+const FX = { foreign_currency: 'JPY', exchange_rate: 0.2 }
+/** Everybody's share is NT$3,000 of ¥60,000; I paid 1,000, 小美 6,000, 志明 3,000, 淑芬 2,000. */
+const five = offset => [
+  spend(offset, '超商宵夜', 5000, 'me', { time: '21:10' }),
+  spend(offset + 1, '迪士尼門票', 10000, 'ming', { time: '09:05' }),
+  spend(offset + 2, '兩晚住宿', 30000, 'mei', { time: '15:00' }),
+  spend(offset + 3, '拉麵', 6000, 'fen', { time: '19:20' }),
+  spend(offset + 4, '築地市場早餐', 4000, 'fen', { time: '08:15' }),
+  spend(offset + 4, '機場快線', 5000, 'ming', { time: '08:40' }),
+]
+
+const LEDGERS = {
+  five: () => ({ trip: { name: '東京五日遊', start_date: day(-4), end_date: day(0), ...FX }, rows: five(-4) }),
+  ended: () => ({ trip: { name: '東京五日遊', start_date: day(-9), end_date: day(-5), ...FX }, rows: five(-9) }),
+  month: () => ({
+    trip: { name: '東京一個月', start_date: day(-22), end_date: day(7), ...FX },
+    rows: Array.from({ length: 23 }, (_, i) => spend(i - 22, `第 ${i + 1} 天`, i === 11 ? 30000 : 1000 + ((i * 7) % 11) * 1000, ['me', 'mei', 'ming', 'fen'][i % 4])),
+  }),
+  plain: () => ({
+    trip: { name: '朋友聚會', type: 'dining' },
+    rows: [spend(0, '年末聚餐', 4000, 'me', { currency: 'TWD', time: '00:01' }), spend(-1, '交換禮物', 2000, 'mei', { currency: 'TWD' }), spend(-2, '場地租借', 1500, 'ming', { currency: 'TWD' }), spend(-3, '飲料', 500, 'fen', { currency: 'TWD' })],
+  }),
+  multi: () => ({
+    trip: { name: '東京五日遊', start_date: day(-4), end_date: day(0), ...FX },
+    rows: [...five(-4), spend(-2, '門票', 9000, 'ming', { shares: { me: 9000 } })],
+  }),
+  paid: () => ({
+    trip: { name: '東京五日遊', start_date: day(-4), end_date: day(0), ...FX },
+    rows: [...five(-4), repay(0, 'me', 'mei', 2050), repay(0, 'fen', 'mei', 1000, 'pending')],
+  }),
+  zero: () => ({ trip: { name: '還沒開始', start_date: day(3), end_date: day(9), ...FX }, rows: [] }),
+  future: () => ({ trip: { name: '春天去玩', start_date: day(20), end_date: day(24), ...FX }, rows: [spend(-1, '機票', 40000, 'mei'), spend(0, '訂金', 5000, 'me')] }),
+  years: () => ({ trip: { name: '日期填錯', start_date: '0226-01-01', end_date: day(0), ...FX }, rows: five(-4) }),
+  mixed: () => ({
+    trip: { name: '一二三四五六七八九十一二三四五六七八九十長名字的帳本', start_date: day(-2), end_date: day(0), ...FX },
+    rows: [spend(-1, 'Supercalifragilisticexpialidocious-Supercalifragilistic', 98765432, 'mei'), spend(0, '計程車', 1234.5, 'me', { currency: 'TWD' }), spend(0, '便當', 1000, 'fen'),
+      spend(0, '以前被拒絕的', 70000, 'mei', { status: 'rejected' })],
+  }),
+  // 7 people, 3 receivers: I already sent part, one is waiting, one is confirmed
+  seven: () => ({
+    trip: { name: '七人小旅行' },
+    people: Object.keys(PEOPLE),
+    rows: [
+      spend(-3, '民宿', 4300, 'mei', { currency: 'TWD', shares: { me: 2800, fen: 1000, qi: 500 } }),
+      spend(-2, '租車', 2000, 'hao', { currency: 'TWD', shares: { ming: 1200, rong: 800 } }),
+      repay(-1, 'me', 'mei', 800), repay(0, 'me', 'mei', 500, 'pending'), repay(0, 'ming', 'hao', 1200, 'pending'),
+    ],
+  }),
+  done: () => ({
+    trip: { name: '結清了' },
+    rows: [spend(-3, '晚餐', 2000, 'mei', { currency: 'TWD', shares: { me: 1000, fen: 1000 } }), repay(-1, 'me', 'mei', 1000), repay(0, 'fen', 'mei', 1000)],
+  }),
+}
+
+// ---------- In-memory Supabase: the session's email is `${ledger}-${n}@…` ----------
+
+/** @type {Map<string, any>} */
+const trips = new Map()
+
+function answer(tripId, table, body) {
+  const t = trips.get(tripId)
+  const trip = { id: tripId, type: 'travel', created_by: t.creator, foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null, ...t.trip }
+  switch (table) {
+    case 'trips': return t.list ? [{ ...trip, members: [{ count: t.people.length }] }] : trip
+    case 'trip_members':
+      return t.people.map(id => ({
+        trip_id: tripId, user_id: id, joined_at: '2026-01-01T00:00:00Z', is_manager: false,
+        profiles: { id, display_name: PEOPLE[id], offline_trip_id: id === 'fen' ? tripId : null, deleted_at: null },
+      }))
+    // Newest first, like the ledger page asks for; the settlement page does not care
+    case 'expenses': return [...t.rows].sort((a, b) => b.paid_at.localeCompare(a.paid_at))
+    case 'profiles': return { display_name: PEOPLE.me }
+    case 'rpc/delete_expense': t.rows = t.rows.filter(r => r.id !== body.p_expense_id); return null
+    default: return []
+  }
+}
+
+const api = http.createServer(async (req, res) => {
+  let raw = ''
+  for await (const chunk of req) raw += chunk
+  const { pathname } = new URL(req.url, 'http://api')
+  if (!pathname.startsWith('/rest/') && !pathname.startsWith('/auth/')) { res.writeHead(404).end(); return }
+  const { email } = JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url'))
+  const result = pathname.startsWith('/auth/') ? { id: 'me', aud: 'authenticated', role: 'authenticated', email }
+    : answer(email.split('@')[0], pathname.replace('/rest/v1/', ''), raw ? JSON.parse(raw) : {})
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result))
+})
+
+function sessionCookie(tripId) {
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const exp = Math.floor(Date.now() / 1000) + 86_400
+  const claims = { sub: 'me', exp, aud: 'authenticated', role: 'authenticated', email: `${tripId}@example.com` }
+  return 'base64-' + encode({
+    access_token: `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}.c2ln`,
+    refresh_token: 'r', expires_in: 86_400, expires_at: exp, token_type: 'bearer', user: { id: 'me' },
+  })
+}
+
+// ---------- Helpers ----------
+
+/** All text twice as large from the first paint on, sizes written in px included. */
+const doubleText = () => {
+  const apply = () => {
+    const rules = []
+    const walk = list => { for (const r of list) { if (r.style?.fontSize?.endsWith('px')) rules.push(`${r.selectorText}{font-size:${parseFloat(r.style.fontSize) * 2}px!important}`); if (r.cssRules) walk(r.cssRules) } }
+    for (const sheet of document.styleSheets) walk(sheet.cssRules)
+    const style = document.createElement('style')
+    style.textContent = `html{font-size:200%}${rules.join('')}`
+    document.head.append(style)
+  }
+  document.addEventListener('DOMContentLoaded', apply)
+}
+
+let opened = 0
+async function open(browser, ledger, { page: which = '', width = 390, text = 1, creator = 'me', init, timeZone = TIME_ZONE, change } = {}) {
+  const tripId = `${ledger}-${++opened}`
+  trips.set(tripId, { people: ['me', 'mei', 'ming', 'fen'], creator, ...LEDGERS[ledger]() })
+  change?.(trips.get(tripId))
+  const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true, timezoneId: timeZone, reducedMotion: 'reduce', serviceWorkers: 'block' })
+  await context.addCookies([{ name: 'sb-localhost-auth-token', value: sessionCookie(tripId), domain: 'localhost', path: '/' }])
+  if (init) await context.addInitScript(init)
+  else await context.addInitScript(() => localStorage.setItem('push-prompt-dismissed', '1'))
+  if (text === 2) await context.addInitScript(doubleText)
+  const page = await context.newPage()
+  page.setDefaultTimeout(6000)
+  page.problems = []
+  page.on('pageerror', error => page.problems.push(error.message))
+  await page.goto(`${APP}/trips/${tripId}${which}`, { timeout: 60_000 })
+  await page.waitForLoadState('networkidle')
+  return { page, trip: trips.get(tripId), tripId }
+}
+
+const shot = async (page, name, fullPage = false) => {
+  if (!SHOTS) return
+  await page.screenshot({ path: path.join(SHOTS, `${page.context().browser().browserType().name()}-${name}.png`), fullPage })
+}
+
+/** Nothing sticks out sideways, and whatever can be pressed is at least 44 × 44. */
+async function checkLayout(page, name) {
+  const bad = await page.evaluate(() => {
+    const out = []
+    const wide = document.documentElement.scrollWidth - document.documentElement.clientWidth
+    if (wide > 0) out.push(`the page scrolls ${wide}px sideways`)
+    const scope = document.querySelector('dialog[open], [role=dialog]') ?? document
+    const seen = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('.sr-only')
+    for (const el of scope.querySelectorAll('a, button, summary')) {
+      if (!seen(el)) continue
+      const { width, height } = el.getBoundingClientRect()
+      if (width < 43.9 || height < 43.9) out.push(`${el.textContent.trim().slice(0, 12)} is ${Math.round(width)}×${Math.round(height)}`)
+    }
+    for (const el of scope.querySelectorAll('*')) {
+      if (!seen(el) || el.closest('[data-day]') || el.closest('svg')) continue
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && (r.left < -0.5 || r.right > innerWidth + 0.5)) out.push(`${el.tagName} ${el.textContent.trim().slice(0, 12)} sticks out`)
+      // text wider than its own box runs into its neighbour
+      if (el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && !['auto', 'scroll'].includes(getComputedStyle(el).overflowX) && getComputedStyle(el).display !== 'inline') out.push(`${el.tagName} ${el.textContent.trim().slice(0, 12)} overflows`)
+    }
+    // half a number on the next line reads as another number
+    const walker = document.createTreeWalker(scope.nodeType === 9 ? document.body : scope, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.parentElement || !seen(node.parentElement)) continue
+      for (const { 0: amount, index } of node.data.matchAll(/(NT\$|¥)?\d{1,3}(,\d{3})+(\.\d+)?/g)) {
+        const range = document.createRange()
+        range.setStart(node, index); range.setEnd(node, index + amount.length)
+        if (new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1) out.push(`${amount} is broken in two`)
+      }
+    }
+    return out
+  })
+  check(bad.length === 0, `${name}: ${[...new Set(bad)].slice(0, 4).join('; ')}`)
+}
+
+const rail = page => page.getByRole('group', { name: /選一天看明細/ })
+const bar = (page, offset) => page.locator(`[data-day="${day(offset)}"]`)
+const picked = page => page.locator('[data-day][aria-pressed=true]').getAttribute('data-day')
+const groupsOf = page => page.locator('[data-group]').evaluateAll(all => all.map(el => el.dataset.group))
+const railAt = page => rail(page).evaluate(el => Math.round(el.scrollLeft))
+const textOf = async page => (await page.locator('main').innerText()).replace(/\s+/g, ' ')
+
+// ---------- Tests ----------
+
+const TESTS = {
+  async 'five days: fills the row, first expense in the first screen'(browser) {
+    const { page } = await open(browser, 'five')
+    await shot(page, 'five')
+    const top = await page.locator('[data-expense]').first().evaluate(el => el.getBoundingClientRect().top)
+    check(top <= 520, `the first expense starts at ${top}px`)
+    console.log(`     first expense at ${Math.round(top)}px`)
+    check(await rail(page).evaluate(el => el.scrollWidth <= el.clientWidth), 'nothing to scroll')
+    check(await page.getByText('左右滑').count() === 0, 'no hint without scrolling')
+    const text = await textOf(page)
+    for (const words of ['你要給張小美', 'NT$2,000', '合計 ¥60,000', `${short(-2)} 最高`, '¥30,000', '4 人含 1 位臨時成員', '1 日圓 = NT$0.2']) check(text.includes(words), `missing ${words} in ${text}`)
+    check(await picked(page) === day(0), 'today is picked')
+    check((await groupsOf(page)).join() === [0, -1, -2, -3, -4].map(day).join(), 'newest first')
+    check(await page.locator('[data-peak]').getAttribute('data-day') === day(-2), 'the peak bar')
+  },
+
+  async 'thirty days: today at the right edge, half a bar at the left'(browser) {
+    const { page } = await open(browser, 'month')
+    await shot(page, 'month')
+    check(await page.getByText('左右滑').count() === 1, 'the hint')
+    const edge = await page.evaluate(today => {
+      const el = document.querySelector('[data-day]').parentElement
+      const box = el.getBoundingClientRect()
+      const bars = [...el.children].map(b => b.getBoundingClientRect())
+      const at = document.querySelector(`[data-day="${today}"]`).getBoundingClientRect()
+      const cut = bars.find(b => b.left < box.left - 1 && b.right > box.left + 1)
+      return { today: box.right - at.right, cut: cut && (cut.right - box.left) / cut.width, equal: Math.max(...bars.map(b => b.width)) - Math.min(...bars.map(b => b.width)) }
+    }, day(0))
+    check(Math.abs(edge.today) <= 1.5, `today is ${edge.today}px from the right edge`)
+    check(edge.cut > 0.35 && edge.cut < 0.65, `cut bar shows ${edge.cut}`)
+    check(edge.equal < 1, 'bars are equally wide')
+  },
+
+  async 'scrolling looks around, it does not pick'(browser) {
+    const { page } = await open(browser, 'month')
+    const before = [await picked(page), (await groupsOf(page)).join()]
+    await rail(page).evaluate(el => { el.scrollLeft = 0 })
+    await page.waitForTimeout(300)
+    await shot(page, 'start')
+    check(await railAt(page) === 0, 'it stays where it was scrolled to')
+    check(before.join('|') === [await picked(page), (await groupsOf(page)).join()].join('|'), 'the day changed by scrolling')
+  },
+
+  async 'the peak: scrolls there, first and open'(browser) {
+    const { page } = await open(browser, 'month')
+    await page.getByRole('button', { name: new RegExp(`${short(-11)} 最高`) }).click()
+    await page.waitForTimeout(400)
+    await shot(page, 'peak')
+    check(await picked(page) === day(-11), 'picked')
+    check((await groupsOf(page))[0] === day(-11), 'its details come first')
+    check(await page.locator(`[data-group="${day(-11)}"] [data-expense]`).count() === 1, 'and open')
+    const seen = await bar(page, -11).evaluate(el => { const a = el.getBoundingClientRect(); const b = el.parentElement.getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1 })
+    check(seen, 'the bar is in view')
+  },
+
+  async 'a bar: first and open, the others newest first'(browser) {
+    const { page } = await open(browser, 'five')
+    await bar(page, -3).click()
+    check(await picked(page) === day(-3), 'picked')
+    check((await groupsOf(page)).join() === [-3, 0, -1, -2, -4].map(day).join(), (await groupsOf(page)).join())
+    check(await page.locator(`[data-group="${day(-3)}"] [data-expense]`).count() === 1, 'open')
+    check(await page.locator('[data-peak]').getAttribute('data-day') === day(-2), 'the dark bar is still the peak')
+  },
+
+  async 'keyboard: arrows move, Enter picks'(browser) {
+    const { page } = await open(browser, 'month')
+    await bar(page, 0).focus()
+    for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowLeft')
+    check(await page.evaluate(() => document.activeElement.dataset.day) === day(-9), 'the focus moved')
+    check(await picked(page) === day(0), 'moving does not pick')
+    await page.keyboard.press('Enter')
+    check(await picked(page) === day(-9), 'Enter picks')
+    check(await page.locator('[data-day][tabindex="0"]').count() === 1, 'one tab stop')
+    check(/^\d+\/\d+（.）.*¥/.test(await bar(page, -9).getAttribute('aria-label')), 'the bar has a name with date and amount')
+  },
+
+  async 'details and back, settlement page and back: same day, same place'(browser) {
+    const { page } = await open(browser, 'month')
+    await rail(page).evaluate(el => { el.scrollLeft = 200 })
+    await page.waitForTimeout(200)
+    const target = await page.evaluate(() => { const el = document.querySelector('[data-day]').parentElement.getBoundingClientRect(); return [...document.querySelectorAll('[data-day]')].find(b => b.getBoundingClientRect().left > el.left + 60).dataset.day })
+    await page.locator(`[data-day="${target}"]`).click()
+    await page.waitForTimeout(200)
+    const at = await railAt(page)
+    await page.locator('[data-expense]').first().click()
+    await page.getByRole('dialog').getByRole('button', { name: '關閉' }).click()
+    check(await picked(page) === target && Math.abs(await railAt(page) - at) <= 1, 'after the details')
+    await page.waitForFunction(() => document.activeElement.hasAttribute('data-expense'))
+    await page.getByRole('link', { name: /看結算/ }).click()
+    await page.getByRole('link', { name: '返回帳本' }).click()
+    await rail(page).waitFor()
+    await page.waitForTimeout(300)
+    check(await picked(page) === target, 'after the settlement page')
+    check(Math.abs(await railAt(page) - at) <= 2, `the chart moved from ${at} to ${await railAt(page)}`)
+    await page.reload()
+    await page.waitForLoadState('networkidle')
+    check(await picked(page) === target && Math.abs(await railAt(page) - at) <= 2, 'after a reload')
+  },
+
+  async 'opened from the list it starts afresh'(browser) {
+    const { page, trip } = await open(browser, 'five')
+    await bar(page, -3).click()
+    trip.list = true
+    await page.getByRole('link', { name: '帳本', exact: true }).click()
+    await page.getByRole('heading', { name: '我的帳本' }).waitFor()
+    await page.waitForLoadState('networkidle')
+    trip.list = false
+    await page.getByRole('link', { name: /東京五日遊/ }).click()
+    await rail(page).waitFor()
+    await page.waitForTimeout(300)
+    check(await picked(page) === day(0), 'today again')
+  },
+
+  async 'somebody else changes the ledger: day and place stay'(browser) {
+    const { page, trip } = await open(browser, 'month', { change: t => { t.trip.end_date = day(-1); t.rows.pop() } })
+    check(await picked(page) === day(-11), 'over: the most expensive day')
+    await rail(page).evaluate(el => { el.scrollLeft = 300 })
+    await page.waitForTimeout(200)
+    const leftmost = () => // [day, px]
+       page.evaluate(() => { const el = document.querySelector('[data-day]').parentElement.getBoundingClientRect(); const b = [...document.querySelectorAll('[data-day]')].find(x => x.getBoundingClientRect().right > el.left + 2); return [b.dataset.day, b.getBoundingClientRect().left - el.left] })
+    const place = await leftmost()
+    // booked long before the trip: a new bar on the left, and a new peak
+    trip.rows.push(spend(-40, '機票', 90000, 'mei'))
+    await refresh(page)
+    await page.getByText(`${short(-40)} 最高`).waitFor()
+    check(await picked(page) === day(-11), 'the picked day')
+    const now = await leftmost()
+    check(now[0] === place[0] && Math.abs(now[1] - place[1]) <= 2, `the chart: ${place} became ${now}`)
+    // even when the picked day loses its only expense
+    trip.rows = trip.rows.filter(r => r.amount !== 30000)
+    await refresh(page)
+    await page.getByText('這天沒有費用').waitFor()
+    check(await picked(page) === day(-11), 'still the picked day')
+  },
+
+  async 'before the trip: the first day with an expense'(browser) {
+    const { page } = await open(browser, 'future')
+    await shot(page, 'future')
+    check(await picked(page) === day(-1), await picked(page))
+  },
+
+  async 'after the trip: the most expensive day'(browser) {
+    const { page } = await open(browser, 'ended')
+    check(await picked(page) === day(-7), await picked(page))
+  },
+
+  async 'no expenses yet: no peak, nothing claimed'(browser) {
+    const { page } = await open(browser, 'zero')
+    await shot(page, 'zero')
+    check(!(await textOf(page)).includes('最高'), 'no peak')
+    await page.getByText('還沒有費用，點「記一筆」開始').waitFor()
+  },
+
+  async 'a date typed wrong: quick, and says so'(browser) {
+    const started = Date.now()
+    const { page } = await open(browser, 'years')
+    check(await page.locator('[data-day]').count() === 5, 'only days with spending')
+    await page.getByText('日期範圍超過一年').waitFor()
+    check(Date.now() - started < 8000, 'slow')
+  },
+
+  async 'days follow the time zone of the phone'(browser) {
+    const { page } = await open(browser, 'ended', { timeZone: 'America/Los_Angeles', change: t => { t.rows = [spend(-7, '台灣早上', 900, 'me', { time: '08:00' }), spend(-6, '台灣晚上', 100, 'me', { time: '23:30' })] } })
+    check(await page.locator('[data-peak]').getAttribute('data-day') === day(-8), 'the bar')
+    check(await page.locator(`[data-group="${day(-8)}"]`).count() === 1, 'the list')
+  },
+
+  async 'without dates: no chart, every expense in order'(browser) {
+    const { page } = await open(browser, 'plain')
+    await shot(page, 'plain')
+    check(await page.locator('[data-day]').count() === 0, 'no chart')
+    check((await page.locator('[data-expense]').allInnerTexts()).map(t => t.split('\n')[0]).join() === '年末聚餐,交換禮物,場地租借,飲料', 'newest first')
+    check((await textOf(page)).includes('2 人要給你') || (await textOf(page)).includes('要給你'), 'what I get')
+  },
+
+  async 'refused before: listed, marked, counted nowhere'(browser) {
+    const { page } = await open(browser, 'mixed')
+    await shot(page, 'mixed', true)
+    const text = await textOf(page)
+    check(text.includes('以前被拒絕的') && text.includes('曾被拒絕，不計入') && text.includes('3 筆，1 筆不計入'), text)
+    // 98,765,432 × 0.2 + 1,234.5 + 200
+    check(text.includes('合計 約 NT$19,754,520.90'), 'the total')
+    check(text.includes('約 NT$1,434.50'), 'the day')
+    check(await bar(page, 0).getAttribute('aria-label').then(l => l.includes('約 NT$1,434.50')), 'the bar')
+  },
+
+  async 'repayments have a list of their own, pending ones in sight'(browser) {
+    const { page } = await open(browser, 'paid', { change: t => t.rows.push(repay(0, 'me', 'ming', 60, 'pending')) })
+    await shot(page, 'repayments', true)
+    const section = page.getByRole('region', { name: /還款紀錄/ })
+    await section.getByText('王淑芬還給張小美').waitFor()
+    await section.getByText('等張小美確認').waitFor()
+    check(!(await section.getByText('你還給張小美').isVisible()), 'handled ones are folded')
+    check(!(await page.locator('[data-group]').allInnerTexts()).join().includes('還給'), 'not between the expenses')
+    check((await textOf(page)).includes('已付給陳志明，等對方確認'), 'the line on top names who has to confirm')
+  },
+
+  async 'edit and delete are in the details, for my own records only'(browser) {
+    const { page, trip } = await open(browser, 'five', { change: t => { t.rows.at(-1).created_by = 'ming' } })
+    const dialog = page.getByRole('dialog')
+    await page.getByRole('button', { name: /機場快線/ }).click()
+    check(await dialog.getByRole('button', { name: /編輯|刪除/ }).count() === 0, 'not mine')
+    await dialog.getByRole('button', { name: '關閉' }).click()
+    await page.getByRole('button', { name: /築地市場早餐/ }).click()
+    await checkLayout(page, 'details')
+    await shot(page, 'details')
+    await dialog.getByRole('button', { name: '編輯費用' }).click()
+    check(await page.inputValue('#ef-title') === '築地市場早餐', 'the form is filled in')
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: /築地市場早餐/ }).click()
+    await dialog.getByRole('button', { name: '刪除費用' }).click()
+    await page.getByRole('button', { name: /築地市場早餐/ }).waitFor({ state: 'detached' })
+    check(await dialog.count() === 0 && trip.rows.length === 5, 'deleted')
+  },
+
+  async 'settings: only what this person may do, deleting last'(browser) {
+    const { page } = await open(browser, 'five')
+    const dialog = page.getByRole('dialog')
+    await page.getByRole('button', { name: '設定', exact: true }).click()
+    await dialog.waitFor()
+    await checkLayout(page, 'settings')
+    await shot(page, 'settings')
+    const buttons = (await dialog.getByRole('button').allInnerTexts()).filter(Boolean)
+    check(buttons.slice(-3).join() === '更新匯率,設定管理者,刪除帳本' && buttons.includes('儲存名稱和日期'), buttons.join())
+    await dialog.getByRole('button', { name: '設定管理者' }).click()
+    await dialog.getByRole('heading', { name: '設定管理者' }).waitFor()
+    const other = await open(browser, 'five', { creator: 'mei' })
+    await other.page.getByRole('button', { name: '設定', exact: true }).click()
+    const allowed = (await other.page.getByRole('dialog').getByRole('button').allInnerTexts()).join()
+    check(allowed === '關閉,更新匯率', allowed)
+    await other.page.context().close()
+  },
+
+  async '記一筆 stays clear of the last row, the notice and the dialogs'(browser) {
+    const { page } = await open(browser, 'month', { init: () => {
+      Object.defineProperty(Notification, 'permission', { get: () => 'default' })
+      if (!window.PushManager) window.PushManager = class {}
+    } })
+    const dock = page.locator('[data-dock]')
+    const notice = page.locator('[data-notification-prompt]')
+    await notice.waitFor()
+    await shot(page, 'notice')
+    const above = await notice.evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('[data-dock]').getBoundingClientRect().top + 0.5)
+    check(above, 'the notice is above it')
+    await notice.getByRole('button', { name: '稍後' }).click()
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    const last = await page.locator('main [data-group]').last().evaluate(el => el.getBoundingClientRect().bottom)
+    const top = await dock.evaluate(el => el.getBoundingClientRect().top)
+    check(last <= top, `the last row ends at ${last}, the bar starts at ${top}`)
+    await page.getByRole('button', { name: '記一筆' }).click()
+    await page.getByRole('dialog').waitFor()
+    check(!(await dock.isVisible()), 'gone while a dialog is open')
+    await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
+    check(await dock.isVisible(), 'back again')
+  },
+}
+
+/** What Realtime does, without a socket: coming back to the app after a while */
+async function refresh(page) {
+  await page.evaluate(() => {
+    const now = Date.now
+    window.later = (window.later ?? 0) + 60_000
+    Date.now = () => now() + window.later
+    window.dispatchEvent(new Event('focus'))
+    Date.now = now
+  })
+}
+
+const SIZES = [{ width: 390 }, { width: 320 }, { width: 390, text: 2 }, { width: 320, text: 2 }]
+for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'done']) {
+  for (const size of SIZES) {
+    for (const which of ['', '/balance']) {
+      const name = `${ledger}${which.replace('/', '-')}-${size.width}${size.text ? '-text200' : ''}`
+      TESTS[`layout ${name}`] = async browser => {
+        const { page } = await open(browser, ledger, { ...size, page: which })
+        await shot(page, name, !!which)
+        await checkLayout(page, 'page')
+        await page.evaluate(() => document.querySelectorAll('main details').forEach(el => { el.open = true }))
+        await checkLayout(page, 'everything open')
+        if (which) await shot(page, `${name}-open`, true)
+        else if (size.text) {
+          if (await rail(page).count()) await rail(page).scrollIntoViewIfNeeded()
+          await shot(page, `${name}-chart`)
+        }
+      }
+    }
+  }
+}
+
+// ---------- Run ----------
+
+const env = { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://localhost:${API_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'stand-in', NEXT_PUBLIC_SITE_URL: APP, SUPABASE_SERVICE_ROLE_KEY: '', NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' }
+const NEXT = 'node_modules/next/dist/bin/next'
+if (!process.env.SKIP_BUILD) {
+  const build = spawnSync(process.execPath, [NEXT, 'build'], { env, encoding: 'utf8' })
+  if (build.status !== 0) { console.error(build.stdout, build.stderr); process.exit(1) }
+}
+let failures = 0
+let app
+try {
+  api.listen(API_PORT, 'localhost')
+  await once(api, 'listening')
+  app = spawn(process.execPath, [NEXT, 'start', '-p', String(APP_PORT)], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  const exited = once(app, 'exit').then(() => { throw new Error('next start exited; is the port in use?') })
+  const ready = (async () => { for await (const chunk of app.stdout) if (String(chunk).includes('Ready')) return })()
+  await Promise.race([ready, exited])
+  exited.catch(() => {})
+  app.stdout.resume()
+  const jobs = ENGINES.flatMap(([engine]) => Object.keys(TESTS).filter(name => !ONLY || name.includes(ONLY)).map(name => ({ engine, name })))
+  const browsers = Object.fromEntries(await Promise.all(ENGINES.map(async ([engine, type]) => [engine, await type.launch({ headless: true })])))
+  // The first page starts the server up
+  const first = await Object.values(browsers)[0].newContext()
+  await (await first.newPage()).goto(`${APP}/login`, { timeout: 60_000 })
+  await first.close()
+  // A few at a time: each has a ledger and a browser context of its own
+  await Promise.all(Array.from({ length: Number(process.env.WORKERS ?? 8) }, async () => {
+    for (let job = jobs.shift(); job; job = jobs.shift()) {
+      const { engine, name } = job
+      const contexts = []
+      const browser = { newContext: async options => { const context = await browsers[engine].newContext(options); contexts.push(context); return context } }
+      try {
+        await TESTS[name](browser)
+        console.log(`PASS ${engine} ${name}`)
+      } catch (error) {
+        failures++
+        console.log(`FAIL ${engine} ${name}\n     ${error.message.split('\n').slice(0, 2).join(' | ').slice(0, 400)}`)
+      }
+      for (const context of contexts) await context.close()
+    }
+  }))
+  await Promise.all(Object.values(browsers).map(browser => browser.close()))
+} catch (error) {
+  failures++
+  console.error(error)
+} finally {
+  app?.kill()
+  api.close()
+  api.closeAllConnections()
+}
+process.exit(failures ? 1 : 0)

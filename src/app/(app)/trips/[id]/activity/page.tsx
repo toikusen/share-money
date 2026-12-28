@@ -78,14 +78,14 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </Link>
-        <h1 className="text-base font-bold text-ink">編輯紀錄</h1>
+        <h1 className="text-base font-bold text-ink">操作紀錄</h1>
       </div>
       <p className="text-xs text-ink-4 mb-6 ml-[26px]">
         {trip.name} · 最近 {rows.length} 筆異動
       </p>
 
       {rows.length === 0 ? (
-        <p className="text-center text-sm text-ink-4 py-10">尚無編輯紀錄</p>
+        <p className="text-center text-sm text-ink-4 py-10">尚無操作紀錄</p>
       ) : (
         <ol className="relative ml-1.5 flex flex-col gap-5 border-l border-edge pl-5">
           {rows.map((row, i) => (

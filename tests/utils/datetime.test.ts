@@ -49,6 +49,7 @@ describe('groupByPaidDate', () => {
     expect(groups).toHaveLength(2)
     expect(groups[0].items.map(r => r.id)).toEqual(['a', 'b'])
     expect(groups[1].items.map(r => r.id)).toEqual(['c'])
+    expect(groups.map(g => g.date)).toEqual(['2026-06-12', '2026-06-11'])
   })
 
   it('splits the same rows differently in another time zone', () => {

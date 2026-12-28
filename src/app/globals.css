@@ -38,6 +38,23 @@ body {
   color: var(--color-ink);
 }
 
+/* ── 底部固定列(帳本頁的「記一筆」) ─────────────────────
+   高度只在這裡定一次。通知、版本、資料提示也固定在底部,有這一列時
+   往上讓開。有視窗開著或正在打字(手機鍵盤彈出)時整列收起來。
+─────────────────────────────────────────────────── */
+
+body:has([data-dock]) {
+  --dock-height: calc(1.75rem + 34px + max(12px, env(safe-area-inset-bottom)));
+}
+body:has([role="dialog"], dialog[open]) [data-dock],
+body:has(:is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus) [data-dock] {
+  display: none;
+}
+[data-notification-prompt],
+[data-app-update] > .fixed {
+  bottom: var(--dock-height, 0px);
+}
+
 /* ── 動畫 ──────────────────────────────────────────── */
 
 @keyframes grow-x {

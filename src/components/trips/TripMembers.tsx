@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, useTransition } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
 import { MemberAvatar } from '@/components/MemberAvatar'
@@ -8,6 +9,7 @@ import { AvatarEditor } from '@/components/avatar/AvatarEditor'
 import { BoundMember, type Binding } from './BoundMember'
 import { ManagerSettings } from './ManagerSettings'
 import { MergeMember, type MergeCandidate } from './MergeMember'
+import { MemberSheet } from './MemberSheet'
 import { AskToMerge, PickOffline, whoCanMerge } from './MergeStart'
 import { releaseBlock } from '@/lib/utils/member-merge'
 
@@ -34,7 +36,11 @@ type Props = {
 const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
 
+const toolClass =
+  'min-h-11 min-w-11 rounded-lg text-left text-base font-semibold text-accent-deep focus-visible:outline-2 focus-visible:outline-accent'
+
 type Dialog =
+  | { kind: 'list' }
   | { kind: 'add' }
   | { kind: 'managers' }
   | { kind: 'merge-pick' }
@@ -45,7 +51,7 @@ type Dialog =
   | { kind: 'merge'; member: Member; members: Member[]; candidates: MergeCandidate[] }
   | null
 
-/** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 新增臨時成員)+ 臨時成員小卡 */
+/** 一列三個入口:成員名單(點臨時或綁定過的人看小卡)、「＋ 成員」選單、操作紀錄 */
 export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos }: Props) {
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -126,46 +132,19 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
   const member = dialog?.kind === 'member' ? dialog.member : null
 
   return (
-    <div className="flex items-center justify-between mt-3">
-      <div className="flex items-center" aria-label={`成員 ${members.length} 人`}>
-        {members.map(m => {
-          const offline = !!m.offline_trip_id
-          const face = (
-            <MemberAvatar id={m.id} name={m.display_name} photo={photos[m.id]} guest={offline} className="text-sm ring-2 ring-surface" />
-          )
-          const binding = bindings.find(b => b.user_id === m.id)
-          return offline || binding ? (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
-              aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
-              className="flex -ml-1.5 first:ml-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              {face}
-            </button>
-          ) : (
-            <span key={m.id} role="img" aria-label={m.display_name} className="flex -ml-1.5 first:ml-0">
-              {face}
-            </span>
-          )
-        })}
-      </div>
+    <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-edge py-1">
+      <button type="button" onClick={() => open({ kind: 'list' })} aria-haspopup="dialog" className={toolClass}>
+        {members.length} 人{guests.length > 0 && `含 ${guests.length} 位臨時成員`}
+      </button>
 
-      <div className="relative shrink-0">
+      <div className="relative">
         <button
           ref={addButton}
           type="button"
           onClick={() => setMenuOpen(o => !o)}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
-          className={`rounded-full border border-dashed px-3 py-2.5 min-h-[40px] inline-flex items-center text-xs font-medium transition-colors ${
-            copyState === 'copied'
-              ? 'border-gain/40 text-gain'
-              : copyState === 'error'
-                ? 'border-owe/40 text-owe'
-                : 'border-edge text-ink-2 hover:border-ink-4 hover:text-ink'
-          }`}
+          className={`${toolClass} ${copyState === 'copied' ? 'text-gain!' : copyState === 'error' ? 'text-owe!' : ''}`}
         >
           {copyState === 'copied' ? '✓ 已複製邀請連結' : copyState === 'error' ? '複製失敗' : '＋ 成員'}
         </button>
@@ -201,6 +180,46 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
           </>
         )}
       </div>
+
+      <Link href={`/trips/${tripId}/activity`} className={`${toolClass} inline-flex items-center no-underline!`}>操作紀錄</Link>
+
+      {dialog?.kind === 'list' && (
+        <MemberSheet title={`成員 ${members.length} 人`} step="list" onClose={() => setDialog(null)}>
+          <ul className="flex flex-col gap-1">
+            {members.map(m => {
+              const offline = !!m.offline_trip_id
+              const binding = bindings.find(b => b.user_id === m.id)
+              const about = offline ? '臨時成員' : binding ? `綁定自「${binding.offline_name}」` : m.id === creatorId && !m.deleted_at ? '建立者' : m.is_manager ? '管理者' : ''
+              const row = (
+                <>
+                  <MemberAvatar id={m.id} name={m.display_name} photo={photos[m.id]} guest={offline} self={m.id === currentUserId} className="text-lg" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold wrap-anywhere">{m.display_name}{m.id === currentUserId && '（你）'}</span>
+                    {about && <span className="block text-base text-ink-2 wrap-anywhere">{about}</span>}
+                  </span>
+                </>
+              )
+              return (
+                <li key={m.id}>
+                  {offline || binding ? (
+                    <button
+                      type="button"
+                      onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
+                      aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
+                      className="flex w-full min-h-14 items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fill focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      {row}
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0 text-ink-4">
+                        <path d="M9 18l6-6-6-6" />
+                      </svg>
+                    </button>
+                  ) : <div className="flex min-h-14 items-center gap-3 px-2 py-2">{row}</div>}
+                </li>
+              )
+            })}
+          </ul>
+        </MemberSheet>
+      )}
 
       {dialog?.kind === 'bound' && (
         <BoundMember

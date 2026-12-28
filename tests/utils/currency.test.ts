@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { convertToTWD, formatAmount, splitEqually, splitEquallyAmong, isEqualSplit, splitWithRemainder } from '@/lib/utils/currency'
+import { approxForeign, convertToTWD, formatAmount, formatTWD, splitEqually, splitEquallyAmong, isEqualSplit, splitWithRemainder } from '@/lib/utils/currency'
 
 describe('convertToTWD', () => {
   it('TWD amount returns unchanged', () => {
@@ -17,6 +17,19 @@ describe('formatAmount', () => {
   })
   it('TWD: 2 decimal with NT$ prefix', () => {
     expect(formatAmount(100.5, 'TWD')).toBe('NT$100.50')
+  })
+  it('thousands are separated, cents appear only when there are any', () => {
+    expect(formatAmount(2000, 'TWD')).toBe('NT$2,000')
+    expect(formatAmount(1234567.8, 'TWD')).toBe('NT$1,234,567.80')
+    expect(formatAmount(12345, 'USD')).toBe('$12,345')
+    expect(formatAmount(0.1 + 0.2, 'USD')).toBe('$0.30')
+    expect(formatTWD(99999999999.99)).toBe('NT$99,999,999,999.99')
+    expect(formatAmount(-0.001, 'TWD')).toBe('NT$0')
+    expect(approxForeign(3000, 'USD', 30)).toBe('約 100 美金')
+  })
+  it('never writes an unreadable amount as a number', () => {
+    expect(formatAmount(NaN, 'TWD')).toBe('NT$—')
+    expect(formatTWD(Infinity)).toBe('NT$—')
   })
 })
 

@@ -184,8 +184,8 @@ const FLOWS = {
 
   async deleteExpense(browser, tripId) {
     const page = await openPage(browser, tripId, `/trips/${tripId}`)
-    page.on('dialog', dialog => dialog.accept())
-    await page.getByRole('button', { name: '刪除' }).first().click()
+    await page.getByRole('button', { name: /我付的晚餐/ }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '刪除費用' }).dblclick()
     await page.getByText('我付的晚餐').waitFor({ state: 'detached' })
     return page
   },

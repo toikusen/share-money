@@ -33,7 +33,7 @@ export function convertToTWD(amount: number, currency: Currency, rate: number): 
 /** A missing, zero or unreadable rate counts foreign amounts 1:1, so a debt never converts to nothing. */
 export const usableRate = (rate: number | null): number => (isRate(rate) ? rate : 1)
 
-const isRate = (rate: number | null): rate is number => Number.isFinite(rate) && rate! > 0
+export const isRate = (rate: number | null): rate is number => Number.isFinite(rate) && rate! > 0
 
 /**
  * In TWD, how much less than this is a leftover of converting a repayment: one
@@ -46,28 +46,30 @@ export function leftoverLimit(currency: Currency | null, rate: number | null): n
   return Math.min(1, Math.max(0.1, convertToTWD(10 ** -CURRENCIES[currency].decimals, currency, rate)))
 }
 
-export function formatAmount(amount: number, currency: Currency): string {
-  const { symbol, decimals } = CURRENCIES[currency]
-  const value = decimals === 0
-    ? Math.round(amount).toLocaleString()
-    : amount.toFixed(decimals)
-  return `${symbol}${value}`
+/** 2837 → "2,837"; 333.3 → "333.30". Decimals appear only when there are any, so sums on screen add up. */
+function digits(amount: number, decimals: number): string {
+  if (!Number.isFinite(amount)) return '—'
+  const scale = 10 ** decimals
+  const units = Math.round(amount * scale) || 0 // never "-0"
+  const shown = units % scale === 0 ? 0 : decimals
+  return (units / scale).toLocaleString('zh-TW', { minimumFractionDigits: shown, maximumFractionDigits: shown })
 }
 
-/** 2837 → "2,837"; 333.3 → "333.30". Cents appear only when there are any, so sums on screen add up. */
-export function twdDigits(amount: number): string {
-  const cents = Math.round(Math.abs(amount) * 100)
-  const digits = cents % 100 === 0 ? 0 : 2
-  return (cents / 100).toLocaleString('zh-TW', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+/** The one way an amount is written, on every page: NT$2,837, NT$333.30, ¥6,000. */
+export function formatAmount(amount: number, currency: Currency): string {
+  const { symbol, decimals } = CURRENCIES[currency]
+  return `${symbol}${digits(amount, decimals)}`
 }
+
+/** Without the sign: who gives whom is always in the words next to it. */
+export const twdDigits = (amount: number): string => digits(Math.abs(amount), CURRENCIES.TWD.decimals)
 
 export const formatTWD = (amount: number) => `NT$${twdDigits(amount)}`
 
 /** Estimate in the ledger's foreign currency, e.g. "約 14,185 日圓". */
 export function approxForeign(amountTWD: number, currency: Currency, rate: number): string {
   const { label, decimals } = CURRENCIES[currency]
-  const value = (Math.abs(amountTWD) / rate).toLocaleString('zh-TW', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
-  return `約 ${value} ${label}`
+  return `約 ${digits(Math.abs(amountTWD) / rate, decimals)} ${label}`
 }
 
 /**

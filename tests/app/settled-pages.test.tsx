@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({ me: 'me', tables: {} as Record<string, unknown> }
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), notFound: () => { throw new Error('404') } }))
 vi.mock('@/lib/actions/expenses', () => ({}))
 vi.mock('@/lib/actions/trips', () => ({ fetchForeignRates: async () => ({}), deleteTripAction: async () => {} }))
+vi.mock('@/lib/actions/members', () => ({}))
 vi.mock('@/lib/site-url', () => ({ getRequestSiteUrl: async () => 'https://example.com' }))
 vi.mock('@/components/trips/TripMembers', () => ({ TripMembers: () => null }))
 vi.mock('@/components/trips/TripCurrencyEditor', () => ({ TripCurrencyEditor: () => null }))
@@ -44,7 +45,7 @@ const text = (markup: string) => markup
   .replace(/<span aria-hidden="true"[^>]*><span[^>]*>.<\/span><\/span>/gu, '')
   .replace(/<[^>]+>/g, '').replace(/\s+/g, '')
 
-/** Both pages of the same ledger, as `me` sees them; the ledger page only from 目前結算 on. */
+/** Both pages of the same ledger, as `me` sees them; of the ledger page only the line about me. */
 async function pages(me: string, expenses: unknown[], fx: [Currency, number] | null) {
   db.me = me
   db.tables.expenses = expenses
@@ -53,7 +54,7 @@ async function pages(me: string, expenses: unknown[], fx: [Currency, number] | n
   const ledger = text(renderToStaticMarkup(await TripPage({ params })))
   return {
     balance: text(renderToStaticMarkup(await BalancePage({ params }))),
-    ledger: ledger.slice(ledger.indexOf('目前結算'), ledger.indexOf('結算帳目')),
+    ledger: ledger.slice(ledger.indexOf('設定') + 2, ledger.indexOf('，看結算')).replace(/^1.*=NT\$[\d.]+(?=[^\d.])/, ''),
   }
 }
 
@@ -76,8 +77,8 @@ describe('ledger page and balance page agree', () => {
       const { balance, ledger } = await pages(who, rows, [currency, rate])
       expect(balance).toContain('大家都結清了')
       expect(balance).not.toMatch(/還要付|還能收回/)
-      expect(ledger).toContain('已結清')
-      expect(ledger).not.toMatch(/應付|應收|待確認/)
+      expect(ledger).toContain('你已結清')
+      expect(ledger).not.toMatch(/要給|確認/)
     }
   })
 
@@ -95,7 +96,7 @@ describe('ledger page and balance page agree', () => {
     }
   })
 
-  it('only pending repayments left: both pages say 待確認, in TWD and foreign ledgers', async () => {
+  it('only pending repayments left: both pages say who has to confirm, in TWD and foreign ledgers', async () => {
     for (const [rows, fx] of [
       [[spend('me', { me: 100 }), repay('me', 'mei', 300, 'TWD', 'pending')], null],
       [[spend('mei', { me: 800 }), repay('me', 'mei', 800, 'TWD', 'pending')], null],
@@ -105,8 +106,8 @@ describe('ledger page and balance page agree', () => {
         const { balance, ledger } = await pages(who, rows, fx)
         expect(balance).toMatch(/確認收款/)
         expect(balance).not.toContain('結清了')
-        expect(ledger).toContain('待確認')
-        expect(ledger).not.toMatch(/已結清|應付|應收/)
+        expect(ledger).toMatch(who === 'me' ? /^已付給張小美，等對方確認NT\$/ : /^林小華已付給你，等你確認NT\$/)
+        expect(ledger).not.toMatch(/已結清|要給/)
       }
     }
   })
@@ -116,17 +117,17 @@ describe('ledger page and balance page agree', () => {
     for (const to of ['mei', 'fen']) {
       const rows = [spend('mei', { me: 50, ming: 50 }), spend('fen', { me: 50, ming: 50 }), repay('me', to, 100, 'TWD', 'pending')]
       const { balance, ledger } = await pages('me', rows, null)
-      expect(ledger.includes('待確認'), to).toBe(!balance.includes('記錄我已付款'))
+      expect(!ledger.includes('要給'), to).toBe(!balance.includes('記錄我已付款'))
     }
   })
 
-  it('待確認 keeps money I sent apart from money I received', async () => {
+  it('pending keeps money I sent apart from money I received', async () => {
     const sent = repay('me', 'mei', 300, 'TWD', 'pending')
     const received = repay('fen', 'me', 200, 'TWD', 'pending')
     const debt = spend('mei', { me: 300 })
-    expect((await pages('me', [debt, sent], null)).ledger).toBe('目前結算·待確認NT$300')
-    expect((await pages('me', [received], null)).ledger).toBe('目前結算·待確認NT$200')
-    expect((await pages('me', [debt, sent, received], null)).ledger).toBe('目前結算·待確認付出NT$300收到NT$200')
+    expect((await pages('me', [debt, sent], null)).ledger).toBe('已付給張小美，等對方確認NT$300')
+    expect((await pages('me', [received], null)).ledger).toBe('王淑芬已付給你，等你確認NT$200')
+    expect((await pages('me', [debt, sent, received], null)).ledger).toBe('已付給張小美，等對方確認NT$300王淑芬已付給你，等你確認NT$200')
   })
 
   it('no overpayment warning for a conversion difference, but still for a real one', async () => {
@@ -135,12 +136,29 @@ describe('ledger page and balance page agree', () => {
     expect((await pages('me', rows(460), ['JPY', 0.2187])).balance).toContain('以免多付')
   })
 
-  it('a TWD ledger shows a debt below NT$1 to the cent on both pages', async () => {
+  it('both pages show the same debt, to the cent', async () => {
     for (const owed of [0.5, 0.3]) {
       const { balance, ledger } = await pages('me', [spend('mei', { me: owed })], null)
       expect(balance).toContain(`你要給張小美NT$${owed.toFixed(2)}`)
-      expect(ledger).toContain(`你應付NT$${owed.toFixed(2)}`)
+      expect(ledger).toBe(`你要給張小美NT$${owed.toFixed(2)}`)
     }
-    expect((await pages('me', [spend('mei', { me: 850.4 })], null)).ledger).toContain('你應付NT$850')
+    expect((await pages('me', [spend('mei', { me: 850.4 })], null)).ledger).toBe('你要給張小美NT$850.40')
+  })
+
+  it('several people: how many and how much together', async () => {
+    expect((await pages('me', [spend('mei', { me: 1200 }), spend('fen', { me: 800 })], null)).ledger).toBe('你要給2人NT$2,000')
+    expect((await pages('me', [spend('me', { mei: 1200, fen: 800 })], null)).ledger).toBe('2人要給你NT$2,000')
+  })
+
+  it('an unreadable amount: the ledger page says so instead of 你已結清', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const bad = { ...spend('mei', { me: 100 }), amount: null }
+    db.me = 'me'
+    db.tables.expenses = [bad]
+    db.tables.trips = { id: 't1', name: '旅行', type: 'travel', created_by: 'x', invite_token: 'x', start_date: null, end_date: null, foreign_currency: null, exchange_rate: null }
+    const page = text(renderToStaticMarkup(await TripPage({ params: Promise.resolve({ id: 't1' }) })))
+    expect(page).toContain('結算金額算不出來')
+    expect(page).not.toMatch(/已結清|NT\$/)
+    log.mockRestore()
   })
 })

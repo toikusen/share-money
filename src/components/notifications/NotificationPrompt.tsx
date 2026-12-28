@@ -30,17 +30,17 @@ export function NotificationPrompt() {
   }
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-50 p-4">
+    <div data-notification-prompt className="fixed inset-x-0 bottom-0 z-50 p-4">
       <div className="max-w-lg mx-auto bg-white rounded-2xl shadow-card-hover p-4">
         <p className="text-sm font-medium text-ink">開啟通知</p>
         <p className="text-xs text-ink-4 mt-0.5">有人把你加進一筆帳、或還款需要確認時提醒你</p>
         <div className="flex items-center justify-end gap-2 mt-3">
           <button type="button" onClick={dismiss}
-            className="text-[13px] text-ink-4 px-3 py-1.5 rounded-lg hover:bg-fill transition-colors">
+            className="min-h-11 min-w-11 text-[13px] text-ink-4 px-3 rounded-lg hover:bg-fill transition-colors">
             稍後
           </button>
           <button type="button" onClick={enable} disabled={busy}
-            className="text-[13px] font-semibold text-white bg-accent rounded-lg px-4 py-1.5 hover:bg-accent-deep transition-colors disabled:opacity-50">
+            className="text-[13px] font-semibold text-white bg-accent rounded-lg min-h-11 min-w-11 px-4 hover:bg-accent-deep transition-colors disabled:opacity-50">
             開啟
           </button>
         </div>

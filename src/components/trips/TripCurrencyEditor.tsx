@@ -16,12 +16,12 @@ type Props = {
 const DEFAULT_CURRENCY: ForeignCurrency = 'JPY'
 
 /**
- * Rate toolbar shown while a trip's currency is still switchable: the foreign
+ * Shown in 帳本設定 while a trip's currency is still switchable: the foreign
  * currency is a dropdown, and switching it refills the rate from the pre-fetched
  * live table. Two entry states:
  * - currency = null: ledger is pure TWD, render a collapsed "開啟外幣記帳" link.
  * - currency set: the trip has no expenses yet, so the currency can still change.
- * Once a foreign ledger has expenses the trip page renders the currency as text.
+ * Once a foreign ledger has expenses only the rate can change (TripSettings).
  */
 export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: initialRate, rates }: Props) {
   const [open, setOpen] = useState(initialCurrency != null)
@@ -50,7 +50,7 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="mt-3 text-xs text-ink-3 hover:text-accent transition-colors"
+        className="min-h-11 text-base font-semibold text-accent-deep"
       >
         ＋ 開啟外幣記帳
       </button>
@@ -58,13 +58,13 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-wrap items-center gap-1.5 text-xs text-ink-3 mt-3">
+    <form onSubmit={onSubmit} className="flex flex-wrap items-center gap-2 text-base text-ink-2">
       <span>匯率 1</span>
       <select
         value={currency}
         onChange={e => onCurrencyChange(e.target.value as ForeignCurrency)}
         aria-label="外幣幣別"
-        className="bg-fill border-0 rounded-md px-2 py-1 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-accent/35"
+        className="min-h-11 bg-fill border-0 rounded-[10px] px-2 text-ink focus:outline-none focus:ring-2 focus:ring-accent/35"
       >
         {FOREIGN_CURRENCIES.map(c => (
           <option key={c} value={c}>{c}</option>
@@ -78,18 +78,18 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
         step="0.0001"
         min="0.0001"
         aria-label="匯率"
-        className="w-20 bg-fill border-0 rounded-md px-2 py-1 text-xs text-ink text-right font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-accent/35"
+        className="min-h-11 w-28 min-w-0 bg-fill border-0 rounded-[10px] px-3 text-ink text-right font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-accent/35"
       />
       <span>TWD</span>
       <button
         type="submit"
         disabled={pending}
-        className="ml-1 text-accent hover:text-accent-deep text-xs font-medium transition-colors disabled:opacity-50"
+        className="min-h-11 rounded-xl bg-accent/10 px-4 font-semibold text-accent-deep hover:bg-accent/15 transition-colors disabled:opacity-50"
       >
-        {initialCurrency == null ? '開啟' : '更新'}
+        {initialCurrency == null ? '開啟' : '更新匯率'}
       </button>
       {initialCurrency == null && (
-        <p className="w-full text-ink-4">已記錄的台幣支出維持台幣，不會被換算</p>
+        <p className="w-full text-ink-2">已記錄的台幣支出維持台幣，不會被換算</p>
       )}
       {error && <span className="text-owe w-full" role="alert">{error}</span>}
     </form>

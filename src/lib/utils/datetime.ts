@@ -26,6 +26,32 @@ export function formatExpenseTime(value: string, timeZone?: string): string {
   return formatter({ hour: '2-digit', minute: '2-digit' }, timeZone).format(new Date(value))
 }
 
+const dayFormatters = new Map<string, Intl.DateTimeFormat>()
+
+/** The calendar day in the given time zone, as YYYY-MM-DD: sorts and compares as text. */
+export function dayKey(value: string | Date, timeZone: string = DEFAULT_TIME_ZONE): string {
+  let format = dayFormatters.get(timeZone)
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone })
+    dayFormatters.set(timeZone, format)
+  }
+  const part = Object.fromEntries(format.formatToParts(new Date(value)).map(p => [p.type, p.value]))
+  return `${part.year.padStart(4, '0')}-${part.month}-${part.day}`
+}
+
+/** "2026-06-12" → "6/12" */
+export function shortDay(key: string): string {
+  const [, month, day] = key.split('-').map(Number)
+  return `${month}/${day}`
+}
+
+/** "2026-06-12" → "6/12（五）", with the year when it is not `today`'s */
+export function longDay(key: string, today: string): string {
+  const weekday = new Intl.DateTimeFormat('zh-TW', { weekday: 'narrow', timeZone: 'UTC' }).format(new Date(`${key}T00:00:00Z`))
+  const year = key.slice(0, 4)
+  return `${year === today.slice(0, 4) ? '' : `${year}/`}${shortDay(key)}（${weekday}）`
+}
+
 /** Format a YYYY-MM-DD date string as locale month/day, avoiding UTC offset issues. */
 function formatLocalDate(isoDate: string): string {
   const [y, m, d] = isoDate.split('-').map(Number)
@@ -47,14 +73,14 @@ export type DateGroup<T> = { date: string; items: T[] }
 
 /**
  * Groups rows (already sorted by paid_at) into consecutive same-day buckets,
- * where "day" is evaluated in the given IANA time zone.
+ * where "day" (YYYY-MM-DD) is evaluated in the given IANA time zone.
  */
 export function groupByPaidDate<T extends { paid_at: string }>(
   rows: T[],
   timeZone?: string,
 ): DateGroup<T>[] {
   return rows.reduce<DateGroup<T>[]>((groups, row) => {
-    const date = formatExpenseDate(row.paid_at, timeZone)
+    const date = dayKey(row.paid_at, timeZone)
     const lastGroup = groups.at(-1)
     if (lastGroup?.date === date) {
       lastGroup.items.push(row)
