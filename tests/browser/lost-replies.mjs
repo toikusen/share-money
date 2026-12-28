@@ -494,7 +494,7 @@ const TESTS = {
     page.version = 'other'
     const { first, second, account } = await saveTwo(page, 'error')
     first.release()
-    await page.getByRole('region').getByText('已經記到了，請更新').waitFor(); await page.waitForTimeout(1500)
+    await page.getByRole('region').getByText(/已經記到了.*請更新/).waitFor(); await page.waitForTimeout(1500)
     await stayed(page)
     second.release()
     await account.getByRole('alert').filter({ hasText: '不確定' }).waitFor(); await page.waitForTimeout(1500)
@@ -510,7 +510,8 @@ const TESTS = {
       page.version = 'other'
       const { first, second } = await saveTwo(page)
       let loads = 0
-      page.on('framenavigated', frame => { if (frame === page.mainFrame()) loads++ })
+      // Not framenavigated: the router's own replaceState counts there too
+      page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads++ })
       first.release()
       if (!together) { await page.waitForTimeout(1500); check(loads === 0, 'loaded again while the second was on its way') }
       second.release()
@@ -527,7 +528,7 @@ const TESTS = {
       split: async page => {
         await page.getByRole('button', { name: /住宿/ }).first().click()
         await page.getByRole('button', { name: '編輯費用' }).click()
-        return page.getByRole('button', { name: '自訂金額' })
+        return page.getByRole('button', { name: '自訂金額', exact: true })
       },
     }
     for (const [what, find] of Object.entries(choices)) {
