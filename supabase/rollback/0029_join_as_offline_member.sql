@@ -7,6 +7,14 @@
 -- 0029 an expense saved during a bind can land on the vanished member again.
 -- The function bodies are copied verbatim from before 0029.
 
+-- 0030 builds on bind_offline_member, and its merges can only be undone while
+-- it is there: undo 0030 first (its rollback file says what to check).
+DO $$ BEGIN
+  IF to_regprocedure('public.merge_offline_member(uuid,uuid,uuid,text,jsonb)') IS NOT NULL THEN
+    RAISE EXCEPTION 'run supabase/rollback/0030_merge_offline_member.sql first';
+  END IF;
+END $$;
+
 DROP FUNCTION IF EXISTS join_trip_as(uuid, uuid);
 DROP FUNCTION IF EXISTS peek_trip_invite(uuid);
 

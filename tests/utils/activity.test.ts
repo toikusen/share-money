@@ -204,5 +204,21 @@ describe('formatActivityText', () => {
         { action: 'member.unbound', details: { offline_name: '媽媽', user_id: 'u1' } }, '王小美', nameOf,
       )).toBe('王小美 解除了「媽媽」的綁定')
     })
+
+    it('names the account when the creator merged someone else, not when it is the actor', () => {
+      const event = { action: 'member.bound', details: { offline_name: '媽媽', user_id: 'u1', merged: true } } as const
+      expect(formatActivityText(event, '王小美', nameOf, 'creator')).toBe(`王小美 把「媽媽」的帳目合併到 ${nameOf()}`)
+      expect(formatActivityText(event, '王小明', nameOf, 'u1')).toBe('王小明 合併了「媽媽」的帳目')
+    })
+
+    it('says what an undone merge left alone', () => {
+      const details = { offline_name: '媽媽', user_id: 'u1', offline_id: 'o', merged: true, restored: 3 } as const
+      expect(formatActivityText(
+        { action: 'member.unbound', details: { ...details, changed: [{ expense_id: 'e', title: '晚餐' }], deleted: 2 } }, '王小美', nameOf, 'creator',
+      )).toBe(`王小美 復原了合併，「媽媽」和 ${nameOf()} 分開記帳；1 筆改過的帳沒有動：『晚餐』；2 筆已經刪除`)
+      expect(formatActivityText(
+        { action: 'member.unbound', details: { ...details, changed: [], deleted: 0 } }, '王小美', nameOf, 'u1',
+      )).toBe('王小美 復原了合併，「媽媽」和 自己 分開記帳')
+    })
   })
 })

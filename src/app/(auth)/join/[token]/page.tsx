@@ -48,7 +48,7 @@ export default async function JoinPage({
     if (joined) {
       return (
         <Card>
-          <Heading title="你已經在這本帳本裡了" text="如果臨時成員的帳還沒接到你身上，請帳本建立者給你專屬連結。" />
+          <Heading title="你已經在這本帳本裡了" text="如果臨時成員的帳還沒接到你身上，請帳本建立者處理。" />
           <Link href={`/trips/${joined.id}`} className={primaryClass}>打開帳本</Link>
         </Card>
       )
