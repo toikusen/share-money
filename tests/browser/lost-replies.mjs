@@ -388,6 +388,21 @@ const TESTS = {
     check(await page.getByText('這次改的沒有存').isVisible(), 'the message is gone')
     await kept(page, '400'); one(trip, 300)
   },
+  async 'closed while sending, changed and sent again: the first answer comes first'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page)
+    const first = slow(page), second = slow(page)
+    await send(page).click(); await first.arrived
+    await page.getByRole('button', { name: '取消' }).click()
+    await add(page).click(); await page.fill('#ef-amount', '400')
+    await send(page).click(); await second.arrived
+    first.release(); await page.waitForTimeout(2000)
+    await kept(page, '400')
+    second.release()
+    await page.getByText('這次改的沒有存').waitFor(); await page.waitForTimeout(9000)
+    check(await page.getByText('這次改的沒有存').isVisible(), 'the message is gone')
+    await kept(page, '400'); one(trip, 300)
+  },
   async 'closed while sending: the first answer leaves another member form alone'(browser) {
     const { page } = await open(browser)
     const start = async name => {
@@ -412,6 +427,28 @@ const TESTS = {
     await page.getByText('拉麵').first().waitFor()
     await shot(page, 'new-version')
     check(await page.evaluate(() => window.notReloaded !== true), 'the page is still the old one'); one(trip)
+  },
+  async 'new version, put off before: the next expense shows up too, and it says so'(browser) {
+    const { page, trip } = await open(browser)
+    page.version = 'other'
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.getByRole('button', { name: '先不更新' }).click()
+    await fill(page); await send(page).click()
+    await page.getByRole('region').getByText('已經記到了').waitFor()
+    await page.getByText('拉麵').first().waitFor()
+    await shot(page, 'new-version-put-off'); one(trip)
+  },
+  async 'new version: a settlement is not asked for again'(browser) {
+    const { page, trip } = await open(browser, 'balance')
+    page.version = 'other'
+    const start = page.getByRole('button', { name: '記錄我已付款' })
+    await start.click()
+    await page.locator('[role=dialog] button[type=submit]').click()
+    await page.getByRole('region').getByText('已經記到了').waitFor()
+    await start.waitFor({ state: 'detached' })
+    await shot(page, 'new-version-settlement')
+    check(await page.evaluate(() => window.notReloaded !== true), 'the page is still the old one')
+    check(trip.rows.filter(r => r.kind === 'settlement').length === 1, 'not one settlement')
   },
   async 'new version, put off before, with other input on the page: says so, loads nothing'(browser) {
     const { page } = await open(browser, '/settings')
