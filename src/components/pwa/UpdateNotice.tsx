@@ -1,0 +1,110 @@
+'use client'
+
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { usePathname } from 'next/navigation'
+import { X } from 'lucide-react'
+import { APP_VERSION, appUpdate } from '@/lib/app-update'
+
+const CHECK_WHILE_OPEN_MS = 30 * 60_000
+
+/**
+ * Offers the new version once one is deployed. An installed iOS app keeps its
+ * page in memory for days, so it looks whenever the app comes back, reconnects
+ * or stays open for long. Only the button reloads, and it stays out of the way
+ * while something is half filled in: here for fields on the page itself, in
+ * globals.css for dialogs.
+ */
+export function UpdateNotice() {
+  const available = useSyncExternalStore(appUpdate.subscribe, appUpdate.isOffered, () => false)
+  const pathname = usePathname()
+  /** Fields changed since the last submit */
+  const edited = useRef(new Set<Element>())
+  const [editingOn, setEditingOn] = useState<string | null>(null)
+  const offered = available && editingOn !== pathname
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (APP_VERSION === null) return
+
+    const look = () => {
+      if (document.visibilityState === 'visible') appUpdate.checkIfDue()
+    }
+    const comeBack = () => {
+      if (document.visibilityState !== 'visible') return
+      setFailed(false)
+      // Sent, or left behind on another page: nothing to lose any more.
+      if (![...edited.current].some(field => field.isConnected)) setEditingOn(null)
+      appUpdate.remind()
+      appUpdate.checkIfDue()
+    }
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) comeBack() }
+
+    const onInput = ({ target }: Event) => {
+      if (!(target instanceof Element) || target.closest('[role="dialog"], dialog, [type="file"]')) return
+      edited.current.add(target)
+      setEditingOn(window.location.pathname)
+    }
+    const onSubmit = () => edited.current.clear()
+
+    // In the middle of a deploy 更新 can still bring the old page. Look once
+    // more after a reload, so that it says so instead of seeming up to date.
+    const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+    if (navigation?.type === 'reload') void appUpdate.check()
+
+    const timer = window.setInterval(look, CHECK_WHILE_OPEN_MS)
+    document.addEventListener('visibilitychange', comeBack)
+    document.addEventListener('input', onInput)
+    document.addEventListener('submit', onSubmit)
+    window.addEventListener('pageshow', onPageShow)
+    window.addEventListener('focus', look)
+    window.addEventListener('online', look)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', comeBack)
+      document.removeEventListener('input', onInput)
+      document.removeEventListener('submit', onSubmit)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('focus', look)
+      window.removeEventListener('online', look)
+    }
+  }, [])
+
+  async function update() {
+    setBusy(true)
+    setFailed(false)
+    // Reloading without a connection would swap the page for the offline one.
+    const result = await appUpdate.check()
+    if (result === 'new') { window.location.reload(); return }
+    setBusy(false)
+    setFailed(result === 'unknown')
+  }
+
+  return (
+    <div data-app-update={offered || undefined}>
+      <p role="status" className="sr-only">{offered && '有新版本'}</p>
+      {offered && (
+        <>
+          {/* Room to scroll the end of the page clear of the offer */}
+          <div aria-hidden="true" className="h-[calc(5rem+env(safe-area-inset-bottom))]" />
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            <section aria-label="版本更新" className="anim-rise pointer-events-auto mx-auto flex max-w-lg items-center gap-1 rounded-2xl bg-white py-2.5 pl-4 pr-1.5 shadow-card-hover">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-ink">有新版本</p>
+                {failed && <p role="alert" className="mt-0.5 text-xs text-ink-4">現在連不上，請稍後再試</p>}
+              </div>
+              <button type="button" onClick={update} disabled={busy}
+                className="min-h-11 shrink-0 rounded-lg bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
+                {busy ? '更新中…' : '更新'}
+              </button>
+              <button type="button" onClick={appUpdate.dismiss} aria-label="先不更新"
+                className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-4 transition-colors hover:bg-fill">
+                <X size={18} aria-hidden="true" />
+              </button>
+            </section>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
