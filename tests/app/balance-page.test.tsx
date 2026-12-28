@@ -177,6 +177,19 @@ describe('balance page', () => {
     expect(t).toContain('已確認的還款你已付給張小美NT$300原本少付NT$2,000−已還NT$300＝還要付NT$1,700')
   })
 
+  it('the calculation names what is waiting, so it adds up with the card', async () => {
+    const calc = async (...rows: unknown[]) => { const t = text(await html(rows)); return t.slice(t.indexOf('金額怎麼算')) }
+    const debt = spend('mei', { me: 2800 })
+    // 2,000 = 1,500 still asked for on the card + 500 waiting
+    expect(await calc(debt, repay('me', 'mei', 800), repay('me', 'mei', 500, 'pending')))
+      .toContain('原本少付NT$2,800−已還NT$800＝還要付NT$2,000其中NT$500等確認')
+    // Nothing confirmed yet: there is no sum, only the difference
+    expect(await calc(debt, repay('me', 'mei', 500, 'pending'))).toContain('你少付NT$2,800先付NT$0分攤NT$2,800其中NT$500等確認')
+    // More than is owed is not a part of it
+    expect(await calc(debt, repay('me', 'mei', 3000, 'pending'))).toContain('分攤NT$2,800有NT$3,000等確認')
+    expect(await calc(debt, repay('me', 'mei', 800))).not.toContain('等確認')
+  })
+
   it('differences point left for less, right for more, on one scale', async () => {
     const page = await html([spend('mei', { me: 2000, fen: 1000, mei: 500 })])
     const bars = [...page.matchAll(/data-ahead="(-?[\d.]+)"[^>]*><span class="[^"]*(right|left)-1\/2[^"]*" style="width:([\d.]+)%"/g)].map(m => m.slice(1))

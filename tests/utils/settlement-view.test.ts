@@ -110,8 +110,8 @@ describe('settlement view: who gives whom', () => {
     const records = [spend('mei', { me: 2000 }), spend('fen', { me: 837 })]
     const v = view(records)
     expect(v.mine).toEqual([
-      { from: 'me', to: 'mei', amountTWD: 2000, pendingTWD: 0, remainingTWD: 2000, overTWD: 0 },
-      { from: 'me', to: 'fen', amountTWD: 837, pendingTWD: 0, remainingTWD: 837, overTWD: 0 },
+      { from: 'me', to: 'mei', amountTWD: 2000, pendingTWD: 0, remainingTWD: 2000, overTWD: 0, waitFor: [], recount: false },
+      { from: 'me', to: 'fen', amountTWD: 837, pendingTWD: 0, remainingTWD: 837, overTWD: 0, waitFor: [], recount: false },
     ])
     expect(v.others).toEqual([])
     expect(v.status).toBe('open')
@@ -155,7 +155,7 @@ describe('settlement view: who gives whom', () => {
     const v = view(records)
     expect(of(v, 'me')).toMatchObject({ sentTWD: 0, netTWD: -2837 })
     expect(v.transfers).toEqual([{ from: 'me', to: 'mei', amountTWD: 2837 }])
-    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 2837, pendingTWD: 1000, remainingTWD: 1837, overTWD: 0 }])
+    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 2837, pendingTWD: 1000, remainingTWD: 1837, overTWD: 0, waitFor: [], recount: false }])
     expectConsistent(records, v)
   })
 
@@ -171,7 +171,7 @@ describe('settlement view: who gives whom', () => {
     const records = [spend('me', { me: 100 }), repay('me', 'mei', 300, { status: 'pending' })]
     const v = view(records)
     expect(v.transfers).toEqual([])
-    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 0, pendingTWD: 300, remainingTWD: 0, overTWD: 300 }])
+    expect(v.mine).toEqual([{ from: 'me', to: 'mei', amountTWD: 0, pendingTWD: 300, remainingTWD: 0, overTWD: 300, waitFor: [], recount: true }])
     expect(v.status).toBe('open')
     expectConsistent(records, v)
   })
@@ -208,7 +208,7 @@ describe('settlement view: who gives whom', () => {
       spend('me', { me: 100, [guest]: 100 }), spend(guest, { me: 45, [guest]: 45 }), repay(guest, 'me', 20),
     ]
     const v = view(records, 'me', 1, ['me', guest])
-    expect(v.mine).toEqual([{ from: guest, to: 'me', amountTWD: 35, pendingTWD: 0, remainingTWD: 35, overTWD: 0 }])
+    expect(v.mine).toEqual([{ from: guest, to: 'me', amountTWD: 35, pendingTWD: 0, remainingTWD: 35, overTWD: 0, waitFor: [], recount: false }])
     expectConsistent(records, v)
   })
 
@@ -308,6 +308,34 @@ describe('random ledgers: transfers identical to before', () => {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
+
+  it('asks nobody for more, and promises nobody anything else, than is right once everything pending is confirmed', () => {
+    let [waits, recounts] = [0, 0]
+    for (let seed = 1; seed <= 400; seed++) {
+      const rnd = prng(seed)
+      const int = (n: number) => Math.floor(rnd() * n)
+      const ids = Array.from({ length: 3 + int(5) }, (_, i) => `u${i}`)
+      const records = Array.from({ length: 3 + int(10) }, () => {
+        const from = int(ids.length)
+        const to = ids[(from + 1 + int(ids.length - 1)) % ids.length]
+        const amount = 1 + int(3000)
+        return rnd() < 0.4 ? repay(ids[from], to, amount, { status: rnd() < 0.7 ? 'pending' : 'approved' }) : spend(ids[from], { [to]: amount })
+      })
+      const now = view(records, 'u0', 1, ids)
+      const rows = [...now.mine, ...now.others]
+      const later = view(records.map(r => ({ ...r, expense_splits: r.expense_splits.map(s => ({ ...s, approval_status: 'approved' as const })) })), 'u0', 1, ids)
+      for (const { userId, netTWD } of later.breakdowns) {
+        const total = (list: typeof rows) => list.reduce((s, r) => s + r.remainingTWD, 0)
+        const asked = rows.filter(r => r.from === userId && r.waitFor.length === 0)
+        expect(total(asked), `seed ${seed} ${userId} pays`).toBeLessThanOrEqual(Math.max(0, -netTWD) + 0.001)
+        const receives = rows.filter(r => r.to === userId)
+        if (receives.some(r => r.recount)) recounts++
+        else if (receives.length > 0) expect(total(receives), `seed ${seed} ${userId} receives`).toBeCloseTo(Math.max(0, netTWD), 2)
+      }
+      waits += rows.filter(r => r.waitFor.length > 0).length
+    }
+    expect(Math.min(waits, recounts)).toBeGreaterThan(100)
+  })
 
   it('2000 ledgers, all invariants', () => {
     let withTransfers = 0

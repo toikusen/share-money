@@ -104,8 +104,10 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
   const iAmAskedToPay = view.mine.some(r => r.from === meId && canRecord(r))
   // Sent someone more than the current pairing asks for (it changed since): once
   // they confirm, I owe the others less, so paying now could mean paying twice.
-  const overSent = view.mine.filter(r => r.from === meId && r.overTWD > 0)
-  const waitFirst = iAmAskedToPay && overSent.length > 0
+  const waitFor = [...new Set(view.mine.filter(r => r.from === meId).flatMap(r => r.waitFor))]
+  const waitFirst = waitFor.length > 0
+  // Somebody sent me more than the pairing asks for: what I still get changes too
+  const overReceived = view.mine.some(r => r.to === meId && r.remainingTWD > 0) ? view.mine.filter(r => r.to === meId && r.overTWD > 0) : []
 
   return (
     <main className="mx-auto max-w-lg px-5 pt-2.5 pb-8 text-ink">
@@ -131,7 +133,12 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
       <div className="rounded-2xl border border-edge bg-white px-[18px]">
         {waitFirst && (
           <p className="border-b border-edge py-4 text-center text-[1.0625rem] text-ink text-pretty wrap-anywhere">
-            你付給{overSent.map(r => personOf(r.to).name).join('、')}的錢還在等確認，請等確認後再付其他款項，以免多付。
+            你付給{waitFor.map(to => personOf(to).name).join('、')}的錢還在等確認，請等確認後再付其他款項，以免多付。
+          </p>
+        )}
+        {overReceived.length > 0 && (
+          <p className="border-b border-edge py-4 text-center text-[1.0625rem] text-ink text-pretty wrap-anywhere">
+            {overReceived.map(r => personOf(r.from).name).join('、')}付給你的錢還在等你確認。確認後會重新計算，付款對象和金額可能會變。
           </p>
         )}
         {view.status === 'open' ? (

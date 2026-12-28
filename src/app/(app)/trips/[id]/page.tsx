@@ -175,7 +175,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
             {line?.notes.map(note => (
               <span key={note.text} className="flex flex-wrap items-baseline justify-between gap-x-3 text-[.9375rem] text-ink-2">
                 <span className="min-w-0 wrap-anywhere">{note.text}</span>
-                <Amount rem={.9375} share={76} className="ml-auto">{formatTWD(note.amountTWD)}</Amount>
+                {note.amountTWD !== null && <Amount rem={.9375} share={76} className="ml-auto">{formatTWD(note.amountTWD)}</Amount>}
               </span>
             ))}
             {settlement?.leftoverText && <span className="block text-[.9375rem] text-ink-2">{settlement.leftoverText}</span>}

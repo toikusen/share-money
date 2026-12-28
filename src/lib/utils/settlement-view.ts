@@ -22,7 +22,14 @@ export type LedgerRecord = {
  * `overTWD`: how much more is pending than the transfer asks for.
  * Conversion leftovers (leftoverLimit) count as neither remaining nor over.
  */
-export type SettlementRow = Transfer & { pendingTWD: number; remainingTWD: number; overTWD: number }
+type Payment = Transfer & { pendingTWD: number; remainingTWD: number; overTWD: number }
+
+/**
+ * What a payment with `overTWD` does to the others, see withWaiting.
+ * `waitFor`: receivers who must confirm before A is asked to pay this one.
+ * `recount`: what B still gets in total will be worked out again.
+ */
+export type SettlementRow = Payment & { waitFor: string[]; recount: boolean }
 
 /** One expense's share for one member; `amount`/`currency` as recorded. */
 export type ShareItem = { expenseId: string; title: string; paidAt: string; shareTWD: number; amount: number; currency: Currency }
@@ -38,6 +45,8 @@ export type MemberBreakdown = {
   netTWD: number
   shares: ShareItem[]
   rows: SettlementRow[]
+  /** Sent (or, for someone who gets money back, received) but not confirmed; not part of the net */
+  pendingTWD: number
   /** Part of the net no transfer covers: what currency conversion left over */
   tailTWD: number
 }
@@ -61,13 +70,28 @@ export type SettlementView = {
 }
 
 /** Everybody who pays one person. Money not confirmed yet is never part of `remainingTWD`. */
-export type FlowGroup = { to: string; rows: SettlementRow[]; remainingTWD: number; pendingTWD: number }
+export type FlowGroup = { to: string; rows: SettlementRow[]; remainingTWD: number; pendingTWD: number; recount: boolean }
 
 export type RepaymentTerm = { sign: '' | '−' | '＋' | '＝'; label: string; amountTWD: number }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 const newestFirst = (a: { paidAt: string }, b: { paidAt: string }) => b.paidAt.localeCompare(a.paidAt)
 const involves = (userId: string) => (t: Transfer) => t.from === userId || t.to === userId
+
+/**
+ * Somebody sent more than the current pairing asks for, or to somebody it does
+ * not name. Once that is confirmed everybody is paired anew: the payer owes the
+ * others less, so paying them now could mean paying twice, and whoever got the
+ * money (or is owed some and sent it) has another total.
+ */
+function withWaiting(rows: Payment[]): SettlementRow[] {
+  const over = rows.filter(r => r.overTWD > 0)
+  return rows.map(r => ({
+    ...r,
+    waitFor: r.remainingTWD > 0 ? over.filter(o => o.from === r.from).map(o => o.to) : [],
+    recount: over.some(o => o.to === r.to || o.from === r.to),
+  }))
+}
 
 /**
  * Everything the balance page shows, and whether the ledger page says settled,
@@ -129,7 +153,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, foreign
       foreign: earlier?.foreign || p.currency !== 'TWD',
     })
   }
-  const rows: SettlementRow[] = allTransfers.flatMap(t => {
+  const matched: Payment[] = allTransfers.flatMap(t => {
     const key = `${t.from}>${t.to}`
     const sent = pending.get(key)
     pending.delete(key)
@@ -146,8 +170,9 @@ export function buildSettlementView({ records: queried, memberIds, meId, foreign
     }]
   })
   for (const { from, to, amountTWD } of pending.values()) {
-    rows.push({ from, to, amountTWD: 0, pendingTWD: amountTWD, remainingTWD: 0, overTWD: amountTWD })
+    matched.push({ from, to, amountTWD: 0, pendingTWD: amountTWD, remainingTWD: 0, overTWD: amountTWD })
   }
+  const rows = withWaiting(matched)
 
   const breakdownOf = (userId: string): MemberBreakdown => {
     const sum = (kind: ExpenseKind, side: 'paid' | 'split') => round2(
@@ -174,6 +199,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, foreign
           })))
         .sort(newestFirst),
       rows: rows.filter(r => r.amountTWD > 0 && involves(userId)(r)),
+      pendingTWD: round2(rows.filter(r => (netTWD > 0 ? r.to : r.from) === userId).reduce((s, r) => s + r.pendingTWD, 0)),
       tailTWD: round2(Math.abs(netTWD) - covered),
     }
   }
@@ -221,7 +247,7 @@ export function flowGroups(rows: SettlementRow[], meId: string): FlowGroup[] {
     .map(to => {
       const own = rows.filter(r => r.to === to)
         .sort((a, b) => Number(b.from === meId) - Number(a.from === meId) || b.remainingTWD - a.remainingTWD || b.pendingTWD - a.pendingTWD)
-      return { to, rows: own, remainingTWD: sum(own, 'remainingTWD'), pendingTWD: sum(own, 'pendingTWD') }
+      return { to, rows: own, remainingTWD: sum(own, 'remainingTWD'), pendingTWD: sum(own, 'pendingTWD'), recount: own.some(r => r.recount) }
     })
     .sort((a, b) => isMine(b.rows) - isMine(a.rows) || size(b) - size(a))
 }

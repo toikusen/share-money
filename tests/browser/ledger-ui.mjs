@@ -64,6 +64,21 @@ const five = offset => [
   spend(offset + 4, '機場快線', 5000, 'ming', { time: '08:40' }),
 ]
 
+/** The rows of `seven`, with people changing places */
+function unmatched(swap) {
+  const id = who => swap[who] ?? who
+  const shares = list => ({ currency: 'TWD', shares: Object.fromEntries(Object.entries(list).map(([who, amount]) => [id(who), amount])) })
+  return {
+    trip: { name: '七人小旅行' },
+    people: Object.keys(PEOPLE).slice(0, 7),
+    rows: [
+      spend(-3, '民宿', 4300, id('mei'), shares({ me: 2800, fen: 1000, qi: 500 })),
+      spend(-2, '租車', 2000, id('hao'), shares({ ming: 1200, rong: 800 })),
+      repay(-1, id('me'), id('mei'), 800), repay(0, id('me'), id('mei'), 500, 'pending'), repay(0, id('ming'), id('hao'), 1200, 'pending'),
+    ],
+  }
+}
+
 const LEDGERS = {
   five: () => ({ trip: { name: '東京五日遊', start_date: day(-4), end_date: day(0), ...FX }, rows: five(-4) }),
   ended: () => ({ trip: { name: '東京五日遊', start_date: day(-9), end_date: day(-5), ...FX }, rows: five(-9) }),
@@ -86,6 +101,8 @@ const LEDGERS = {
   zero: () => ({ trip: { name: '還沒開始', start_date: day(3), end_date: day(9), ...FX }, rows: [] }),
   future: () => ({ trip: { name: '春天去玩', start_date: day(20), end_date: day(24), ...FX }, rows: [spend(-1, '機票', 40000, 'mei'), spend(0, '訂金', 5000, 'me')] }),
   years: () => ({ trip: { name: '日期填錯', start_date: '0226-01-01', end_date: day(0), ...FX }, rows: five(-4) }),
+  // the end is before the start
+  backwards: () => ({ trip: { name: '日期顛倒', start_date: day(0), end_date: day(-4), ...FX }, rows: five(-4) }),
   mixed: () => ({
     trip: { name: '一二三四五六七八九十一二三四五六七八九十長名字的帳本', start_date: day(-2), end_date: day(0), ...FX },
     rows: [spend(-1, 'Supercalifragilisticexpialidocious-Supercalifragilistic', 98765432, 'mei'), spend(0, '計程車', 1234.5, 'me', { currency: 'TWD' }), spend(0, '便當', 1000, 'fen'),
@@ -101,6 +118,9 @@ const LEDGERS = {
       repay(-1, 'me', 'mei', 800), repay(0, 'me', 'mei', 500, 'pending'), repay(0, 'ming', 'hao', 1200, 'pending'),
     ],
   }),
+  // `seven` seen by the one who paid somebody the pairing does not name, and by the one who has to confirm that
+  waiting: () => unmatched({ ming: 'me', me: 'ming' }),
+  waited: () => unmatched({ hao: 'me', me: 'hao' }),
   // somebody with a very long name, whom I paid in part and who pays somebody else
   names: () => ({
     trip: { name: '長名字' },
@@ -402,6 +422,9 @@ const TESTS = {
     check(await page.locator('[data-day]').count() === 5, 'only days with spending')
     await page.getByText('日期範圍超過一年').waitFor()
     check(Date.now() - started < 8000, 'slow')
+    const other = await open(browser, 'backwards')
+    check(await other.page.locator('[data-day]').count() === 5, 'only days with spending')
+    await other.page.getByText('結束日期在開始日期之前').waitFor()
   },
 
   async 'days follow the time zone of the phone'(browser) {
@@ -453,9 +476,18 @@ const TESTS = {
     check(await page.inputValue('#ef-title') === '築地市場早餐', 'the form is filled in')
     await dialog.getByRole('button', { name: '取消' }).click()
     await page.getByRole('button', { name: /築地市場早餐/ }).click()
+    // Pressed by accident: 取消 keeps it
+    const asked = []
+    const answer = accept => page.once('dialog', box => { asked.push(box.message()); return accept ? box.accept() : box.dismiss() })
+    answer(false)
+    await dialog.getByRole('button', { name: '刪除費用' }).click()
+    await page.waitForTimeout(300)
+    check(await dialog.isVisible() && trip.rows.length === 6, 'cancelled, nothing is deleted')
+    answer(true)
     await dialog.getByRole('button', { name: '刪除費用' }).click()
     await page.getByRole('button', { name: /築地市場早餐/ }).waitFor({ state: 'detached' })
     check(await dialog.count() === 0 && trip.rows.length === 5, 'deleted')
+    check(asked.length === 2 && asked.every(text => text.includes('確定要刪除這筆費用')), asked.join())
   },
 
   async 'settings: only what this person may do, deleting last'(browser) {
@@ -516,7 +548,7 @@ async function refresh(page) {
 }
 
 const SIZES = [{ width: 390 }, { width: 320 }, { width: 390, text: 2 }, { width: 320, text: 2 }]
-for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'names', 'done']) {
+for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'names', 'done']) {
   for (const size of SIZES) {
     for (const which of ['', '/balance']) {
       const name = `${ledger}${which.replace('/', '-')}-${size.width}${size.text ? '-text200' : ''}`

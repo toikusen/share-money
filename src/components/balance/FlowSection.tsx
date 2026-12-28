@@ -13,7 +13,8 @@ const LONG_AMOUNT = 12
 /**
  * 全員流向: who pays whom, by receiver. What was sent but not confirmed is
  * written apart and is not in the receiver's total. Only shows; paying and
- * confirming are on the cards above.
+ * confirming are on the cards above. Payments that wait for a confirmation
+ * elsewhere, and totals it will change, are marked instead of asked for.
  */
 export function FlowSection({ rows, everyone, meId, personOf }: {
   rows: SettlementRow[]
@@ -21,12 +22,15 @@ export function FlowSection({ rows, everyone, meId, personOf }: {
   meId: string
   personOf: PersonOf
 }) {
-  const unpaid = rows.filter(r => r.remainingTWD > 0).length
+  const open = rows.filter(r => r.remainingTWD > 0)
+  const waits = open.filter(r => r.waitFor.length > 0).length
+  const unpaid = open.length - waits
   const pending = rows.filter(r => r.pendingTWD > 0).length
   const even = everyone.filter(id => !rows.some(r => r.from === id || r.to === id)).map(id => callName(personOf, id))
   const facts = [
     `${everyone.length} 人`,
     unpaid > 0 && `還有 ${unpaid} 筆沒付`,
+    waits > 0 && `${waits} 筆先等確認`,
     pending > 0 && `${pending} 筆待確認`,
     even.length > 0 && `${even.join('、')}已打平`,
   ].filter(Boolean)
@@ -35,6 +39,9 @@ export function FlowSection({ rows, everyone, meId, personOf }: {
     <section aria-labelledby="flow" className="@container pt-6">
       <h2 id="flow" className="text-xl font-bold">全員流向</h2>
       <p className="pt-1 pb-3 text-[.9375rem] text-ink-2 text-pretty wrap-anywhere">{facts.join('，')}</p>
+      {open.some(r => r.waitFor.length > 0 || r.recount) && (
+        <p className="pb-3 text-[.9375rem] font-semibold text-amber-800 text-pretty">確認後，付款對象和金額可能會變。</p>
+      )}
       <ul>
         {flowGroups(rows, meId).map(group => <Group key={group.to} group={group} personOf={personOf} />)}
       </ul>
@@ -44,7 +51,7 @@ export function FlowSection({ rows, everyone, meId, personOf }: {
 
 function Group({ group, personOf }: { group: FlowGroup; personOf: PersonOf }) {
   const receiver = personOf(group.to)
-  const { remainingTWD, pendingTWD, rows } = group
+  const { remainingTWD, pendingTWD, recount, rows } = group
   const amounts = [remainingTWD, pendingTWD, ...rows.flatMap(r => [r.remainingTWD, r.pendingTWD])]
   const beside = amounts.every(a => formatTWD(a).length <= LONG_AMOUNT)
   // `beside`: payers | bracket and arrow | receiver. Otherwise, and in narrow boxes, one below the other.
@@ -65,6 +72,11 @@ function Group({ group, personOf }: { group: FlowGroup; personOf: PersonOf }) {
                   {row.pendingTWD > 0 && (
                     <p className="mt-0.5 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-sm font-semibold text-amber-800 wrap-anywhere">
                       {!waiting && <>另有 <Amount share={50} rem={.875}>{formatTWD(row.pendingTWD)}</Amount> </>}等{callName(personOf, row.to)}確認
+                    </p>
+                  )}
+                  {row.waitFor.length > 0 && (
+                    <p className="mt-0.5 w-fit rounded bg-amber-500/15 px-1.5 py-0.5 text-sm font-semibold text-amber-800 wrap-anywhere">
+                      先等{row.waitFor.map(id => callName(personOf, id)).join('、')}確認
                     </p>
                   )}
                 </div>
@@ -93,14 +105,15 @@ function Group({ group, personOf }: { group: FlowGroup; personOf: PersonOf }) {
         <MemberAvatar {...receiver} className="text-xl @max-[250px]:hidden" />
         <div className="min-w-0">
           <p className={`max-w-[9rem] font-semibold wrap-anywhere @max-[18rem]:max-w-none ${receiver.self ? 'text-accent-deep' : ''}`}>{callName(personOf, group.to)}</p>
-          {remainingTWD > 0 && (
+          {remainingTWD > 0 && recount && <p className="max-w-[9rem] text-[.9375rem] text-ink-2 @max-[18rem]:max-w-none">確認後會重新計算</p>}
+          {remainingTWD > 0 && !recount && (
             <p>
               <span className="text-[.9375rem] text-ink-2">{pendingTWD > 0 ? '還要收' : '合計要收'}</span>{' '}
               <Amount share={SHARE} className="block">{formatTWD(remainingTWD)}</Amount>
             </p>
           )}
           {pendingTWD > 0 && (
-            <p className="text-[.9375rem] text-ink-2">{remainingTWD > 0 ? '另有待確認' : '待確認'} <Amount share={SHARE} rem={1} className="block">{formatTWD(pendingTWD)}</Amount></p>
+            <p className="text-[.9375rem] text-ink-2">{remainingTWD > 0 && !recount ? '另有待確認' : '待確認'} <Amount share={SHARE} rem={1} className="block">{formatTWD(pendingTWD)}</Amount></p>
           )}
         </div>
       </div>

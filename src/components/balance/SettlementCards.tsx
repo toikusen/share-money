@@ -48,7 +48,7 @@ export function MyTransfer({ row, personOf, estimate, action }: {
   const waiting = row.remainingTWD === 0
   const partial = !waiting && row.pendingTWD > 0
   const amount = waiting ? row.pendingTWD : row.remainingTWD
-  const tone = waiting ? 'text-ink-2' : from.self ? 'text-owe' : 'text-gain'
+  const tone = waiting || row.waitFor.length > 0 ? 'text-ink-2' : from.self ? 'text-owe' : 'text-gain'
   const approx = estimate(amount)
 
   return (
@@ -73,6 +73,11 @@ export function MyTransfer({ row, personOf, estimate, action }: {
           待確認 <span className={`${mono} text-ink`}>{formatTWD(row.pendingTWD)}</span>
         </p>
       )}
+      {row.waitFor.length > 0 && (
+        <p className="mt-2 text-[1.0625rem] font-semibold text-amber-800 text-pretty wrap-anywhere">
+          先等{row.waitFor.map(id => personOf(id).self ? '你' : personOf(id).name).join('、')}確認，再看這筆要不要付。
+        </p>
+      )}
       <Note row={row} from={from} to={to} waiting={waiting} />
       {to.self && row.pendingTWD > 0 && <Link href="/review" className={`${actionClass} mt-[15px]`}>查看並確認收款</Link>}
       {action && <div className="mt-[15px]">{action}</div>}
@@ -85,7 +90,7 @@ function Note({ row, from, to, waiting }: { row: SettlementRow; from: Person; to
     ? to.self
       ? '對方已登記付款，請核對是否收到。'
       : `等${to.name}確認收款，${waiting ? '這筆' : '待確認的'}不用再付。`
-    : to.self && !from.guest ? '等對方登記付款' : null
+    : to.self && !from.guest && row.waitFor.length === 0 ? '等對方登記付款' : null
   return text && <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty wrap-anywhere">{text}</p>
 }
 

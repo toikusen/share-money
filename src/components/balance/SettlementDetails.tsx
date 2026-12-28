@@ -55,6 +55,16 @@ function Difference({ aheadTWD, scaleTWD }: { aheadTWD: number; scaleTWD: number
   )
 }
 
+/** Joins the calculation, which only knows confirmed money, to what the card still asks for. */
+function PendingPart({ member, className = '' }: { member: MemberBreakdown; className?: string }) {
+  if (member.pendingTWD === 0) return null
+  return (
+    <p className={`text-base text-ink-2 ${className}`}>
+      {member.pendingTWD <= Math.abs(member.netTWD) ? '其中' : '有'} <Amount rem={1}>{formatTWD(member.pendingTWD)}</Amount> 等確認
+    </p>
+  )
+}
+
 function RepaymentMath({ member }: { member: MemberBreakdown }) {
   return (
     <div className="my-2 rounded-lg bg-accent/10 px-3.5 py-1.5">
@@ -62,6 +72,7 @@ function RepaymentMath({ member }: { member: MemberBreakdown }) {
         <Line key={sign + label} label={`${sign && `${sign} `}${label}`} amountTWD={amountTWD}
           className={sign === '＝' ? 'mt-1 border-t border-accent-soft font-bold' : ''} />
       ))}
+      <PendingPart member={member} className="pb-1.5 text-right" />
     </div>
   )
 }
@@ -90,6 +101,7 @@ function MemberCalc({ member, scaleTWD, personOf }: { member: MemberBreakdown; s
         <span>先付 <Amount rem={1} className="font-normal!">{formatTWD(member.paidTWD)}</Amount></span>
         <span>分攤 <Amount rem={1} className="font-normal!">{formatTWD(member.shareTWD)}</Amount></span>
       </p>
+      {!repaid(member) && <PendingPart member={member} />}
       {(member.shares.length > 0 || math) && (
         <details className="group/person">
           <summary className={`${summaryClass} justify-start! gap-1! text-base! text-accent-deep`}>
