@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { createSettlementAction } from '@/lib/actions/expenses'
-import { CURRENCIES, formatAmount } from '@/lib/utils/currency'
+import { CURRENCIES, formatTWD } from '@/lib/utils/currency'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
 import { bankLabel } from '@/lib/utils/banks'
 import { maskAccountNumber } from '@/lib/utils/payment-account'
@@ -29,6 +29,8 @@ type Props = {
   fromName?: string
   /** 有一方是臨時成員:不需對方確認,送出即計入 */
   autoApproved?: boolean
+  /** 觸發按鈕的樣式 */
+  className: string
 }
 
 /** 複製到剪貼簿的小按鈕,按下後短暫顯示「已複製」 */
@@ -43,7 +45,7 @@ function CopyChip({ label, value }: { label: string; value: string }) {
           setTimeout(() => setCopied(false), 1500)
         }).catch(() => {})
       }}
-      className="rounded-full bg-accent/10 px-2.5 py-1 text-[11.5px] font-semibold text-accent hover:bg-accent/15 transition-colors"
+      className="min-h-11 rounded-full bg-accent/10 px-4 py-1 text-[11.5px] font-semibold text-accent hover:bg-accent/15 transition-colors"
     >
       {copied ? '已複製 ✓' : label}
     </button>
@@ -59,13 +61,14 @@ function suggestedFor(currency: Currency, suggestedTWD: number, exchangeRate: nu
   return CURRENCIES[currency].decimals === 0 ? String(Math.round(raw)) : raw.toFixed(2)
 }
 
-export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount, fromUserId, fromName, autoApproved = false }: Props) {
+export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount, fromUserId, fromName, autoApproved = false, className }: Props) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [currency, setCurrency] = useState<Currency>('TWD')
   const [amount, setAmount] = useState(() => suggestedFor('TWD', suggestedTWD, exchangeRate))
+  const actionLabel = fromUserId ? '記錄收款' : '記錄我已付款'
   const [paidAt, setPaidAt] = useState(() => toDateTimeLocalValue())
 
   function switchCurrency(next: Currency) {
@@ -102,9 +105,9 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
           setError(null)
           setOpen(true)
         }}
-        className="shrink-0 rounded-full bg-accent/10 px-2.5 py-1 text-[11.5px] font-semibold text-accent hover:bg-accent/15 transition-colors"
+        className={className}
       >
-        {fromUserId ? '記錄收款' : '記錄還款'}
+        {actionLabel}
       </button>
     )
   }
@@ -119,7 +122,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         role="dialog"
         aria-modal="true"
         aria-labelledby="settle-form-title"
-        className="bg-white text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4"
+        className="bg-white text-left text-ink rounded-t-2xl sm:rounded-2xl w-full max-w-md p-5 sm:p-6 flex flex-col gap-4"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -129,7 +132,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="text-[13px] text-ink-4 hover:text-ink-2 p-1 transition-colors"
+            className="text-[13px] text-ink-4 hover:text-ink-2 min-h-11 -my-2 px-2 transition-colors"
           >
             取消
           </button>
@@ -192,7 +195,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         </div>
 
         <p className="text-xs text-ink-4">
-          建議金額 {formatAmount(suggestedTWD, 'TWD')},可改少(部分還款)。
+          建議金額 {formatTWD(suggestedTWD)},可改少(部分還款)。
           {autoApproved
             ? `${fromUserId ? fromName : toName} 是臨時成員,送出後直接計入結算。`
             : `送出後待 ${toName} 確認才計入結算。`}
@@ -205,7 +208,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
           disabled={isPending}
           className="w-full rounded-xl bg-accent text-white text-sm font-semibold py-3 hover:bg-accent-deep transition-colors disabled:opacity-50"
         >
-          {isPending ? '送出中…' : '記錄還款'}
+          {isPending ? '送出中…' : actionLabel}
         </button>
       </form>
     </div>

@@ -38,6 +38,22 @@ export function formatAmount(amount: number, currency: Currency): string {
   return `${symbol}${value}`
 }
 
+/** 2837 → "2,837"; 333.3 → "333.30". Cents appear only when there are any, so sums on screen add up. */
+export function twdDigits(amount: number): string {
+  const cents = Math.round(Math.abs(amount) * 100)
+  const digits = cents % 100 === 0 ? 0 : 2
+  return (cents / 100).toLocaleString('zh-TW', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+export const formatTWD = (amount: number) => `NT$${twdDigits(amount)}`
+
+/** Estimate in the ledger's foreign currency, e.g. "約 14,185 日圓". */
+export function approxForeign(amountTWD: number, currency: Currency, rate: number): string {
+  const { label, decimals } = CURRENCIES[currency]
+  const value = (Math.abs(amountTWD) / rate).toLocaleString('zh-TW', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  return `約 ${value} ${label}`
+}
+
 /**
  * Checks whether existing split amounts match what splitEqually would
  * produce, so an expense can be reopened in "equal" mode when editing.

@@ -52,26 +52,14 @@ body {
 @keyframes fade {
   from { opacity: 0; }
 }
-@keyframes flow-draw {
-  to { stroke-dashoffset: 0; }
-}
 
-.anim-grow-l { transform-origin: left;   animation: grow-x 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .anim-grow-r { transform-origin: right;  animation: grow-x 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .anim-grow-y { transform-origin: bottom; animation: grow-y 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .anim-rise   { animation: rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .anim-fade   { animation: fade 0.9s ease backwards; }
 
-/* SVG 路徑描邊畫入(配 pathLength="1" 使用) */
-.anim-flow-draw {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: flow-draw 0.7s ease forwards;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .anim-grow-l, .anim-grow-r, .anim-grow-y, .anim-rise, .anim-fade { animation: none; }
-  .anim-flow-draw { animation: none; stroke-dashoffset: 0; }
+  .anim-grow-r, .anim-grow-y, .anim-rise, .anim-fade { animation: none; }
 }
 
 /* ── 長文排版 ──────────────────────────────────────
