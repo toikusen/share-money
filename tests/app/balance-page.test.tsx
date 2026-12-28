@@ -87,6 +87,35 @@ describe('balance page', () => {
     expect(t).toContain('記錄我已付款')
   })
 
+  describe('payer: money already sent but unconfirmed, and the pairing changed since', () => {
+    const wait = '你付給張小美的錢還在等確認，請等確認後再付其他款項，以免多付。'
+    const cases = {
+      // 800 to 張小美 is pending, but only 500 of my debt still goes to them
+      'partly to someone else': [spend('mei', { me: 800 }), repay('me', 'mei', 800, 'pending'), spend('fen', { mei: 300 })],
+      // My whole debt now goes to 王淑芬
+      'entirely to someone else': [spend('mei', { me: 300 }), repay('me', 'mei', 300, 'pending'), spend('fen', { mei: 300 })],
+    }
+    it.each(Object.entries(cases))('%s: asks to wait, before any pay button', async (_, rows) => {
+      const t = text(await html(rows))
+      expect(t).toContain('你要給王淑芬NT$300')
+      expect(t).toContain(wait)
+      expect(t.indexOf(wait)).toBeLessThan(t.indexOf('記錄我已付款'))
+      expect(t).not.toContain('請先自行付款')
+    })
+
+    it('otherwise still says to pay first, also when the pending amount equals the transfer to the cent', async () => {
+      for (const rows of [
+        [spend('mei', { me: 800 }), spend('fen', { me: 300 })],
+        [spend('mei', { me: 0.1 }), spend('mei', { me: 0.2 }), spend('fen', { me: 0.15 }),
+          repay('me', 'mei', 0.1, 'pending'), repay('me', 'mei', 0.2, 'pending')],
+      ]) {
+        const t = text(await html(rows))
+        expect(t).toContain('請先自行付款，這裡只做記錄。')
+        expect(t).not.toContain('以免多付')
+      }
+    })
+  })
+
   it('receiver: the confirm link appears only when something is pending', async () => {
     const waiting = await html([spend('me', { mei: 837 })])
     expect(text(waiting)).toContain('等對方登記付款')

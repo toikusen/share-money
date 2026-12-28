@@ -95,8 +95,11 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
   }
 
   const iAmAskedToPay = view.mine.some(r => r.from === meId && canRecord(r))
-  // Paid someone the current plan no longer pairs me with: once confirmed, what I still owe changes.
-  const strayPending = view.mine.filter(r => r.from === meId && r.amountTWD === 0)
+  // Sent someone more than the current pairing asks for (it changed since): once
+  // they confirm, I owe the others less, so paying now could mean paying twice.
+  // Both sides are already rounded to cents, so equal amounts compare equal.
+  const overSent = view.mine.filter(r => r.from === meId && r.pendingTWD > r.amountTWD)
+  const waitFirst = iAmAskedToPay && overSent.length > 0
 
   return (
     <main className="mx-auto max-w-lg px-5 pt-2.5 pb-8 text-ink">
@@ -119,6 +122,11 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
       <h1 className="pt-2.5 pb-3 text-[1.45rem] font-bold leading-normal">結算</h1>
 
       <div className="rounded-2xl border border-edge bg-white px-[18px]">
+        {waitFirst && (
+          <p className="border-b border-edge py-4 text-center text-[1.0625rem] text-ink text-pretty wrap-anywhere">
+            你付給{overSent.map(r => personOf(r.to).name).join('、')}的錢還在等確認，請等確認後再付其他款項，以免多付。
+          </p>
+        )}
         {view.status === 'open' ? (
           <ul>
             {view.mine.map(row => (
@@ -136,11 +144,8 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
         )}
       </div>
 
-      {iAmAskedToPay && (
-        <p className="pt-3.5 text-center text-base text-ink-2 text-pretty">
-          請先自行付款，這裡只做記錄。
-          {strayPending.length > 0 && `你付給${strayPending.map(r => personOf(r.to).name).join('、')}的錢還在等確認，確認後金額會再變。`}
-        </p>
+      {iAmAskedToPay && !waitFirst && (
+        <p className="pt-3.5 text-center text-base text-ink-2 text-pretty">請先自行付款，這裡只做記錄。</p>
       )}
 
       {view.others.length > 0 && <OtherTransfers rows={view.others} personOf={personOf} />}

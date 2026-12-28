@@ -68,6 +68,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
   const [error, setError] = useState<string | null>(null)
   const [currency, setCurrency] = useState<Currency>('TWD')
   const [amount, setAmount] = useState(() => suggestedFor('TWD', suggestedTWD, exchangeRate))
+  const actionLabel = fromUserId ? '記錄收款' : '記錄我已付款'
   const [paidAt, setPaidAt] = useState(() => toDateTimeLocalValue())
 
   function switchCurrency(next: Currency) {
@@ -106,7 +107,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
         }}
         className={className}
       >
-        {fromUserId ? '記錄收款' : '記錄我已付款'}
+        {actionLabel}
       </button>
     )
   }
@@ -207,7 +208,7 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
           disabled={isPending}
           className="w-full rounded-xl bg-accent text-white text-sm font-semibold py-3 hover:bg-accent-deep transition-colors disabled:opacity-50"
         >
-          {isPending ? '送出中…' : '記錄還款'}
+          {isPending ? '送出中…' : actionLabel}
         </button>
       </form>
     </div>
