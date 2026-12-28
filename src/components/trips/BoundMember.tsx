@@ -43,7 +43,7 @@ export function BoundMember({ tripId, member, binding, self, onClose }: Props) {
       startTransition(() => {
         if ('error' in res) {
           setError({ text: res.error, final: isFinalError(res.code) })
-          if (isStaleAfter(res.code)) void refreshIfReachable(() => startTransition(() => router.refresh()))
+          if (isStaleAfter(res.code)) void refreshIfReachable(() => router.refresh())
           return
         }
         if (res.result.merged) setUndone(res.result)

@@ -43,7 +43,7 @@ export function MergeMember({ tripId, offline, candidates, members, currentUserI
       fetchPreview: picked => previewMemberMergeAction(tripId, offline.id, target.id, picked),
       merge: async preview => mergeOfflineMemberAction(tripId, offline.id, target.id, preview.version, preview.choices),
       thrown: sent => mergeError(null, sent),
-      onStale: () => void refreshIfReachable(() => startTransition(() => router.refresh())),
+      onStale: () => void refreshIfReachable(() => router.refresh()),
     })
     setSession(next)
     void next.load()
