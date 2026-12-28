@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition, useEffect, useRef } from 'react'
+import { StaleNoteInForm } from '@/components/pwa/StaleNote'
 import { splitEquallyAmong, isEqualSplit, splitWithRemainder, formatAmount, CURRENCIES } from '@/lib/utils/currency'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
 import type { Profile, Currency, SplitInput } from '@/types/database'
@@ -168,6 +169,8 @@ export function ExpenseForm({ heading, submitLabel, pendingLabel, members, curre
             取消
           </button>
         </div>
+
+        <StaleNoteInForm />
 
         <div>
           <label htmlFor="ef-title" className="block text-xs font-medium text-ink-3 mb-1.5">費用名稱</label>

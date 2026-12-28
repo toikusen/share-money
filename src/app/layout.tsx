@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
 import NextTopLoader from 'nextjs-toploader'
 import { ServiceWorkerRegistration } from '@/components/pwa/ServiceWorkerRegistration'
+import { UpdateNotice } from '@/components/pwa/UpdateNotice'
 import { CANONICAL_SITE_URL } from '@/lib/site-url'
 import './globals.css'
 
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <NextTopLoader color="#4f61c9" height={2} showSpinner={false} shadow={false} />
         <ServiceWorkerRegistration />
         {children}
+        <UpdateNotice />
       </body>
     </html>
   )
