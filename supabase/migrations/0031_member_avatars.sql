@@ -117,6 +117,7 @@ DECLARE
   v_marker int;
   v_chunk  text;
   v_drawn  boolean := false;  -- has pixel data, not just headers
+  v_jfif   boolean := false;
   v_out    bytea;
 BEGIN
   IF substring(p_image FROM 1 FOR 8) = '\x89504e470d0a1a0a'::bytea THEN
@@ -152,9 +153,17 @@ BEGIN
           v_next := v_next + 1;
         END LOOP;
       END IF;
-      -- drop APP1-APP15 and comments; APP14 says how the colours are stored
-      IF v_marker = 238 OR NOT (v_marker BETWEEN 225 AND 239 OR v_marker = 254) THEN
+      -- Keep frames, tables and scans. Of the rest only the standard part of two:
+      -- the first JFIF header without its thumbnail, and Adobe's, which says how
+      -- the colours are stored (without it CMYK comes out inverted).
+      IF v_marker BETWEEN 192 AND 207 AND v_marker <> 200 OR v_marker BETWEEN 218 AND 221 THEN
         v_out := v_out || substring(p_image FROM v_pos + 1 FOR v_next - v_pos);
+      ELSIF v_marker = 224 AND NOT v_jfif AND v_next - v_pos >= 18
+            AND substring(p_image FROM v_pos + 5 FOR 5) = '\x4a46494600'::bytea THEN
+        v_out := v_out || '\xffe00010'::bytea || substring(p_image FROM v_pos + 5 FOR 12) || '\x0000'::bytea;
+        v_jfif := true;
+      ELSIF v_marker = 238 AND v_next - v_pos >= 16 AND substring(p_image FROM v_pos + 5 FOR 5) = 'Adobe'::bytea THEN
+        v_out := v_out || '\xffee000e'::bytea || substring(p_image FROM v_pos + 5 FOR 12);
       END IF;
       v_pos := v_next;
     END LOOP;
@@ -388,7 +397,9 @@ BEGIN
   LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE;
   INSERT INTO member_avatars (user_id, mode, original_url)
   SELECT id, CASE WHEN deleted_at IS NULL THEN 'google' ELSE 'text' END, avatar_url
-  FROM profiles WHERE avatar_url IS NOT NULL;
+  FROM profiles WHERE avatar_url IS NOT NULL
+  -- someone already picked a photo or letters: keep that, add only the address
+  ON CONFLICT (user_id) DO UPDATE SET original_url = EXCLUDED.original_url;
   UPDATE profiles SET avatar_url = NULL WHERE avatar_url IS NOT NULL;
   ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_avatar_url_moved;
   ALTER TABLE profiles ADD CONSTRAINT profiles_avatar_url_moved CHECK (avatar_url IS NULL);

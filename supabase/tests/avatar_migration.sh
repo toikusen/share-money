@@ -120,6 +120,17 @@ is "photo while the account is deleted: refused" "$(err) $(rows 4)" "NOT_ALLOWED
 race "$(put 5 5)" "$(delete 5)"
 is "account deleted while a photo is saved: photo dropped" "$(err) $(rows 5)" "none 0"
 
+# ---------- someone picks a photo or letters before the last statement ----------
+(export PGDATABASE=stop_2; sql -1 -f "$DOWN" 2>/dev/null; sql -c "DELETE FROM profiles WHERE id = id(11)" -c "DELETE FROM auth.users WHERE id = id(11)"
+ sql -f "$OUT/step$((steps - 1)).sql" 2>/dev/null; { put 1 1; echo "$(as 2) SELECT set_avatar(id(2), 'text');"; } | sql >/dev/null)
+chosen() { PGDATABASE=stop_2 sql -c "SELECT user_id, mode, version, md5(image) FROM member_avatars WHERE user_id IN (id(1), id(2)) ORDER BY 1"; }
+picked="$(chosen)"
+is "0031 still finishes" "$(PGDATABASE=stop_2 up && echo ran || echo stopped)" ran
+is "  and keeps what they picked" "$(chosen)" "$picked"
+is "  with every address moved" "$(PGDATABASE=stop_2 kept)" "$(grep -v '|NULL$' "$OUT/before")"
+(export PGDATABASE=stop_2; sql -1 -f "$DOWN")
+is "  and the rollback restores every address" "$(PGDATABASE=stop_2 urls "")" "$(cat "$OUT/before")"
+
 # ---------- someone signs up while it runs ----------
 # why 0031 must not be one transaction: the new sign-up function has to be live before the move
 (export PGDATABASE=stop_0; sql -1 -f "$DOWN" 2>/dev/null; sql -c "DELETE FROM profiles WHERE id = id(11)" -c "DELETE FROM auth.users WHERE id = id(11)"

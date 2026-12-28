@@ -34,7 +34,7 @@ const record = (kind, title, paidBy, owedBy, amount, status) => {
   const id = `${kind}-${++nextId}`
   return {
     id, kind, title, amount, currency: 'TWD', paid_by: paidBy, created_by: paidBy, note: null,
-    paid_at: new Date().toISOString(), payer: { id: paidBy, display_name: NAMES[paidBy] },
+    paid_at: new Date().toISOString(), created_at: new Date().toISOString(), payer: { id: paidBy, display_name: NAMES[paidBy] },
     expense_splits: [{ expense_id: id, user_id: owedBy, amount, approval_status: status }],
   }
 }

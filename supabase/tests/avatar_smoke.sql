@@ -152,6 +152,13 @@ DO $$ DECLARE r record; b uuid := pg_temp.k('b'); v bytea; w bytea; before uuid;
   FOR r IN SELECT * FROM pg_temp.img WHERE name IN ('png', 'webp lossy', 'webp lossless') LOOP
     PERFORM pg_temp.eq('untouched: ' || r.name, strip_image_metadata(decode(r.b64, 'base64')), decode(r.b64, 'base64'));
   END LOOP;
+  -- a jpeg header keeps only what drawing needs, to the byte
+  FOR r IN SELECT * FROM pg_temp.header_img LOOP
+    PERFORM pg_temp.eq('fixture hides something: ' || r.name, position(m IN decode(r.b64, 'base64')) > 0, true);
+    PERFORM pg_temp.eq('accepted: ' || r.name, pg_temp.put('b', b, 'upload', r.b64), 'ok');
+    PERFORM pg_temp.eq('only the picture is kept: ' || r.name, (SELECT image FROM member_avatars WHERE user_id = b), decode(r.clean, 'base64'));
+    PERFORM pg_temp.eq('nothing left to strip: ' || r.name, strip_image_metadata(decode(r.clean, 'base64')), decode(r.clean, 'base64'));
+  END LOOP;
   FOR r IN SELECT * FROM (VALUES ('png with a place', 'png'), ('webp lossy with a place', 'webp lossy')) x(a, b) LOOP
     PERFORM pg_temp.eq('same pixels: ' || r.a, position(substring(decode(pg_temp.b64(r.b), 'base64') FROM CASE r.b WHEN 'png' THEN 34 ELSE 13 END)
       IN strip_image_metadata((SELECT decode(b64, 'base64') FROM pg_temp.placed_img WHERE name = r.a))) > 0, true);
