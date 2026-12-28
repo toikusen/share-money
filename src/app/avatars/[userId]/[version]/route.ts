@@ -1,0 +1,36 @@
+import { createClient, getAuthUser } from '@/lib/supabase/server'
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+
+const noImage = (status: 404 | 503) =>
+  new Response(null, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+
+/**
+ * An uploaded photo, for its owner and people who share a trip with them (the
+ * RPC decides). Signed out, not yours to see, replaced and never existed all
+ * get the same 404.
+ */
+export async function GET(_request: Request, { params }: { params: Promise<{ userId: string; version: string }> }) {
+  const { userId, version } = await params
+  if (!UUID.test(userId) || !UUID.test(version) || !(await getAuthUser())) return noImage(404)
+
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('get_avatar_image', { p_user_id: userId, p_version: version })
+  if (error) {
+    console.error('Failed to load a member photo', error)
+    return noImage(503)
+  }
+  const photo = (data as { mime: string; image: string }[] | null)?.[0]
+  if (!photo || !IMAGE_TYPES.includes(photo.mime)) return noImage(404)
+
+  return new Response(Buffer.from(photo.image, 'base64'), {
+    headers: {
+      'Content-Type': photo.mime,
+      // private: only this person's browser may keep it, never a shared cache.
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    },
+  })
+}
