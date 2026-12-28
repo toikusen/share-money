@@ -10,6 +10,7 @@
 #   supabase/tests/run_local.sh avatar_migration # 0031 on existing data, and its rollback
 #   supabase/tests/run_local.sh manager_migration # 0032 on existing data, its rollback, the operator script
 #   supabase/tests/run_local.sh write_requests  # 0033: one form, one row, also with two connections
+#   supabase/tests/run_local.sh notice_functions # 0034: what the writes answer, two connections, its rollback
 #   KEEP=1 supabase/tests/run_local.sh          # leave the cluster running
 #
 # Needs initdb/pg_ctl/psql on PATH (e.g. brew install postgresql@17).
@@ -30,7 +31,9 @@ cleanup() {
 trap cleanup EXIT
 
 initdb -D "$DATA/db" -U postgres --auth=trust -E UTF8 >/dev/null
-pg_ctl -D "$DATA/db" -o "-p $PORT -k $DATA -c fsync=off" -l "$LOG" -w start >/dev/null
+# autovacuum off: the smoke tests work in one open transaction, so it would find the
+# tables empty and every later query plan would be made for no rows (minutes, not seconds).
+pg_ctl -D "$DATA/db" -o "-p $PORT -k $DATA -c fsync=off -c autovacuum=off" -l "$LOG" -w start >/dev/null
 
 psql -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE anon NOLOGIN;
@@ -58,15 +61,17 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   [[ "$f" == */0031_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0031 TEMPLATE postgres"
   # the same for manager_migration.sh and 0032
   [[ "$f" == */0032_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0032 TEMPLATE postgres"
+  # and for notice_functions.sh and 0034
+  [[ "$f" == */0034_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0034 TEMPLATE postgres"
   psql -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>"$DATA/err" || { echo "MIGRATION FAILED: $f"; cat "$DATA/err"; exit 1; }
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l | tr -d ' ')"
 
-race=0 avatars=0 managers=0 writes=0
+race=0 avatars=0 managers=0 writes=0 notices=0
 if [[ $# -gt 0 ]]; then
   files=()
-  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
-else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1; fi
+  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; elif [[ "$a" == notice_functions ]]; then notices=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
+else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1 notices=1; fi
 
 fail=0
 for f in ${files[@]+"${files[@]}"}; do
@@ -101,5 +106,10 @@ if [[ $writes == 1 ]]; then
   if out="$("$ROOT/supabase/tests/write_requests.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
     echo "PASS  write_requests ($(grep -c '^ok' <<<"$out") checks)"
   else echo "FAIL  write_requests"; echo "$out"; fail=1; fi
+fi
+if [[ $notices == 1 ]]; then
+  if out="$("$ROOT/supabase/tests/notice_functions.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
+    echo "PASS  notice_functions ($(grep -c '^ok' <<<"$out") checks)"
+  else echo "FAIL  notice_functions"; echo "$out"; fail=1; fi
 fi
 exit $fail

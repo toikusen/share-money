@@ -7,8 +7,12 @@ import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { validateExpenseInput, validateSettlementInput } from '@/lib/utils/expenses'
 import type { SplitInput, Currency } from '@/types/database'
-import { sendPushToUsers } from '@/lib/push'
-import { pushRecipients, expenseAddedPayload, settlementConfirmedPayload, settlementRejectedPayload, settlementRecordedPayload } from '@/lib/notify'
+import { inBackground } from '@/lib/background'
+import { sendNotices, sendPushToUsers } from '@/lib/push'
+import {
+  allSettledNotices, expenseAddedPayload, expenseChangedNotices, pushRecipients, recordDeletedNotices, settlementConfirmedPayload,
+  settlementRecordedPayload, settlementRejectedPayload, type Notice, type NoticeLedger, type NoticeMembers, type NoticeRecord,
+} from '@/lib/notify'
 import { formatAmount } from '@/lib/utils/currency'
 import { mapRpcError } from '@/lib/utils/rpc-error'
 import { UNSURE, writeError } from '@/lib/utils/rpc-outcome'
@@ -24,6 +28,35 @@ async function offlineIdsAmong(supabase: SupabaseClient, userIds: string[]): Pro
     .in('id', userIds)
     .not('offline_trip_id', 'is', null)
   return (data ?? []).map(p => p.id)
+}
+
+/**
+ * Who is in the trip now. Throws when that cannot be read. Somebody who has just
+ * been removed gets an empty list and no error, so `actorId`, on whose behalf it
+ * is read, has to be in it.
+ */
+async function loadMembers(supabase: SupabaseClient, tripId: string, actorId: string): Promise<NoticeMembers> {
+  const { data, error } = await supabase
+    .from('trip_members')
+    .select('user_id, profiles(display_name, offline_trip_id, deleted_at)')
+    .eq('trip_id', tripId)
+  if (error) throw new Error('Failed to load whom to notify', { cause: error })
+  const rows = data as unknown as { user_id: string; profiles: { display_name: string; offline_trip_id: string | null; deleted_at: string | null } | null }[]
+  if (!rows.some(r => r.user_id === actorId)) throw new Error('No longer in the trip: cannot tell whom to notify')
+  return new Map(rows.map(({ user_id, profiles: p }) => [user_id, { name: p?.display_name ?? '成員', reachable: !!p && !p.offline_trip_id && !p.deleted_at }]))
+}
+
+/** A repayment that counts from now on, with the ledger as it left it (0034). */
+type Counted = { actor: string; record: NoticeRecord; ledger: NoticeLedger }
+
+/** Null when something is still open, and when that cannot be told. */
+async function settledNotices(supabase: SupabaseClient, { actor, record, ledger }: Counted): Promise<Notice[] | null> {
+  try {
+    return allSettledNotices(actor, record, ledger, await loadMembers(supabase, record.trip_id, actor))
+  } catch (err) {
+    console.error('Failed to tell whether a trip is settled', err)
+    return null
+  }
 }
 
 function normalizePaidAt(paidAt: string): string | null {
@@ -95,11 +128,11 @@ export async function createExpenseAction(params: Submission & {
   if ('error' in recorded) return recorded
 
   // Sent again: everyone was told the first time.
-  if (recorded.created) {
+  if (recorded.created) inBackground(async startedAt => {
     const candidates = pushRecipients(splits, user.id)
     const recipients = pushRecipients(splits, user.id, await offlineIdsAmong(supabase, candidates))
-    await sendPushToUsers(recipients, expenseAddedPayload(title.trim(), tripId))
-  }
+    await sendPushToUsers(recipients, expenseAddedPayload(title.trim(), tripId), startedAt)
+  })
 
   revalidatePath(`/trips/${tripId}`)
   return { success: true }
@@ -125,7 +158,7 @@ export async function updateExpenseAction(params: {
   if (!paidAtIso) return { error: '請選擇付款時間' }
 
   const supabase = await createClient()
-  const { error } = await supabase.rpc('update_expense_with_splits', {
+  const { data, error } = await supabase.rpc('change_expense', {
     p_expense_id: expenseId,
     p_title: title.trim(),
     p_amount: amount,
@@ -137,6 +170,11 @@ export async function updateExpenseAction(params: {
   })
 
   if (error) return writeError(error, mapRpcError(error))
+
+  inBackground(async startedAt => {
+    const { actor, before, after } = data as { actor: string; before: NoticeRecord; after: NoticeRecord }
+    await sendNotices(expenseChangedNotices(actor, before, after, await loadMembers(supabase, after.trip_id, actor)), startedAt)
+  })
 
   revalidatePath(`/trips/${tripId}`)
   return { success: true }
@@ -165,7 +203,7 @@ export async function createSettlementAction(params: Submission & {
   const paidAtIso = normalizePaidAt(paidAt)
   if (!paidAtIso) return { error: '請選擇還款時間' }
 
-  const { data: status, error } = await supabase.rpc('create_settlement_once', {
+  const { data, error } = await supabase.rpc('record_settlement', {
     p_request_id: params.requestId,
     p_trip_id: tripId,
     p_to_user: toUser,
@@ -176,15 +214,19 @@ export async function createSettlementAction(params: Submission & {
   })
   if (error) return writeError(error, mapRpcError(error))
 
-  const recorded = recordedAs(status, CHANGED_SETTLEMENT)
+  const answer = data as { status: unknown } & Partial<Counted> | null
+  const recorded = recordedAs(answer?.status, CHANGED_SETTLEMENT)
   if ('error' in recorded) return recorded
 
-  // Only an account receiver who isn't me has something to confirm.
-  const [receiver] = !recorded.created ? [] : pushRecipients([{ user_id: toUser }], user.id, await offlineIdsAmong(supabase, [toUser]))
-  if (receiver) {
+  if (recorded.created) inBackground(async startedAt => {
+    // With a 臨時成員 it counts at once, and may be the last one.
+    if (answer?.ledger) return sendNotices(await settledNotices(supabase, answer as Counted) ?? [], startedAt)
+    // Only an account receiver who isn't me has something to confirm.
+    const [receiver] = pushRecipients([{ user_id: toUser }], user.id, await offlineIdsAmong(supabase, [toUser]))
+    if (!receiver) return
     const { data: me } = await supabase.from('profiles').select('display_name').eq('id', user.id).single()
-    await sendPushToUsers([receiver], settlementRecordedPayload(me?.display_name ?? '成員', formatAmount(amount, currency)))
-  }
+    await sendPushToUsers([receiver], settlementRecordedPayload(me?.display_name ?? '成員', formatAmount(amount, currency)), startedAt)
+  })
 
   revalidatePath(`/trips/${tripId}`)
   revalidatePath(`/trips/${tripId}/balance`)
@@ -202,12 +244,8 @@ function revalidateSettlementSurfaces(tripId: string) {
   revalidatePath(`/trips/${tripId}/balance`)
 }
 
-/** Tells whoever recorded the settlement what the receiver decided. */
-async function notifySettlementCreator(
-  supabase: SupabaseClient,
-  settlementId: string,
-  payloadFor: typeof settlementConfirmedPayload,
-) {
+/** Tells whoever recorded the settlement that the receiver refused it. */
+async function notifyRejected(supabase: SupabaseClient, settlementId: string, startedAt: number) {
   const { data: { user } } = await supabase.auth.getUser()
   const { data: settlement } = await supabase
     .from('expenses')
@@ -217,16 +255,25 @@ async function notifySettlementCreator(
   if (settlement && settlement.created_by !== user?.id) {
     await sendPushToUsers(
       [settlement.created_by],
-      payloadFor(formatAmount(settlement.amount, settlement.currency), settlement.trip_id),
+      settlementRejectedPayload(formatAmount(settlement.amount, settlement.currency), settlement.trip_id),
+      startedAt,
     )
   }
 }
 
 export async function confirmSettlementAction(settlementId: string, tripId: string) {
   const supabase = await createClient()
-  const { data: confirmedId, error } = await supabase.rpc('approve_expense', { p_expense_id: settlementId })
+  const { data, error } = await supabase.rpc('confirm_settlement', { p_expense_id: settlementId })
   if (error) return writeError(error, mapRpcError(error))
-  if (confirmedId) await notifySettlementCreator(supabase, settlementId, settlementConfirmedPayload)
+
+  // Empty = confirmed before: everyone was told then.
+  const counted = data as Counted | null
+  if (counted) inBackground(async startedAt => {
+    const { actor, record } = counted
+    const confirmed = settlementConfirmedPayload(formatAmount(record.amount, record.currency), record.trip_id)
+    await sendNotices(await settledNotices(supabase, counted)
+      ?? (record.created_by === actor ? [] : [{ to: record.created_by, payload: confirmed }]), startedAt)
+  })
 
   revalidateSettlementSurfaces(tripId)
   return { success: true }
@@ -236,7 +283,7 @@ export async function rejectSettlementAction(settlementId: string, tripId: strin
   const supabase = await createClient()
   const { data: didReject, error } = await supabase.rpc('reject_expense', { p_expense_id: settlementId })
   if (error) return writeError(error, mapRpcError(error))
-  if (didReject) await notifySettlementCreator(supabase, settlementId, settlementRejectedPayload)
+  if (didReject) inBackground(startedAt => notifyRejected(supabase, settlementId, startedAt))
 
   revalidateSettlementSurfaces(tripId)
   return { success: true }
@@ -244,11 +291,19 @@ export async function rejectSettlementAction(settlementId: string, tripId: strin
 
 export async function deleteExpenseAction(expenseId: string, tripId: string) {
   const supabase = await createClient()
-  const { error } = await supabase.rpc('delete_expense', {
+  const { data, error } = await supabase.rpc('remove_expense', {
     p_expense_id: expenseId,
   })
 
   if (error) return writeError(error, mapRpcError(error))
+
+  // Empty = it was gone already: everyone was told then.
+  const removed = data as { actor: string; before: NoticeRecord } | null
+  if (removed) inBackground(async startedAt => {
+    const { actor, before } = removed
+    await sendNotices(recordDeletedNotices(actor, before, await loadMembers(supabase, before.trip_id, actor)), startedAt)
+  })
+
   revalidatePath(`/trips/${tripId}`)
   return { success: true }
 }

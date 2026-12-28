@@ -62,7 +62,7 @@ export function NotificationToggle() {
     <div className="flex items-center justify-between">
       <div>
         <p className="text-sm text-ink">推播通知</p>
-        <p className="text-xs text-ink-4 mt-0.5">有人把你加進一筆帳、或還款需要確認時提醒你</p>
+        <p className="text-xs text-ink-4 mt-0.5">和你有關的帳新增、更改或刪除，還款需要確認，或全部結清時提醒你</p>
         {error && <p className="text-xs text-red-500 mt-0.5">{error}</p>}
       </div>
       <button

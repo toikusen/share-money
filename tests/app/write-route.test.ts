@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { rpc, sendPush, getUser } = vi.hoisted(() => ({ rpc: vi.fn(), sendPush: vi.fn(), getUser: vi.fn() }))
+vi.mock('next/server', () => ({ after: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/push', () => ({ sendPushToUsers: sendPush }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
@@ -38,6 +39,7 @@ describe('POST /api/write', () => {
     expect(await result(post('createExpense', [expense]))).toEqual({ success: true })
     expect(await result(post('createExpense', [expense]))).toEqual({ success: true })
     expect(rpc).toHaveBeenCalledWith('create_expense_once', expect.objectContaining({ p_request_id: 'r1' }))
+    await vi.waitFor(() => expect(sendPush).toHaveBeenCalled())
     expect(sendPush).toHaveBeenCalledTimes(1)
   })
 

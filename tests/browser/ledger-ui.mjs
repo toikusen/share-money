@@ -155,7 +155,7 @@ function answer(tripId, table, body) {
     // Newest first, like the ledger page asks for; the settlement page does not care
     case 'expenses': return [...t.rows].sort((a, b) => b.paid_at.localeCompare(a.paid_at))
     case 'profiles': return { display_name: PEOPLE.me }
-    case 'rpc/delete_expense': t.rows = t.rows.filter(r => r.id !== body.p_expense_id); return null
+    case 'rpc/remove_expense': t.rows = t.rows.filter(r => r.id !== body.p_expense_id); return null
     default: return []
   }
 }

@@ -56,7 +56,7 @@ function answer(world, table, single) {
     case 'rpc/unbind_member':
     case 'rpc/set_trip_manager':
     case 'rpc/preview_member_merge': return { failure: 'MEMBER_UNAVAILABLE' }
-    case 'rpc/create_settlement_once': world.writes++; return 'created'
+    case 'rpc/record_settlement': world.writes++; return { status: 'created', actor: 'me' }
     default: return []
   }
 }
