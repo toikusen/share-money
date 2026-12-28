@@ -48,7 +48,7 @@ export default async function JoinPage({
     if (joined) {
       return (
         <Card>
-          <Heading title="你已經在這本帳本裡了" text="如果臨時成員的帳還沒接到你身上，請帳本建立者處理。" />
+          <Heading title="你已經在這本帳本裡了" text="如果臨時成員的帳還沒接到你身上，請帳本建立者或管理者處理。" />
           <Link href={`/trips/${joined.id}`} className={primaryClass}>打開帳本</Link>
         </Card>
       )
@@ -71,7 +71,7 @@ export default async function JoinPage({
       <Card>
         <h1 className="text-2xl font-bold text-ink leading-snug break-words max-w-full">你是「{name}」嗎？</h1>
         <p className="text-lg text-ink-2 leading-relaxed break-words max-w-full">加入後，「{name}」的帳會算在你身上。</p>
-        <p className="text-[15px] text-ink-3 leading-relaxed">帳本會改成顯示你帳號的名字，也會通知其他成員。選錯了，可以請帳本建立者解除。</p>
+        <p className="text-[15px] text-ink-3 leading-relaxed">帳本會改成顯示你帳號的名字，也會通知其他成員。選錯了，可以請帳本建立者或管理者解除。</p>
         <form action={joinAs} className="w-full">
           <button type="submit" className={`${primaryClass} break-words`}>對，我是「{name}」</button>
         </form>
@@ -130,7 +130,7 @@ export default async function JoinPage({
         <Link href={joinPath} className={secondaryClass}>回去選名字</Link>
       ) : (
         <p className="text-xs text-ink-4 leading-relaxed">
-          帳本裡已經有人幫你記帳（例如「媽媽」）？請向帳本建立者要你的專屬連結，帳目才會接到你身上。
+          帳本裡已經有人幫你記帳（例如「媽媽」）？請向帳本建立者或管理者要你的專屬連結，帳目才會接到你身上。
         </p>
       )}
     </Card>

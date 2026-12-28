@@ -191,7 +191,8 @@ export function MergeReview({ preview, state, offline, target, members, currentU
   // an account whose records were all kept under the placeholder.
   const reopenedOthers = changes.filter(c => c.reopened && c.userId !== target.id)
   const reopenedTarget = changes.some(c => c.reopened && c.userId === target.id)
-  const locked = preview.settlements.filter(s => s.becomes_locked).length
+  const locked = preview.settlements.filter(s => s.becomes_locked)
+  const afterName = (id: string) => nameOf(id === offline.id ? target.id : id)
 
   return (
     <>
@@ -245,7 +246,16 @@ export function MergeReview({ preview, state, offline, target, members, currentU
           ))}
         </ul>
         <p className="text-ink-2">{changes.length === 0 ? '每個人要付、要收的金額都不變。' : unchanged > 0 && `其他 ${unchanged} 人不變。`}</p>
-        {locked > 0 && <p className="mt-2 text-base text-ink-2 text-pretty">另外，和「{offline.name}」有關的 {locked} 筆還款，合併後就不能再刪除。</p>}
+        {locked.length > 0 && (
+          <div className="mt-2 text-ink-2 text-pretty wrap-anywhere">
+            <p>另外，和「{offline.name}」有關的 {locked.length} 筆還款，合併後會算成{nameOf(target.id)}的，直接當作已確認，不會再問，也不能再刪除：</p>
+            <ul className="mt-1 list-disc pl-6">
+              {locked.map(s => (
+                <li key={s.expense_id}><MoneyText>{`${afterName(s.from_user)}還給${afterName(s.to_user)} ${moneyText(s.amount, s.currency)}`}</MoneyText></li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
     </>
   )

@@ -55,11 +55,15 @@ export function formatActivityText(
     case 'member.bound': {
       const { offline_name, user_id, merged } = event.details
       if (!merged) return `${actorName} 綁定為「${offline_name}」`
-      // Before 0030 people merged into themselves; a creator still can.
+      // Before 0030 people merged into themselves; a creator or manager still can.
       return actorId === undefined || user_id === actorId
         ? `${actorName} 合併了「${offline_name}」的帳目`
         : `${actorName} 把「${offline_name}」的帳目合併到 ${nameOf(user_id)}`
     }
+    case 'member.manager_added':
+      return `${actorName} 把 ${nameOf(event.details.user_id)} 設為管理者`
+    case 'member.manager_removed':
+      return `${actorName} 取消了 ${nameOf(event.details.user_id)} 的管理者身分`
     case 'member.unbound': {
       const { offline_name, user_id, merged, changed = [], deleted = 0 } = event.details
       if (!merged) return `${actorName} 解除了「${offline_name}」的綁定`

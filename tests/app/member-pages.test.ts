@@ -39,7 +39,7 @@ beforeEach(() => { orders.length = 0; vi.spyOn(console, 'error').mockImplementat
 describe('/claim/[token]', () => {
   it('sends someone who is already in the trip to the creator, with nothing to confirm', async () => {
     for (const html of [await claimPage('小美'), await claimPage('小美', 'MERGE_NOT_OWNER')]) {
-      expect(html).toContain('請帳本建立者處理')
+      expect(html).toContain('請帳本建立者或管理者處理')
       expect(html).not.toContain('<form')
     }
   })

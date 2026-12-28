@@ -19,6 +19,7 @@ import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
 
+type Membership = { is_manager?: boolean; profiles: MemberProfile | null }
 type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id: string | null; deleted_at: string | null }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
@@ -39,8 +40,9 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     supabase.from('trips').select('*').eq('id', id).single(),
     supabase
       .from('trip_members')
-      .select('user_id, profiles(id, display_name, created_at, offline_trip_id, deleted_at)')
+      .select('*, profiles(id, display_name, created_at, offline_trip_id, deleted_at)')
       .eq('trip_id', id)
+      // '*': a database without is_manager (0032) then simply has no managers.
       // Fixed order: the first one pays the odd cents of a new equal split.
       .order('joined_at')
       .order('user_id'),
@@ -64,7 +66,8 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     throw new Error('無法載入帳本成員')
   }
 
-  const members = (memberships?.map(m => m.profiles).filter(Boolean) ?? []) as unknown as MemberProfile[]
+  const members = ((memberships ?? []) as unknown as Membership[]).flatMap(m =>
+    m.profiles ? [{ ...m.profiles, is_manager: m.is_manager === true && !m.profiles.deleted_at }] : [])
 
   if (expensesError) {
     console.error('Failed to load trip expenses', { tripId: id, error: expensesError })
@@ -77,9 +80,11 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const currencyEditable = trip.foreign_currency == null || expenseRows.length === 0
   const foreignRates = currencyEditable ? await fetchForeignRates() : null
   const inviteUrl = `${siteUrl}/join/${trip.invite_token}`
-  const canDeleteTrip = trip.created_by === user!.id
-  // Only the creator manages bindings; the RPC refuses everyone else.
-  const { data: bindings } = canDeleteTrip
+  /** Deletes and edits the trip, and picks the managers */
+  const isCreator = trip.created_by === user!.id
+  /** Merges, unbinds, claim links and photos of 臨時成員; the RPCs refuse everyone else */
+  const canManage = isCreator || members.some(m => m.id === user!.id && m.is_manager)
+  const { data: bindings } = canManage
     ? await supabase.rpc('trip_member_bindings', { p_trip_id: id })
     : { data: null }
 
@@ -115,6 +120,9 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     : sentTWD > 0 && receivedTWD > 0 ? [`付出 ${money(sentTWD)}`, `收到 ${money(receivedTWD)}`]
     : [money(sentTWD + receivedTWD)]
 
+  const pendingReceivers = expenseRows.filter(e => e.kind === 'settlement')
+    .flatMap(e => e.expense_splits.filter(s => s.approval_status === 'pending').map(s => s.user_id))
+
   // 副標:有值才顯示,用 · 串接(匯率僅外幣帳本)
   const metaSuffix = [
     members.length > 0 ? `${members.length} 人` : '',
@@ -145,7 +153,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-3 min-w-0">
             <LedgerTypeIcon type={trip.type} size={42} />
-            {canDeleteTrip ? (
+            {isCreator ? (
               <EditTripInfoButton
                 tripId={id}
                 initialName={trip.name}
@@ -161,7 +169,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
               </div>
             )}
           </div>
-          {canDeleteTrip && (
+          {isCreator && (
             <DeleteTripButton
               action={deleteTripAction.bind(null, id) as (formData: FormData) => Promise<void>}
               label="刪除帳本"
@@ -204,7 +212,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       )}
 
       {/* 成員 + 邀請 / 新增臨時成員 */}
-      <TripMembers tripId={id} members={members} currentUserId={user!.id} exchangeRate={trip.exchange_rate} inviteUrl={inviteUrl} isOwner={canDeleteTrip} photos={photos} bindings={bindings ?? []} />
+      <TripMembers tripId={id} members={members} currentUserId={user!.id} exchangeRate={trip.exchange_rate} inviteUrl={inviteUrl} creatorId={trip.created_by} canManage={canManage} pendingReceivers={pendingReceivers} photos={photos} bindings={bindings ?? []} />
 
       {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
           有費用後幣別鎖定，只改匯率。 */}

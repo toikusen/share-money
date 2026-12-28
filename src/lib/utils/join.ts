@@ -11,7 +11,7 @@ export type JoinView =
 const MESSAGES: Record<string, string> = {
   MEMBER_UNAVAILABLE: '這位剛剛被別人選走，或已經從帳本移除了。',
   ALREADY_MEMBER: '你已經在這本帳本裡了。',
-  REBIND_BLOCKED: '帳本建立者解除過你和這位的綁定。如果真的是你，請向建立者要你的專屬連結。',
+  REBIND_BLOCKED: '你和這位的綁定被解除過。如果真的是你，請向帳本建立者或管理者要你的專屬連結。',
   INVALID_ACCOUNT: '這個帳號不能加入，請重新登入再試一次。',
 }
 

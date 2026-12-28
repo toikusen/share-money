@@ -8,6 +8,7 @@
 #   supabase/tests/run_local.sh guest_rls_smoke # one file (name without .sql)
 #   supabase/tests/run_local.sh bind_race       # the two-connection tests
 #   supabase/tests/run_local.sh avatar_migration # 0031 on existing data, and its rollback
+#   supabase/tests/run_local.sh manager_migration # 0032 on existing data, its rollback, the operator script
 #   KEEP=1 supabase/tests/run_local.sh          # leave the cluster running
 #
 # Needs initdb/pg_ctl/psql on PATH (e.g. brew install postgresql@17).
@@ -54,15 +55,17 @@ SQL
 for f in "$ROOT"/supabase/migrations/*.sql; do
   # avatar_migration.sh needs a database from just before 0031.
   [[ "$f" == */0031_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0031 TEMPLATE postgres"
+  # the same for manager_migration.sh and 0032
+  [[ "$f" == */0032_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0032 TEMPLATE postgres"
   psql -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>"$DATA/err" || { echo "MIGRATION FAILED: $f"; cat "$DATA/err"; exit 1; }
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l | tr -d ' ')"
 
-race=0 avatars=0
+race=0 avatars=0 managers=0
 if [[ $# -gt 0 ]]; then
   files=()
-  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
-else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1; fi
+  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
+else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1; fi
 
 fail=0
 for f in ${files[@]+"${files[@]}"}; do
@@ -86,5 +89,10 @@ if [[ $avatars == 1 ]]; then
   if out="$("$ROOT/supabase/tests/avatar_migration.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
     echo "PASS  avatar_migration ($(grep -c '^ok' <<<"$out") checks)"
   else echo "FAIL  avatar_migration"; echo "$out"; fail=1; fi
+fi
+if [[ $managers == 1 ]]; then
+  if out="$("$ROOT/supabase/tests/manager_migration.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
+    echo "PASS  manager_migration ($(grep -c '^ok' <<<"$out") checks)"
+  else echo "FAIL  manager_migration"; echo "$out"; fail=1; fi
 fi
 exit $fail

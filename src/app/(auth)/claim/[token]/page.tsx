@@ -34,7 +34,7 @@ export default async function ClaimPage({
           <>
             <h1 className="text-xl font-bold text-ink">連結已失效</h1>
             <p className="text-sm text-ink-3">
-              {errorCode ? claimErrorMessage(errorCode) : '這條專屬連結已經用過、過期或被重新產生，請向帳本建立者要新的連結。'}
+              {errorCode ? claimErrorMessage(errorCode) : '這條專屬連結已經用過、過期或被重新產生，請向帳本建立者或管理者要新的連結。'}
             </p>
             <Link href="/trips" className="text-accent text-sm font-semibold hover:text-accent-deep transition-colors">
               返回我的帳本
@@ -43,9 +43,9 @@ export default async function ClaimPage({
         ) : peek.current_name ? (
           // Already a member: only the trip creator merges (0030), the RPC refuses.
           <>
-            <h1 className="text-xl font-bold text-ink">請帳本建立者處理</h1>
+            <h1 className="text-xl font-bold text-ink">請帳本建立者或管理者處理</h1>
             <p className="text-sm text-ink-2 leading-relaxed">
-              你已經用「{peek.current_name}」的身分加入《{peek.trip_name}》了，不能自己用連結合併「{peek.member_name}」的帳目，因為其他人的金額可能會改變。請帳本建立者處理。
+              你已經用「{peek.current_name}」的身分加入《{peek.trip_name}》了，不能自己用連結合併「{peek.member_name}」的帳目，因為其他人的金額可能會改變。請帳本建立者或管理者處理。
             </p>
             <Link href="/trips" className="text-accent text-sm font-semibold hover:text-accent-deep transition-colors">
               返回我的帳本
