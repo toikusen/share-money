@@ -20,7 +20,7 @@ type SupabaseClient = Awaited<ReturnType<typeof createClient>>
  * log), so nothing here may throw.
  */
 async function notifyMembers(
-  supabase: SupabaseClient, tripId: string, actorId: string, userId: string, payloadFor: (userName: string) => NotificationPayload,
+  startedAt: number, supabase: SupabaseClient, tripId: string, actorId: string, userId: string, payloadFor: (userName: string) => NotificationPayload,
 ) {
   try {
     const { data } = await supabase
@@ -33,6 +33,7 @@ async function notifyMembers(
     await sendPushToUsers(
       pushRecipients(members, actorId, offlineIds),
       payloadFor(name),
+      startedAt,
     )
   } catch (err) {
     console.error('Failed to notify members of a member change', err)
@@ -77,7 +78,7 @@ export async function joinTripAsAction(inviteToken: string, offlineId: string) {
   }
 
   // already_done = double click or retry: everyone was told the first time.
-  if (!row.already_done) inBackground(() => notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, false, row.trip_id)))
+  if (!row.already_done) inBackground(startedAt => notifyMembers(startedAt, supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, false, row.trip_id)))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
@@ -129,7 +130,7 @@ export async function claimOfflineMemberAction(token: string) {
     redirect(`/claim/${encodeURIComponent(token)}?error=${code}`)
   }
 
-  inBackground(() => notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id)))
+  inBackground(startedAt => notifyMembers(startedAt, supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id)))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
@@ -160,7 +161,7 @@ export async function mergeOfflineMemberAction(
   if (error || !result) return reportMergeError('Failed to merge an offline member', error, true)
 
   // already_done = double click or retry: everyone was told the first time.
-  if (!result.already_done) inBackground(() => notifyByCaller(supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId)))
+  if (!result.already_done) inBackground(startedAt => notifyByCaller(startedAt, supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId)))
   revalidateLedger(tripId)
   return { offlineName: result.offline_name }
 }
@@ -175,7 +176,7 @@ export async function unbindMemberAction(tripId: string, userId: string): Promis
   const result = data as UndoResult | null
   if (error || !result) return reportMergeError('Failed to unbind a member', error, true)
 
-  if (result.merged) inBackground(() => notifyByCaller(supabase, tripId, userId, name => memberUndonePayload(name, tripId)))
+  if (result.merged) inBackground(startedAt => notifyByCaller(startedAt, supabase, tripId, userId, name => memberUndonePayload(name, tripId)))
   revalidateLedger(tripId)
   return { result }
 }
@@ -205,11 +206,11 @@ function reportMergeError(what: string, error: { message: string; code?: string 
 }
 
 async function notifyByCaller(
-  supabase: SupabaseClient, tripId: string, userId: string, payloadFor: (userName: string) => NotificationPayload,
+  startedAt: number, supabase: SupabaseClient, tripId: string, userId: string, payloadFor: (userName: string) => NotificationPayload,
 ) {
   try {
     const { data: { user } } = await supabase.auth.getUser()
-    if (user) await notifyMembers(supabase, tripId, user.id, userId, payloadFor)
+    if (user) await notifyMembers(startedAt, supabase, tripId, user.id, userId, payloadFor)
   } catch (err) {
     console.error('Failed to notify members of a member change', err)
   }

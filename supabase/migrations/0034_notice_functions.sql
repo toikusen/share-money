@@ -5,7 +5,8 @@
 -- live before the website does. Needs 0033.
 -- Design: docs/design/SHARE-NOTIFY-1-notifications.md
 --   psql -v ON_ERROR_STOP=1 -1 -f supabase/migrations/0034_notice_functions.sql
--- Rollback: supabase/rollback/0034_notice_functions.sql
+-- Rollback: supabase/rollback/0034_notice_functions.sql, in this order: website, 0034,
+-- 0033. record_settlement calls a function of 0033.
 --
 -- Every write takes the trip row FOR SHARE first (0029). These take it FOR
 -- UPDATE, so nothing else changes the ledger between the answer and the write.

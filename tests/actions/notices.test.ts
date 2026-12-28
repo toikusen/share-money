@@ -20,8 +20,8 @@ vi.mock('@block65/webcrypto-web-push', () => ({ buildPushPayload: async (message
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: () => ({
-      select: () => ({ in: async (_: string, ids: string[]) => ({ data: ids.map(id => ({ user_id: id, endpoint: `https://push.test/${id}`, p256dh: 'p', auth: 'a' })), error: null }) }),
-      delete: () => ({ eq: async () => ({}) }),
+      select: () => ({ in: (_: string, ids: string[]) => ({ order: async () => ({ data: ids.map(id => ({ id, user_id: id, endpoint: `https://push.test/${id}`, p256dh: 'p', auth: 'a' })), error: null }) }) }),
+      delete: () => ({ in: async () => ({}) }),
     }),
   }),
 }))
@@ -190,6 +190,15 @@ describe('settled', () => {
     world.members = { data: null, error: { message: 'down' } }
     await confirm(book())
     expect(sent()).toEqual(plain)
+  })
+  it('falls back to the confirmation when who confirmed was removed before the member list was read', async () => {
+    // Row level security then answers with an empty list, not with an error
+    for (const left of [[], [member('mei'), member('ming')]]) {
+      world.push.mockClear()
+      world.members = { data: left, error: null }
+      await confirm(book())
+      expect(sent()).toEqual(plain)
+    }
   })
   it('is not told again when the confirmation changed nothing', async () => {
     answers(null)
