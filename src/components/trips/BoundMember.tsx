@@ -21,11 +21,15 @@ type Props = {
   member: { id: string; name: string }
   binding: Binding
   self: boolean
+  /** The caller is the trip creator, not a manager */
+  isCreator: boolean
+  /** Why a manager can't release this account; null = they can */
+  blocked: string | null
   onClose: () => void
 }
 
 /** An account that took over a 臨時成員: undo the merge, or release the member. */
-export function BoundMember({ tripId, member, binding, self, onClose }: Props) {
+export function BoundMember({ tripId, member, binding, self, isCreator, blocked, onClose }: Props) {
   const router = useRouter()
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<{ text: string; final: boolean } | null>(null)
@@ -47,6 +51,8 @@ export function BoundMember({ tripId, member, binding, self, onClose }: Props) {
           return
         }
         if (res.result.merged) setUndone(res.result)
+        // Released themselves: this trip is no longer theirs to see.
+        else if (self) { router.push('/trips'); return }
         else onClose()
         router.refresh()
       })
@@ -62,7 +68,8 @@ export function BoundMember({ tripId, member, binding, self, onClose }: Props) {
     )
   }
 
-  const canUndo = !binding.merged || binding.can_undo === true
+  const refused = binding.merged || isCreator ? null : blocked
+  const canUndo = refused === null && (!binding.merged || binding.can_undo === true)
   const label = binding.merged ? '復原合併' : '解除綁定'
   return (
     <MemberSheet title={member.name} step={confirming ? 'confirm' : 'info'} busy={isPending} onClose={onClose}>
@@ -72,7 +79,8 @@ export function BoundMember({ tripId, member, binding, self, onClose }: Props) {
           {binding.merged ? `已把「${offlineName}」的帳目合併到這個帳號。` : `這個帳號加入時接手了臨時成員「${offlineName}」的帳。`}
         </p>
       </div>
-      {!canUndo && <p className="rounded-xl bg-fill px-3.5 py-3 text-ink-2">這次綁定是合併，無法自動解除。</p>}
+      {refused && <p className="rounded-xl bg-fill px-3.5 py-3 text-pretty">{refused}</p>}
+      {!canUndo && !refused && <p className="rounded-xl bg-fill px-3.5 py-3 text-ink-2">這次綁定是合併，無法自動解除。</p>}
       {canUndo && confirming && (
         <div className="flex flex-col gap-2 text-pretty wrap-anywhere">
           {binding.merged ? (
@@ -82,8 +90,8 @@ export function BoundMember({ tripId, member, binding, self, onClose }: Props) {
             </>
           ) : (
             <>
-              <p>解除後，帳目會回到臨時成員「{offlineName}」，{member.name} 會被移出帳本，他建立的費用改由你管理。</p>
-              <p>和他有關、還沒確認的還款，會變成已確認。</p>
+              <p>解除後，帳目會回到臨時成員「{offlineName}」，{self ? '你會離開這個帳本，也不再是管理者' : `${member.name} 會被移出帳本`}。{self ? '你' : '他'}建立的費用改由{isCreator ? '你' : '帳本建立者'}管理。</p>
+              {isCreator && <p>和他有關、還沒確認的還款，會變成已確認。</p>}
             </>
           )}
         </div>

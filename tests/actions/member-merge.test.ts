@@ -17,7 +17,7 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }))
 
-import { mergeOfflineMemberAction, previewMemberMergeAction, unbindMemberAction } from '@/lib/actions/members'
+import { mergeOfflineMemberAction, previewMemberMergeAction, setTripManagerAction, unbindMemberAction } from '@/lib/actions/members'
 
 const member = (id: string, name: string, offline: string | null = null) =>
   ({ user_id: id, profiles: { display_name: name, offline_trip_id: offline } })
@@ -85,5 +85,21 @@ describe('unbindMemberAction', () => {
   it('says whom to undo first', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'UNDO_LATER_MERGE_FIRST:媽媽' } })
     expect(await unbindMemberAction('t1', 'wang')).toMatchObject({ error: expect.stringContaining('「媽媽」') })
+  })
+})
+
+describe('setTripManagerAction', () => {
+  it('asks the database and refreshes the trip', async () => {
+    rpc.mockResolvedValue({ data: null, error: null })
+    expect(await setTripManagerAction('t1', 'wang', true)).toEqual({ success: true })
+    expect(rpc).toHaveBeenCalledWith('set_trip_manager', { p_trip_id: 't1', p_user_id: 'wang', p_manager: true })
+    expect(revalidate).toHaveBeenCalledWith('/trips/t1')
+  })
+  it('says who may, and never reports success for an error it does not know', async () => {
+    rpc.mockResolvedValue({ data: null, error: { message: 'NOT_OWNER' } })
+    expect(await setTripManagerAction('t1', 'wang', true)).toEqual({ error: '只有帳本建立者可以設定管理者。' })
+    rpc.mockResolvedValue({ data: null, error: { message: 'function set_trip_manager does not exist' } })
+    expect(await setTripManagerAction('t1', 'wang', true)).toEqual({ error: '沒有設定成功，請再試一次。' })
+    expect(revalidate).not.toHaveBeenCalled()
   })
 })

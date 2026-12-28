@@ -37,7 +37,7 @@ export default function PrivacyPage() {
             <strong className="text-ink">帳號資訊</strong>：你以 Google 帳號登入時提供的電子郵件地址、顯示名稱與頭像。
           </li>
           <li>
-            <strong className="text-ink">大頭貼（選填）</strong>：預設使用你的 Google 頭像，你可以改成自己上傳的照片或文字頭像；帳本建立者也可以替沒有帳號的臨時成員放照片。照片在你的裝置上裁切縮小後才上傳，不含拍攝地點等資訊。只有同帳本成員看得到，換掉或刪除帳號時會一併刪除。
+            <strong className="text-ink">大頭貼（選填）</strong>：預設使用你的 Google 頭像，你可以改成自己上傳的照片或文字頭像；帳本建立者和他指定的管理者也可以替沒有帳號的臨時成員放照片。照片在你的裝置上裁切縮小後才上傳，不含拍攝地點等資訊。只有同帳本成員看得到，換掉或刪除帳號時會一併刪除。
           </li>
           <li>
             <strong className="text-ink">你輸入的內容</strong>：帳本名稱、費用紀錄、分帳明細與相關備註。
