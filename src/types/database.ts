@@ -103,10 +103,11 @@ export type ActivityEvent =
   // name is a snapshot: the placeholder profile may be renamed or removed later
   | { action: 'member.added_offline' | 'member.removed_offline'; details: { offline_id: string; name: string } }
   | { action: 'member.renamed_offline'; details: { offline_id: string; old_name: string; name: string } }
-  // actor = the account that bound; merged = it was already a member (0025+)
+  // actor = the account that bound, or the trip creator for a merge (0030+); merged = it was already a member
   | { action: 'member.bound'; details: { offline_name: string; user_id: string; merged: boolean } }
-  // actor = trip creator; user_id = the account that was removed (0026+); offline_id since 0029
-  | { action: 'member.unbound'; details: { offline_name: string; user_id: string; offline_id?: string } }
+  // actor = trip creator; user_id = the account that was removed (0026+); offline_id since 0029.
+  // merged (0030+) = a merge was undone: the account stays, `changed` was edited since and left alone
+  | { action: 'member.unbound'; details: { offline_name: string; user_id: string; offline_id?: string; merged?: true; restored?: number; deleted?: number; changed?: { expense_id: string; title: string }[] } }
 
 export type ActivityAction = ActivityEvent['action']
 

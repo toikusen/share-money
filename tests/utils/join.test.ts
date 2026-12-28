@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { joinErrorMessage, joinView, peekOutcome } from '@/lib/utils/join'
 
 const mom = { offline_id: 'm', member_name: '媽媽', expense_count: 3 }
@@ -54,7 +54,10 @@ describe('peekOutcome', () => {
     expect(peekOutcome({ message: 'INVALID_TOKEN', code: 'P0001' })).toBe('invalid')
     expect(peekOutcome({ message: 'invalid input syntax for type uuid: "x"', code: '22P02' })).toBe('invalid')
   })
-  it('keeps the old flow on a database without 0029', () => {
+  it('keeps the old flow on a database without 0029, but not silently', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(peekOutcome({ message: 'Could not find the function', code: 'PGRST202' })).toBe('unsupported')
+    expect(log).toHaveBeenCalledTimes(1)
+    log.mockRestore()
   })
 })

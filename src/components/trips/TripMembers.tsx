@@ -286,13 +286,13 @@ export function TripMembers({ tripId, members, inviteUrl, isOwner, bindings }: P
                     <span>7 天內有效，只能用一次；重新產生後舊連結會失效。</span>
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。還沒加入的人也可以用一般邀請連結，加入時選自己的名字。</p>
+                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。已經加入這個帳本的人不能用。還沒加入的人也可以用一般邀請連結，加入時選自己的名字。</p>
                 )}
               </div>
             )}
             {member && !isOwner && (
               <p className="border-t border-edge pt-4 text-xs text-ink-4">
-                {member.display_name}用邀請連結加入時，選自己的名字，原本的帳目就會接到他的帳號上。如果他已經加入了，請帳本建立者產生專屬綁定連結給他。
+                {member.display_name}用邀請連結加入時，選自己的名字，原本的帳目就會接到他的帳號上。如果他已經加入了，請帳本建立者處理。
               </p>
             )}
             {member && !confirmRemove && (

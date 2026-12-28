@@ -24,6 +24,7 @@ describe('claimErrorMessage', () => {
   })
   it('maps INVALID_CLAIM and passes unknown messages through', () => {
     expect(claimErrorMessage('INVALID_CLAIM')).toContain('連結已失效')
+    expect(claimErrorMessage('MERGE_NOT_OWNER')).toContain('請帳本建立者處理')
     expect(claimErrorMessage('MERGED_BINDING')).toBe('這次綁定是合併，無法自動解除')
     expect(claimErrorMessage('boom')).toBe('boom')
   })

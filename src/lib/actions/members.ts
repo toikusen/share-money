@@ -114,7 +114,7 @@ export async function createMemberClaimAction(offlineId: string) {
   return { url: `${await getRequestSiteUrl()}/claim/${data}` }
 }
 
-/** Binds (or merges) the offline member behind `token` to the signed-in account. */
+/** Binds the offline member behind `token` to the signed-in account; refused for someone already in the trip. */
 export async function claimOfflineMemberAction(token: string) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -134,7 +134,7 @@ export async function claimOfflineMemberAction(token: string) {
   redirect(`/trips/${row.trip_id}`)
 }
 
-/** Trip creator only (RPC enforces); refused for merge bindings. */
+/** Trip creator only (RPC enforces); refused for merges from before 0030. */
 export async function unbindMemberAction(tripId: string, userId: string) {
   const supabase = await createClient()
   const { error } = await supabase.rpc('unbind_member', { p_trip_id: tripId, p_user_id: userId })

@@ -40,15 +40,22 @@ export default async function ClaimPage({
               返回我的帳本
             </Link>
           </>
+        ) : peek.current_name ? (
+          // Already a member: only the trip creator merges (0030), the RPC refuses.
+          <>
+            <h1 className="text-xl font-bold text-ink">請帳本建立者處理</h1>
+            <p className="text-sm text-ink-2 leading-relaxed">
+              你已經用「{peek.current_name}」的身分加入《{peek.trip_name}》了，不能自己用連結合併「{peek.member_name}」的帳目，因為其他人的金額可能會改變。請帳本建立者處理。
+            </p>
+            <Link href="/trips" className="text-accent text-sm font-semibold hover:text-accent-deep transition-colors">
+              返回我的帳本
+            </Link>
+          </>
         ) : (
           <>
-            <h1 className="text-xl font-bold text-ink">{peek.current_name ? '合併成員帳目' : '以成員身分加入'}</h1>
+            <h1 className="text-xl font-bold text-ink">以成員身分加入</h1>
             <p className="text-sm text-ink-2 leading-relaxed">
-              {peek.current_name ? (
-                <>你目前在《{peek.trip_name}》是「{peek.current_name}」。確認後，「{peek.member_name}」的 {peek.expense_count} 筆帳目會合併到你身上，結算金額會改變。</>
-              ) : (
-                <>你將以「{peek.member_name}」的身分加入《{peek.trip_name}》，沿用 {peek.expense_count} 筆帳目。帳本裡會改顯示你帳號的名字。</>
-              )}
+              你將以「{peek.member_name}」的身分加入《{peek.trip_name}》，沿用 {peek.expense_count} 筆帳目。帳本裡會改顯示你帳號的名字。
             </p>
             {errorCode && (
               <p role="alert" className="w-full text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{claimErrorMessage(errorCode)}</p>
@@ -58,7 +65,7 @@ export default async function ClaimPage({
                 type="submit"
                 className="w-full bg-accent text-white py-3 rounded-xl text-sm font-semibold hover:bg-accent-deep transition-colors"
               >
-                {peek.current_name ? '確認合併' : '確認'}
+                確認
               </button>
             </form>
             <Link href="/trips" className="text-ink-3 text-sm hover:text-ink-2 transition-colors">取消</Link>
