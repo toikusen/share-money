@@ -9,9 +9,10 @@ const noImage = (status: 404 | 503) =>
 /**
  * An uploaded photo, for its owner and people who share a trip with them (the
  * RPC decides). Signed out, not yours to see, replaced and never existed all
- * get the same 404.
+ * get the same 404. The browser keeps a copy but asks here every time, and only
+ * hears "unchanged" (304) after the same check.
  */
-export async function GET(_request: Request, { params }: { params: Promise<{ userId: string; version: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ userId: string; version: string }> }) {
   const { userId, version } = await params
   if (!UUID.test(userId) || !UUID.test(version) || !(await getAuthUser())) return noImage(404)
 
@@ -24,13 +25,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ use
   const photo = (data as { mime: string; image: string }[] | null)?.[0]
   if (!photo || !IMAGE_TYPES.includes(photo.mime)) return noImage(404)
 
-  return new Response(Buffer.from(photo.image, 'base64'), {
-    headers: {
-      'Content-Type': photo.mime,
-      // private: only this person's browser may keep it, never a shared cache.
-      'Cache-Control': 'private, max-age=31536000, immutable',
-      'X-Content-Type-Options': 'nosniff',
-      'Cross-Origin-Resource-Policy': 'same-origin',
-    },
-  })
+  const etag = `"${version}"`
+  const headers = {
+    ETag: etag,
+    // private: only this person's browser, never a shared cache. no-cache: ask before every use.
+    'Cache-Control': 'private, no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  }
+  const known = request.headers.get('if-none-match')?.split(',').map(tag => tag.trim().replace(/^W\//, ''))
+  if (known?.includes(etag)) return new Response(null, { status: 304, headers })
+
+  return new Response(Buffer.from(photo.image, 'base64'), { headers: { ...headers, 'Content-Type': photo.mime } })
 }

@@ -95,7 +95,7 @@ DO $$ DECLARE r record; v bytea; big bytea; n int; BEGIN
     PERFORM pg_temp.eq('upload ' || r.name, pg_temp.put('b', pg_temp.k('b'), 'upload', r.b64), CASE WHEN r.mime IS NULL THEN 'INVALID_IMAGE' ELSE 'ok' END);
     IF r.mime IS NOT NULL THEN
       PERFORM pg_temp.eq('comes back as ' || r.name, pg_temp.fetch('a', pg_temp.k('b'), pg_temp.ver(pg_temp.k('b'))), r.mime);
-      PERFORM pg_temp.eq('same bytes ' || r.name, (SELECT image FROM member_avatars WHERE user_id = pg_temp.k('b')), decode(r.b64, 'base64'));
+      PERFORM pg_temp.eq('same bytes ' || r.name, (SELECT image FROM member_avatars WHERE user_id = pg_temp.k('b')), strip_image_metadata(decode(r.b64, 'base64')));
       -- cut anywhere, it is not an image any more, and never an exception
       v := decode(r.b64, 'base64');
       FOR i IN 0..least(octet_length(v) - 1, 400) LOOP
@@ -123,6 +123,36 @@ DO $$ DECLARE r record; v bytea; big bytea; n int; BEGIN
   big := '\xffd8fffe000378'::bytea || substring(big FROM 3);
   PERFORM pg_temp.eq('over the limit', pg_temp.put('b', pg_temp.k('b'), 'upload', encode(big, 'base64')), 'IMAGE_TOO_LARGE');
   PERFORM pg_temp.eq('far over the limit', pg_temp.put('b', pg_temp.k('b'), 'upload', repeat('A', 10000000)), 'IMAGE_TOO_LARGE');
+END $$;
+
+-- 4b. a place in the file never gets stored, and is no reason to refuse the picture
+DO $$ DECLARE r record; b uuid := pg_temp.k('b'); v bytea; w bytea; before uuid; m bytea := 'PLACEMARK'; BEGIN
+  FOR r IN SELECT * FROM pg_temp.placed_img LOOP
+    v := decode(r.b64, 'base64');
+    PERFORM pg_temp.eq('fixture has a place: ' || r.name, position(m IN v) > 0 AND position('\x4d4d002a'::bytea IN v) > 0, true);
+    PERFORM pg_temp.eq('accepted: ' || r.name, pg_temp.put('b', b, 'upload', r.b64), 'ok');
+    SELECT image INTO w FROM member_avatars WHERE user_id = b;
+    PERFORM pg_temp.eq('no place kept: ' || r.name, position(m IN w) + position('\x4d4d002a'::bytea IN w) + position('Exif'::bytea IN w)
+      + position('EXIF'::bytea IN w) + position('XMP '::bytea IN w), 0);
+    PERFORM pg_temp.eq('nothing left to strip: ' || r.name, strip_image_metadata(w), w);
+    -- cut anywhere: refused, never an exception, and the photo in use stays
+    before := pg_temp.ver(b);
+    FOR i IN 0..least(octet_length(v) - 1, 1200) LOOP
+      IF avatar_image_type(strip_image_metadata(substring(v FROM 1 FOR i))) IS NOT NULL
+         -- once the first picture is complete the rest is only extra
+         AND strip_image_metadata(substring(v FROM 1 FOR i)) IS DISTINCT FROM w THEN RAISE EXCEPTION 'FAIL % cut at % accepted', r.name, i; END IF;
+    END LOOP;
+    PERFORM pg_temp.eq('cut: refused ' || r.name, pg_temp.put('b', b, 'upload', encode(substring(v FROM 1 FOR 300), 'base64')), 'INVALID_IMAGE');
+    PERFORM pg_temp.eq('cut: photo in use stays ' || r.name, pg_temp.ver(b), before);
+  END LOOP;
+  -- only the extras go: the plain ones come out as they went in
+  FOR r IN SELECT * FROM pg_temp.img WHERE name IN ('png', 'webp lossy', 'webp lossless') LOOP
+    PERFORM pg_temp.eq('untouched: ' || r.name, strip_image_metadata(decode(r.b64, 'base64')), decode(r.b64, 'base64'));
+  END LOOP;
+  FOR r IN SELECT * FROM (VALUES ('png with a place', 'png'), ('webp lossy with a place', 'webp lossy')) x(a, b) LOOP
+    PERFORM pg_temp.eq('same pixels: ' || r.a, position(substring(decode(pg_temp.b64(r.b), 'base64') FROM CASE r.b WHEN 'png' THEN 34 ELSE 13 END)
+      IN strip_image_metadata((SELECT decode(b64, 'base64') FROM pg_temp.placed_img WHERE name = r.a))) > 0, true);
+  END LOOP;
 END $$;
 
 -- 5. switching: google → upload → upload → letters → google; signing in again changes nothing
@@ -186,13 +216,13 @@ DO $$ DECLARE a uuid := pg_temp.k('a'); b uuid := pg_temp.k('b'); t uuid := pg_t
   -- the table itself, for every API role
   FOREACH s IN ARRAY ARRAY['SELECT 1 FROM member_avatars', 'UPDATE member_avatars SET mode = ''text''', 'DELETE FROM member_avatars',
       'TRUNCATE member_avatars', format('INSERT INTO member_avatars (user_id, mode) VALUES (%L, ''text'')', pg_temp.k('d')),
-      'SELECT avatar_image_type(''x'')', 'SELECT google_photo_url(''x'')'] LOOP
+      'SELECT avatar_image_type(''x'')', 'SELECT strip_image_metadata(''x'')', 'SELECT google_photo_url(''x'')'] LOOP
     PERFORM pg_temp.eq('direct: ' || s, pg_temp.try('b', s) LIKE 'permission denied%', true);
   END LOOP;
   PERFORM pg_temp.eq('no grants at all', (SELECT count(*) FROM information_schema.role_table_grants
     WHERE table_name = 'member_avatars' AND grantee IN ('anon', 'authenticated', 'service_role', 'PUBLIC')), 0::bigint);
   PERFORM pg_temp.eq('anon calls nothing', (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-    AND proname IN ('set_avatar', 'get_my_avatar', 'get_trip_avatars', 'get_avatar_image', 'google_photo_url', 'avatar_image_type', 'drop_avatar')
+    AND proname IN ('set_avatar', 'get_my_avatar', 'get_trip_avatars', 'get_avatar_image', 'google_photo_url', 'avatar_image_type', 'strip_image_metadata', 'drop_avatar')
     AND has_function_privilege('anon', oid, 'EXECUTE')), 0::bigint);
   PERFORM pg_temp.eq('not broadcast', (SELECT count(*) FROM pg_publication_tables WHERE tablename = 'member_avatars'), 0::bigint);
 END $$;

@@ -5,7 +5,7 @@ type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 /** Where a photo is, as get_trip_avatars / get_my_avatar return it. */
 type AvatarRow = { google_url: string | null; version: string | null }
 
-/** The version changes with every upload, so the address can be cached for good. */
+/** The version changes with every upload, so a new photo is a new address. */
 export const photoSrc = (userId: string, { google_url, version }: AvatarRow): string | null =>
   version ? `/avatars/${userId}/${version}` : google_url
 

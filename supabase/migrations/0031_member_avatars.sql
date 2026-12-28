@@ -11,7 +11,13 @@
 --          user can read that column (profiles_select) and its owner could put
 --          any address in it. It stays, but only NULL is accepted from now on.
 -- The web app from before this migration never showed avatar_url and only ever
--- sets it to NULL, so it keeps working. Safe to re-run. Works with or without 0030.
+-- sets it to NULL, so it keeps working. Works with or without 0030.
+-- Run it statement by statement, NOT in one transaction (no psql -1, no SQL
+-- editor): the new handle_new_user has to be live before the move, or someone
+-- signing up at that moment gets an error.
+--   psql -v ON_ERROR_STOP=1 -f supabase/migrations/0031_member_avatars.sql
+-- Nothing is moved until the last statement, which moves all or nothing. If it
+-- stops anywhere, run it again or run the rollback; both work from every step.
 -- Rollback: supabase/rollback/0031_member_avatars.sql
 
 -- ============================================================
@@ -97,6 +103,95 @@ END;
 $$;
 REVOKE EXECUTE ON FUNCTION avatar_image_type(bytea) FROM public, anon, authenticated, service_role;
 
+-- The same picture without what cameras and apps attach to it (Exif with the
+-- place, XMP, comments, previews, colour profiles). Copies only the parts needed
+-- to draw it and stops at the end of the picture. The app sends none of this,
+-- but set_avatar can be called without the app. NULL when it can't be read.
+CREATE OR REPLACE FUNCTION strip_image_metadata(p_image bytea)
+RETURNS bytea LANGUAGE plpgsql IMMUTABLE
+AS $$
+DECLARE
+  v_len    int := octet_length(p_image);
+  v_pos    int;    -- counted from 0, like get_byte
+  v_next   int;
+  v_marker int;
+  v_chunk  text;
+  v_drawn  boolean := false;  -- has pixel data, not just headers
+  v_out    bytea;
+BEGIN
+  IF substring(p_image FROM 1 FOR 8) = '\x89504e470d0a1a0a'::bytea THEN
+    -- length, name, data, checksum
+    v_out := substring(p_image FROM 1 FOR 8); v_pos := 8;
+    LOOP
+      v_chunk := convert_from(substring(p_image FROM v_pos + 5 FOR 4), 'LATIN1');
+      IF get_byte(p_image, v_pos) <> 0 THEN RETURN NULL; END IF;
+      v_next := v_pos + 12 + get_byte(p_image, v_pos + 1) * 65536 + get_byte(p_image, v_pos + 2) * 256 + get_byte(p_image, v_pos + 3);
+      IF v_next > v_len THEN RETURN NULL; END IF;
+      IF v_chunk IN ('IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND') THEN
+        v_out := v_out || substring(p_image FROM v_pos + 1 FOR v_next - v_pos);
+      END IF;
+      v_drawn := v_drawn OR v_chunk = 'IDAT';
+      IF v_chunk = 'IEND' THEN RETURN CASE WHEN v_drawn THEN v_out END; END IF;
+      v_pos := v_next;
+    END LOOP;
+
+  ELSIF substring(p_image FROM 1 FOR 2) = '\xffd8'::bytea THEN
+    v_out := '\xffd8'::bytea; v_pos := 2;
+    LOOP
+      IF get_byte(p_image, v_pos) <> 255 THEN RETURN NULL; END IF;
+      v_marker := get_byte(p_image, v_pos + 1);
+      IF v_marker = 255 THEN v_pos := v_pos + 1; CONTINUE; END IF;  -- padding
+      IF v_marker = 217 THEN RETURN v_out || '\xffd9'::bytea; END IF;  -- end of picture
+      IF v_marker < 192 OR v_marker BETWEEN 208 AND 216 THEN RETURN NULL; END IF;
+      v_next := v_pos + 2 + get_byte(p_image, v_pos + 2) * 256 + get_byte(p_image, v_pos + 3);
+      IF v_next < v_pos + 4 OR v_next > v_len THEN RETURN NULL; END IF;
+      IF v_marker = 218 THEN
+        -- pixel data follows, up to the next marker that is not part of it
+        WHILE get_byte(p_image, v_next) <> 255
+              OR get_byte(p_image, v_next + 1) = 0 OR get_byte(p_image, v_next + 1) BETWEEN 208 AND 215 LOOP
+          v_next := v_next + 1;
+        END LOOP;
+      END IF;
+      -- drop APP1-APP15 and comments; APP14 says how the colours are stored
+      IF v_marker = 238 OR NOT (v_marker BETWEEN 225 AND 239 OR v_marker = 254) THEN
+        v_out := v_out || substring(p_image FROM v_pos + 1 FOR v_next - v_pos);
+      END IF;
+      v_pos := v_next;
+    END LOOP;
+
+  ELSIF substring(p_image FROM 1 FOR 4) = 'RIFF'::bytea AND substring(p_image FROM 9 FOR 4) = 'WEBP'::bytea THEN
+    -- name, length, data, padded to an even length
+    v_next := 8 + get_byte(p_image, 4) + get_byte(p_image, 5) * 256 + get_byte(p_image, 6) * 65536;
+    IF get_byte(p_image, 7) <> 0 OR v_next > v_len THEN RETURN NULL; END IF;  -- cut short
+    v_len := v_next; v_out := ''; v_pos := 12;
+    WHILE v_pos < v_len LOOP
+      v_chunk := convert_from(substring(p_image FROM v_pos + 1 FOR 4), 'LATIN1');
+      IF get_byte(p_image, v_pos + 7) <> 0 THEN RETURN NULL; END IF;
+      v_next := get_byte(p_image, v_pos + 4) + get_byte(p_image, v_pos + 5) * 256 + get_byte(p_image, v_pos + 6) * 65536;
+      v_next := v_pos + 8 + v_next + v_next % 2;
+      IF v_next > v_len THEN RETURN NULL; END IF;
+      IF v_chunk IN ('VP8 ', 'VP8L', 'VP8X', 'ALPH') THEN
+        v_out := v_out || substring(p_image FROM v_pos + 1 FOR v_next - v_pos);
+        v_drawn := v_drawn OR v_chunk IN ('VP8 ', 'VP8L');
+        -- VP8X lists what follows: keep "transparent" and "animated" (refused later)
+        IF v_chunk = 'VP8X' THEN
+          v_out := set_byte(v_out, octet_length(v_out) - v_next + v_pos + 8, get_byte(p_image, v_pos + 8) & 18);
+        END IF;
+      END IF;
+      v_pos := v_next;
+    END LOOP;
+    IF NOT v_drawn THEN RETURN NULL; END IF;
+    v_len := octet_length(v_out) + 4;
+    RETURN 'RIFF'::bytea || set_byte(set_byte(set_byte('\x00000000'::bytea, 0, v_len & 255), 1, (v_len >> 8) & 255), 2, v_len >> 16)
+      || 'WEBP'::bytea || v_out;
+  END IF;
+  RETURN NULL;
+EXCEPTION WHEN OTHERS THEN
+  RETURN NULL;  -- ran off the end
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION strip_image_metadata(bytea) FROM public, anon, authenticated, service_role;
+
 -- ============================================================
 -- SCHEMA
 -- ============================================================
@@ -123,7 +218,7 @@ ALTER TABLE member_avatars ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON member_avatars FROM public, anon, authenticated, service_role;
 
 -- ============================================================
--- Google photos: store new ones here, then move the existing ones.
+-- Google photos: store new ones here. The existing ones move at the very end.
 -- ============================================================
 
 -- Runs on sign-up only, so signing in again never brings a photo back.
@@ -143,20 +238,6 @@ BEGIN
     RAISE WARNING 'sign-up without a photo: %', SQLSTATE;
   END;
   RETURN new;
-END;
-$$;
-
--- One statement, so it moves everything or nothing. The lock waits for sign-ups
--- that are still using the old function and keeps owners from editing meanwhile.
-DO $$
-BEGIN
-  LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE;
-  INSERT INTO member_avatars (user_id, mode, original_url)
-  SELECT id, CASE WHEN deleted_at IS NULL THEN 'google' ELSE 'text' END, avatar_url
-  FROM profiles WHERE avatar_url IS NOT NULL;
-  UPDATE profiles SET avatar_url = NULL WHERE avatar_url IS NOT NULL;
-  ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_avatar_url_moved;
-  ALTER TABLE profiles ADD CONSTRAINT profiles_avatar_url_moved CHECK (avatar_url IS NULL);
 END;
 $$;
 
@@ -225,6 +306,7 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN RAISE EXCEPTION 'INVALID_IMAGE';
     END;
     IF octet_length(v_image) > 102400 THEN RAISE EXCEPTION 'IMAGE_TOO_LARGE'; END IF;
+    v_image := strip_image_metadata(v_image);
     IF avatar_image_type(v_image) IS NULL THEN RAISE EXCEPTION 'INVALID_IMAGE'; END IF;
   ELSIF p_mode = 'google' THEN
     IF NOT EXISTS (SELECT 1 FROM member_avatars a WHERE a.user_id = p_user_id AND a.google_url IS NOT NULL) THEN
@@ -294,3 +376,21 @@ AS $$
 $$;
 REVOKE EXECUTE ON FUNCTION get_avatar_image(uuid, uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION get_avatar_image(uuid, uuid) TO authenticated;
+
+-- ============================================================
+-- LAST STEP: move the existing addresses.
+-- ============================================================
+
+-- One statement, so it moves everything or nothing. The lock waits for sign-ups
+-- that are still using the old function and keeps owners from editing meanwhile.
+DO $$
+BEGIN
+  LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE;
+  INSERT INTO member_avatars (user_id, mode, original_url)
+  SELECT id, CASE WHEN deleted_at IS NULL THEN 'google' ELSE 'text' END, avatar_url
+  FROM profiles WHERE avatar_url IS NOT NULL;
+  UPDATE profiles SET avatar_url = NULL WHERE avatar_url IS NOT NULL;
+  ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_avatar_url_moved;
+  ALTER TABLE profiles ADD CONSTRAINT profiles_avatar_url_moved CHECK (avatar_url IS NULL);
+END;
+$$;

@@ -28,7 +28,7 @@ cleanup() {
 trap cleanup EXIT
 
 initdb -D "$DATA/db" -U postgres --auth=trust -E UTF8 >/dev/null
-pg_ctl -D "$DATA/db" -o "-p $PORT -k $DATA" -l "$LOG" -w start >/dev/null
+pg_ctl -D "$DATA/db" -o "-p $PORT -k $DATA -c fsync=off" -l "$LOG" -w start >/dev/null
 
 psql -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE anon NOLOGIN;

@@ -9,10 +9,17 @@
 -- letters. To keep them, dump member_avatars first.
 -- handle_new_user is copied verbatim from 0001.
 
-LOCK TABLE profiles, member_avatars IN SHARE ROW EXCLUSIVE MODE;
-ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_avatar_url_moved;
-UPDATE profiles p SET avatar_url = a.original_url
-FROM member_avatars a WHERE a.user_id = p.id AND a.original_url IS NOT NULL;
+-- Also undoes a 0031 that stopped halfway, whatever it got to.
+DO $$
+BEGIN
+  IF to_regclass('public.member_avatars') IS NOT NULL THEN
+    LOCK TABLE profiles, member_avatars IN SHARE ROW EXCLUSIVE MODE;
+    ALTER TABLE profiles DROP CONSTRAINT IF EXISTS profiles_avatar_url_moved;
+    UPDATE profiles p SET avatar_url = a.original_url
+    FROM member_avatars a WHERE a.user_id = p.id AND a.original_url IS NOT NULL;
+  END IF;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION handle_new_user()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
@@ -35,5 +42,6 @@ DROP FUNCTION IF EXISTS get_trip_avatars(uuid);
 DROP FUNCTION IF EXISTS get_my_avatar();
 DROP FUNCTION IF EXISTS set_avatar(uuid, text, text);
 DROP TABLE IF EXISTS member_avatars;
+DROP FUNCTION IF EXISTS strip_image_metadata(bytea);
 DROP FUNCTION IF EXISTS avatar_image_type(bytea);
 DROP FUNCTION IF EXISTS google_photo_url(text);

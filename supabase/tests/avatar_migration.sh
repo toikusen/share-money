@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SHARE-AVATAR-1: 0031 moves profiles.avatar_url out and its rollback puts every
 # value back. Also two-connection cases: a photo saved while its owner is being
-# bound or deleted. Run through run_local.sh, which provides the databases:
+# bound or deleted, and 0031 or its rollback starting from every point 0031 can
+# stop at. Run through run_local.sh, which provides the databases:
 #   supabase/tests/run_local.sh avatar_migration
 # before_0031 = every migration up to 0030. Never points at a remote database.
 set -euo pipefail
@@ -34,6 +35,43 @@ INSERT INTO profiles (id, display_name, offline_trip_id) VALUES (id(50), '媽媽
 INSERT INTO trip_members (trip_id, user_id) VALUES (id(101), id(50)), (id(102), id(51));
 SQL
 urls "" >"$OUT/before"; schema >"$OUT/schema.before"
+
+# ---------- stopping after any statement ----------
+# steps/N.sql = the first N statements of 0031. In a copy of the data for each:
+# nothing is lost, sign-ups work, the rollback restores and a second run finishes.
+python3 - "$UP" "$OUT" <<'PY'
+import re, sys
+text, statement, steps, quoted = open(sys.argv[1]).read(), '', [], False
+for line in text.splitlines(True):
+    statement += line
+    if line.count('$$') % 2: quoted = not quoted
+    if not quoted and re.search(r';\s*(--.*)?$', line) and not line.startswith('--'):
+        steps.append(statement); statement = ''
+assert not statement.strip() and steps[-1].count('LOCK TABLE profiles') == 1, 'the move must be the last statement'
+for n in range(len(steps) + 1): open(f'{sys.argv[2]}/step{n}.sql', 'w').write(''.join(steps[:n]))
+PY
+steps=$(($(ls "$OUT"/step*.sql | wc -l) - 1))
+SIGNUP="INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES (id(11), 'y@smoke.test', '{\"avatar_url\":\"https://lh3.googleusercontent.com/a/ELEVEN\"}')"
+kept() { # every URL is in one of the two places
+  local moved=""; [[ -n "$(sql -c "SELECT to_regclass('member_avatars')")" ]] && moved="UNION ALL SELECT user_id, original_url FROM member_avatars"
+  sql -c "SELECT id, to_json(u) FROM (SELECT id, avatar_url AS u FROM profiles $moved) x WHERE u IS NOT NULL ORDER BY id"; }
+stop_at() (
+  export PGDATABASE="stop_$1"
+  sql -f "$OUT/step$1.sql" 2>/dev/null
+  [[ "$(kept)" == "$(grep -v '|NULL$' "$OUT/before")" ]] || { echo "step $1: a URL was lost"; exit; }
+  sql -c "$SIGNUP" || { echo "step $1: sign-up failed"; exit; }
+  kept | grep -q ELEVEN || { echo "step $1: the new URL was lost"; exit; }
+  sql -1 -f "$DOWN" 2>/dev/null || { echo "step $1: rollback failed"; exit; }
+  [[ "$(urls "WHERE id <> id(11)")" == "$(cat "$OUT/before")" && "$(kept)" == *ELEVEN* ]] || { echo "step $1: rollback did not restore"; exit; }
+  diff <(schema) "$OUT/schema.before" >/dev/null || { echo "step $1: rollback left something"; exit; }
+  sql -f "$OUT/step$1.sql" 2>/dev/null; up || { echo "step $1: second run failed"; exit; }
+  diff <(schema) "$OUT/schema.full" >/dev/null || { echo "step $1: second run ended differently"; exit; }
+  [[ "$(sql -c 'SELECT count(*) FROM profiles WHERE avatar_url IS NOT NULL')" == 0 ]] || echo "step $1: second run left URLs"
+)
+for db in whole stop_{0..99}; do [[ $db == whole || ${db#stop_} -le $steps ]] && echo "CREATE DATABASE $db TEMPLATE before_0031;" || true; done | PGDATABASE=template1 sql
+(export PGDATABASE=whole; up; schema >"$OUT/schema.full")
+for ((i = 0; i <= steps; i++)); do stop_at "$i" >"$OUT/stop.$i" 2>&1 & (( i % 6 == 5 )) && wait; done; wait
+is "0031 stopped after any of its $steps statements: nothing lost, rollback and second run both work" "$(cat "$OUT"/stop.*)" ""
 
 # ---------- a failed move changes nothing ----------
 sql -c "ALTER TABLE profiles ADD CONSTRAINT block CHECK (avatar_url IS NOT NULL OR id NOT IN (id(1), id(2)))"
@@ -81,6 +119,15 @@ race "$(delete 4)" "$(put 4 4)"
 is "photo while the account is deleted: refused" "$(err) $(rows 4)" "NOT_ALLOWED 0"
 race "$(put 5 5)" "$(delete 5)"
 is "account deleted while a photo is saved: photo dropped" "$(err) $(rows 5)" "none 0"
+
+# ---------- someone signs up while it runs ----------
+# why 0031 must not be one transaction: the new sign-up function has to be live before the move
+(export PGDATABASE=stop_0; sql -1 -f "$DOWN" 2>/dev/null; sql -c "DELETE FROM profiles WHERE id = id(11)" -c "DELETE FROM auth.users WHERE id = id(11)"
+ race "$(cat "$UP")" "$SIGNUP;")
+is "in one transaction the sign-up fails" "$(grep -o profiles_avatar_url_moved "$OUT/2" | head -1)" profiles_avatar_url_moved
+(export PGDATABASE=stop_1; sql -1 -f "$DOWN" 2>/dev/null; sql -c "DELETE FROM profiles WHERE id = id(11)" -c "DELETE FROM auth.users WHERE id = id(11)"
+ sql -f "$OUT/step$((steps - 1)).sql" 2>/dev/null; race "$(tail -n +"$(($(wc -l <"$OUT/step$((steps - 1)).sql") + 1))" "$UP")" "$SIGNUP;")
+is "statement by statement it works, with the photo" "$(cat "$OUT/2")$(PGDATABASE=stop_1 sql -c 'SELECT google_url FROM member_avatars WHERE user_id = id(11)')" "https://lh3.googleusercontent.com/a/ELEVEN"
 
 # ---------- rollback ----------
 sql -1 -f "$DOWN"

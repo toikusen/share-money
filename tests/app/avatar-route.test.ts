@@ -9,7 +9,7 @@ import { loadTripPhotos } from '@/lib/avatars'
 
 const ID = 'a0000000-0000-4000-8000-000000000001'
 const V = 'b0000000-0000-4000-8000-000000000002'
-const get = (userId = ID, version = V) => GET(new Request('http://x/'), { params: Promise.resolve({ userId, version }) })
+const get = (userId = ID, version = V, etag?: string) => GET(new Request('http://x/', { headers: etag ? { 'If-None-Match': etag } : {} }), { params: Promise.resolve({ userId, version }) })
 const seen = async (res: Response) => [res.status, Object.fromEntries(res.headers), await res.text()]
 
 beforeEach(() => {
@@ -20,13 +20,14 @@ beforeEach(() => {
 })
 
 describe('GET /avatars/[userId]/[version]', () => {
-  it('returns the bytes with the stored type, cached by this browser only', async () => {
+  it('returns the bytes with the stored type; the browser may keep them but asks every time', async () => {
     const res = await get()
     expect(res.status).toBe(200)
     expect([...new Uint8Array(await res.arrayBuffer())]).toEqual([0, 1, 2, 255])
     expect(res.headers.get('content-type')).toBe('image/png')
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(res.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+    expect(res.headers.get('cache-control')).toBe('private, no-cache')
+    expect(res.headers.get('etag')).toBe(`"${V}"`)
     expect(rpc).toHaveBeenCalledWith('get_avatar_image', { p_user_id: ID, p_version: V })
   })
   it('answers the same for signed out, not visible, malformed and unexpected types', async () => {
@@ -43,6 +44,32 @@ describe('GET /avatars/[userId]/[version]', () => {
     session.user = null
     expect(await seen(await get())).toEqual(hidden)
     expect(rpc).not.toHaveBeenCalled()
+  })
+  it('says 304 without the picture to a browser that has it and may still see it', async () => {
+    for (const etag of [`"${V}"`, `W/"${V}"`, `"other", "${V}"`]) {
+      const res = await get(ID, V, etag)
+      expect([res.status, res.headers.get('etag'), res.headers.get('cache-control'), await res.text()]).toEqual([304, `"${V}"`, 'private, no-cache', ''])
+    }
+    expect(rpc).toHaveBeenCalledTimes(3)
+    expect((await get(ID, V, '"other"')).status).toBe(200)
+    expect((await get(ID, V, '*')).status).toBe(200)
+  })
+  it('gives an old ETag nothing after leaving the trip', async () => {
+    expect((await get(ID, V, `"${V}"`)).status).toBe(304)
+    rpc.mockResolvedValue({ data: [], error: null })
+    expect(await seen(await get(ID, V, `"${V}"`))).toEqual([404, { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }, ''])
+  })
+  it('gives an old ETag nothing after switching accounts or signing out', async () => {
+    rpc.mockImplementation(async () => ({ data: session.user?.id === 'me' ? [{ mime: 'image/png', image: 'AAEC' }] : [], error: null }))
+    expect((await get(ID, V, `"${V}"`)).status).toBe(304)
+    session.user = { id: 'someone-else' }
+    expect((await get(ID, V, `"${V}"`)).status).toBe(404)
+    session.user = null
+    expect((await get(ID, V, `"${V}"`)).status).toBe(404)
+  })
+  it('does not confirm an old ETag when the lookup fails', async () => {
+    rpc.mockResolvedValue({ data: null, error: { message: 'down' } })
+    expect((await get(ID, V, `"${V}"`)).status).toBe(503)
   })
   it('never lets a failed lookup be cached', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'down' } })
