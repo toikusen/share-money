@@ -63,6 +63,10 @@ for who in "$U1:this is the trip creator" "$MOM:no account" "$U4:not a member"; 
 done
 is "refused: another trip" "$(op "$U4" "$U2" apply | grep -c 'no such trip')" 1
 op "$T" "$U2" apply >/dev/null
+sql -c "SELECT act(1)" -c "SELECT set_trip_manager(id(100), id(2), false)" -c "SELECT set_trip_manager(id(100), id(2), true)" >/dev/null
+is "undo leaves the creator's later choice alone" "$(op "$T" "$U2" undo | grep -c 'the creator has decided since') $(managers)" "1 2"
+sql -c "SELECT act(1)" -c "SELECT set_trip_manager(id(100), id(2), false)" >/dev/null
+op "$T" "$U2" apply >/dev/null
 sql -c "DELETE FROM trip_members WHERE user_id = id(2)" -c "INSERT INTO trip_members (trip_id, user_id, is_manager) VALUES (id(100), id(2), true)"
 is "undo leaves a later membership alone" "$(op "$T" "$U2" undo | grep -c 'no longer the same') $(managers)" "1 2"
 is "clients can't read the backup" "$(sql -c "SELECT has_table_privilege('authenticated', 'trip_manager_changes', 'SELECT')")" f

@@ -10,7 +10,8 @@
 --   mode=apply  saves the old value in trip_manager_changes, then sets it.
 --               Already a manager: changes nothing. Safe to run again.
 --   mode=undo   puts back the value from before apply. Nothing to put back, or
---               the member left and joined again since: changes nothing.
+--               the member left and joined again or the creator decided
+--               about them since: changes nothing.
 --
 -- The same rules and locks as set_trip_manager(). It writes no activity entry:
 -- nobody in the trip did this. Never commit real ids to this repository.
@@ -53,10 +54,15 @@ BEGIN
     SELECT * INTO v_c FROM trip_manager_changes c
     WHERE c.trip_id = v_trip AND c.user_id = v_member AND c.undone_at IS NULL ORDER BY c.id DESC LIMIT 1;
     IF v_c.id IS NULL THEN RAISE NOTICE 'nothing to undo'; RETURN; END IF;
+    UPDATE trip_manager_changes c SET undone_at = now() WHERE c.id = v_c.id;
+    IF EXISTS (SELECT 1 FROM activity_logs a WHERE a.trip_id = v_trip AND a.created_at >= v_c.changed_at
+               AND a.action IN ('member.manager_added', 'member.manager_removed') AND a.details->>'user_id' = v_member::text) THEN
+      RAISE NOTICE 'nothing changed: the creator has decided since';
+      RETURN;
+    END IF;
     UPDATE trip_members tm SET is_manager = v_c.was_manager
     WHERE tm.trip_id = v_trip AND tm.user_id = v_member AND tm.joined_at = v_c.joined_at AND tm.is_manager <> v_c.was_manager;
     RAISE NOTICE '%', CASE WHEN FOUND THEN 'put back' ELSE 'nothing to change: already back, or no longer the same membership' END;
-    UPDATE trip_manager_changes c SET undone_at = now() WHERE c.id = v_c.id;
     RETURN;
   END IF;
 

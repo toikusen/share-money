@@ -162,6 +162,8 @@ gone() { echo 'UPDATE profiles SET deleted_at = now() WHERE id = who(:c, $$'"$1"
 slowgone() { echo "BEGIN; $(gone "$1"); SELECT pg_sleep(1.5), :c; COMMIT"; }
 add "mgr-promote-then-gone"  a "$PROMOTEB" activity_logs b "$(gone b)" - -
 add "mgr-gone-then-promote"  b "$(slowgone b)" "" a "$PROMOTEB" - TARGET_UNAVAILABLE
+add "mgr-link-then-gone"     c "$MLINK"  member_claims c "$(gone c)" - -
+add "mgr-gone-then-link"     c "$(slowgone c)" "" c "$MLINK" - NOT_OWNER
 # boundm-*: c took over mom with a link and has nothing to confirm; b, a manager, releases c
 PAYC='SELECT create_settlement(trip, who(name,$$c$$), 5, $$TWD$$, now()) FROM race WHERE name = :c'
 PROMOTEC='SELECT set_trip_manager(trip, who(name,$$c$$), true) FROM race WHERE name = :c'

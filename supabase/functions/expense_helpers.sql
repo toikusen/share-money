@@ -739,6 +739,10 @@ BEGIN
   PERFORM 1 FROM trips
   WHERE id = (SELECT offline_trip_id FROM profiles WHERE id = p_offline_id) FOR SHARE;
 
+  -- Then the caller's profile (0032): deleting their account waits for this
+  -- link and removes it, or is seen by the check below.
+  PERFORM 1 FROM profiles WHERE id = auth.uid() FOR SHARE;
+
   SELECT offline_trip_id INTO v_trip_id FROM profiles WHERE id = p_offline_id;
   -- Same answer for "no such member" and "not your trip": don't leak existence.
   IF v_trip_id IS NULL
