@@ -4,7 +4,8 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { unbindMemberAction } from '@/lib/actions/members'
-import { isFinalError, mergeError, type UndoResult } from '@/lib/utils/member-merge'
+import { isFinalError, isStaleAfter, mergeError, type UndoResult } from '@/lib/utils/member-merge'
+import { refreshIfReachable } from '@/lib/utils/refresh'
 import { MemberSheet, primaryClass, quietClass, SheetAlert } from './MemberSheet'
 
 export type Binding = {
@@ -41,9 +42,8 @@ export function BoundMember({ tripId, member, binding, self, onClose }: Props) {
       // new members and amounts, never before.
       startTransition(() => {
         if ('error' in res) {
-          const final = isFinalError(res.code)
-          setError({ text: res.error, final })
-          if (final) router.refresh()
+          setError({ text: res.error, final: isFinalError(res.code) })
+          if (isStaleAfter(res.code)) void refreshIfReachable(() => startTransition(() => router.refresh()))
           return
         }
         if (res.result.merged) setUndone(res.result)

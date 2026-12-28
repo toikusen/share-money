@@ -32,7 +32,9 @@ export function MemberSheet({ title, step, busy = false, onClose, children }: Pr
       ref={dialog}
       aria-labelledby="member-sheet-title"
       onCancel={e => { e.preventDefault(); if (!busy) onClose() }}
-      onClose={onClose}
+      // Pressing Esc again and again closes it whatever onCancel says. Open it
+      // again while saving, so the outcome still has a place to appear.
+      onClose={() => { if (busy) dialog.current?.showModal(); else onClose() }}
       onClick={e => { if (e.target === e.currentTarget && !busy) onClose() }}
       className="fixed inset-0 m-0 flex h-dvh max-h-none w-full max-w-none items-end justify-center bg-ink/40 p-0 backdrop:bg-transparent sm:items-center sm:p-4"
     >

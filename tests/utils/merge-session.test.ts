@@ -13,8 +13,9 @@ function setup(defaults: MergeChoices = DEFAULTS) {
   const fetchPreview = vi.fn(async (picked: MergeChoices): Promise<PreviewReply> =>
     Object.keys(picked).some(id => !(id in db.defaults)) ? fail('INVALID_CHOICES') : { preview: previewOf({ ...db.defaults, ...picked }) })
   const merge = vi.fn(async (preview: MergePreview): Promise<MergeReply> => (void preview, { offlineName: '爸爸' }))
-  const session = createMergeSession({ fetchPreview, merge, thrown: sent => mergeError(null, sent) })
-  return { db, fetchPreview, merge, session }
+  const onStale = vi.fn()
+  const session = createMergeSession({ fetchPreview, merge, thrown: sent => mergeError(null, sent), onStale })
+  return { db, fetchPreview, merge, session, onStale }
 }
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -153,5 +154,51 @@ describe('merge session: confirm', () => {
     expect(await session.confirm()).toBeNull()
     expect(session.getState()).toMatchObject({ merging: false, error: expect.stringContaining('不確定有沒有完成') })
     expect(await session.confirm()).toBe('爸爸')
+  })
+})
+
+describe('merge session: the member list behind is old', () => {
+  it('when the first preview is refused for good', async () => {
+    const { session, fetchPreview, onStale } = setup()
+    fetchPreview.mockResolvedValueOnce(fail('MEMBER_UNAVAILABLE'))
+    await session.load()
+    expect(onStale).toHaveBeenCalledTimes(1)
+  })
+  it('when a changed choice is refused for good', async () => {
+    const { session, fetchPreview, onStale } = setup()
+    await session.load()
+    fetchPreview.mockResolvedValueOnce(fail('TARGET_UNAVAILABLE'))
+    await session.choose('a', 'add')
+    expect(onStale).toHaveBeenCalledTimes(1)
+  })
+  it('when the merge is refused for good, at once or on the new preview', async () => {
+    const { session, merge, onStale } = setup()
+    await session.load()
+    merge.mockResolvedValueOnce(fail('ALREADY_BOUND_ANOTHER', true))
+    await session.confirm()
+    expect(onStale).toHaveBeenCalledTimes(1)
+
+    const other = setup()
+    await other.session.load()
+    other.merge.mockResolvedValueOnce(fail('PREVIEW_OUTDATED', true))
+    other.fetchPreview.mockResolvedValueOnce(fail('MEMBER_UNAVAILABLE'))
+    await other.session.confirm()
+    expect(other.onStale).toHaveBeenCalledTimes(1)
+  })
+  it('when nobody knows whether the merge happened', async () => {
+    const { session, merge, onStale } = setup()
+    await session.load()
+    merge.mockRejectedValueOnce(new Error('offline'))
+    await session.confirm()
+    expect(onStale).toHaveBeenCalledTimes(1)
+  })
+  it('but not when nothing changed', async () => {
+    const { session, merge, fetchPreview, onStale } = setup()
+    fetchPreview.mockRejectedValueOnce(new Error('offline'))
+    await session.load()
+    await session.load()
+    merge.mockResolvedValueOnce(fail('TRY_AGAIN', true))
+    await session.confirm()
+    expect(onStale).not.toHaveBeenCalled()
   })
 })

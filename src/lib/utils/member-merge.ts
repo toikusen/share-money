@@ -61,6 +61,8 @@ const MESSAGES: Record<string, string> = {
 /** Trying the same thing again cannot help: what is on screen no longer exists. */
 const FINAL = new Set(['NOT_MEMBER', 'NOT_OWNER', 'MEMBER_UNAVAILABLE', 'TARGET_UNAVAILABLE', 'ALREADY_BOUND_ANOTHER', 'NOT_BOUND', 'MERGED_BINDING'])
 export const isFinalError = (code: string) => FINAL.has(code)
+/** After a request that may have changed something: the page behind may be old. */
+export const isStaleAfter = (code: string) => isFinalError(code) || code === 'UNKNOWN'
 
 /**
  * Maps an RPC error to a code and display text. The whole message has to be a

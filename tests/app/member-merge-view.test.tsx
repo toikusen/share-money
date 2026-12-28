@@ -39,6 +39,11 @@ describe('MergeReview', () => {
     expect(t).toContain('有關的2筆帳')
     expect(t).toContain('每個人要付、要收的金額都不變')
   })
+  it('does not claim that someone who joined meanwhile has left', () => {
+    const t = view({ nets: [{ user_id: 'new', currency: 'TWD', before: -10, after: -20 }] })
+    expect(t).toContain('其他成員原本要付NT$10')
+    expect(t).not.toContain('已離開')
+  })
   it('warns about someone who was settled', () => {
     expect(view({ nets: [{ user_id: 'mei', currency: 'TWD', before: 0, after: -50 }] })).toContain('張小美原本已經結清，合併後會再出現差額')
     expect(view({ nets: [{ user_id: 'wang', currency: 'TWD', before: 0, after: -50 }] })).toContain('王大明自己原本不用付也不用收，接了「爸爸」的帳以後會有差額')

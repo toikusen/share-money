@@ -7,6 +7,7 @@ import { mergeOfflineMemberAction, previewMemberMergeAction } from '@/lib/action
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
 import { balanceText, choiceText, mergeError, moneyText, summarizeNets, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview } from '@/lib/utils/member-merge'
 import { createMergeSession, type MergeSession, type MergeState } from '@/lib/utils/merge-session'
+import { refreshIfReachable } from '@/lib/utils/refresh'
 import { MemberSheet, MoneyText, primaryClass, quietClass, SheetAlert } from './MemberSheet'
 
 export type MergeCandidate = {
@@ -42,6 +43,7 @@ export function MergeMember({ tripId, offline, candidates, members, currentUserI
       fetchPreview: picked => previewMemberMergeAction(tripId, offline.id, target.id, picked),
       merge: async preview => mergeOfflineMemberAction(tripId, offline.id, target.id, preview.version, preview.choices),
       thrown: sent => mergeError(null, sent),
+      onStale: () => void refreshIfReachable(() => startTransition(() => router.refresh())),
     })
     setSession(next)
     void next.load()
@@ -51,11 +53,7 @@ export function MergeMember({ tripId, offline, candidates, members, currentUserI
     if (!session) return
     startTransition(async () => {
       const merged = await session.confirm()
-      if (merged === null) {
-        // These two can't be merged any more: the member list behind is old.
-        if (session.getState().final) startTransition(() => router.refresh())
-        return
-      }
+      if (merged === null) return
       // Wrapped again after the await, so the result appears together with the
       // new members and amounts, never before.
       startTransition(() => {
@@ -184,7 +182,7 @@ type MergeReviewProps = Pick<ReviewProps, 'offline' | 'target' | 'members' | 'cu
 /** The three answers, in this order: who joins whom, which records, whose money. */
 export function MergeReview({ preview, state, offline, target, members, currentUserId, exchangeRate, disabled, onChoose }: MergeReviewProps) {
   const names = new Map(members.map(m => [m.id, m.name]))
-  const plainName = (id: string) => names.get(id) ?? '已離開的成員'
+  const plainName = (id: string) => names.get(id) ?? '其他成員'
   const nameOf = (id: string) => (id === currentUserId ? '你' : plainName(id))
   const { changes, unchanged, absorbed } = summarizeNets(preview.nets, {
     memberIds: members.map(m => m.id), offlineId: offline.id, userId: target.id, exchangeRate,

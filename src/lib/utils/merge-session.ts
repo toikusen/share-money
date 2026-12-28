@@ -1,4 +1,4 @@
-import { isFinalError, LEDGER_CHANGED, type MergeChoice, type MergeChoices, type MergeError, type MergePreview } from '@/lib/utils/member-merge'
+import { isFinalError, isStaleAfter, LEDGER_CHANGED, type MergeChoice, type MergeChoices, type MergeError, type MergePreview } from '@/lib/utils/member-merge'
 
 export type PreviewReply = { preview: MergePreview } | MergeError
 export type MergeReply = { offlineName: string } | MergeError
@@ -22,6 +22,8 @@ type Calls = {
   merge: (preview: MergePreview) => Promise<MergeReply>
   /** For a call that threw: no connection, or a reply that never came */
   thrown: (sent: boolean) => MergeError
+  /** The members and amounts behind the dialog may be old */
+  onStale: () => void
 }
 
 export type MergeSession = ReturnType<typeof createMergeSession>
@@ -33,7 +35,7 @@ export type MergeSession = ReturnType<typeof createMergeSession>
  * itself: after an undo the old version is valid again, so sending an old
  * request again would merge again.
  */
-export function createMergeSession({ fetchPreview, merge, thrown }: Calls) {
+export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Calls) {
   let state: MergeState = { preview: null, picked: {}, loading: false, merging: false, outdated: null, error: null, final: false }
   /** Choices the preview on screen was made with */
   let settled: MergeChoices = {}
@@ -78,6 +80,7 @@ export function createMergeSession({ fetchPreview, merge, thrown }: Calls) {
     // with, so go back to those, unless the ledger is known to have changed.
     const keep = state.preview && !final && !dropped
     set({ loading: false, error: reply.error, final, ...(keep ? { picked: settled } : { preview: null }) })
+    if (final) onStale()
   }
 
   return {
@@ -112,6 +115,7 @@ export function createMergeSession({ fetchPreview, merge, thrown }: Calls) {
       }
       const over = isFinalError(reply.code)
       set({ merging: false, error: reply.error, final: over, ...(over && { preview: null }) })
+      if (isStaleAfter(reply.code)) onStale()
       return null
     },
   }
