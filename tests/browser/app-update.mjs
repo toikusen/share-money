@@ -36,10 +36,10 @@ const MINUTE = 60_000
 const NAMES = { me: '林小華', friend: '張小美', guest: '媽媽' }
 const at = '2026-01-02T03:04:05.000Z'
 
-const expenses = title => [{
-  id: 'e1', kind: 'expense', title, amount: 2000, currency: 'TWD', paid_by: 'friend', created_by: 'friend', note: null,
+const expenses = (title, owed) => [{
+  id: 'e1', kind: 'expense', title, amount: owed, currency: 'TWD', paid_by: 'friend', created_by: 'friend', note: null,
   paid_at: at, created_at: at, payer: { id: 'friend', display_name: NAMES.friend },
-  expense_splits: [{ expense_id: 'e1', user_id: 'me', amount: 2000, approval_status: 'approved' }],
+  expense_splits: [{ expense_id: 'e1', user_id: 'me', amount: owed, approval_status: 'approved' }],
 }]
 
 function answer(world, table, single) {
@@ -49,10 +49,11 @@ function answer(world, table, single) {
       return single ? trip : [trip]
     }
     case 'trip_members': return Object.keys(NAMES).map(id => ({ user_id: id, profiles: { id, display_name: NAMES[id], offline_trip_id: id === 'guest' ? 't1' : null } }))
-    case 'expenses': return single ? { amount: 1, currency: 'TWD', trip_id: 't1', created_by: 'me' } : expenses(world.lunchTitle)
+    case 'expenses': return single ? { amount: 1, currency: 'TWD', trip_id: 't1', created_by: 'me' } : expenses(world.lunchTitle, world.owed)
     case 'profiles': return single ? { display_name: NAMES.me } : []
     case 'rpc/trip_member_bindings': return world.bindings
     case 'rpc/unbind_member':
+    case 'rpc/set_trip_manager':
     case 'rpc/preview_member_merge': return { failure: 'MEMBER_UNAVAILABLE' }
     case 'rpc/create_settlement': world.writes++; return 'ok'
     default: return []
@@ -120,6 +121,7 @@ class World {
   versionAsked = 0
   writes = 0
   lunchTitle = '午餐'
+  owed = 2000
   bindings = []
 
   constructor(name) {
@@ -179,6 +181,7 @@ function check(condition, message) {
 const notice = page => page.getByRole('region', { name: '版本更新' })
 const updateButton = page => notice(page).getByRole('button', { name: '更新', exact: true })
 const serviceWorker = page => page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+const staleNote = page => page.getByRole('button', { name: '再試一次' })
 const settle = page => page.waitForTimeout(700)
 
 /** Opens `url` on build A as a phone would, signed in unless told otherwise. */
@@ -249,6 +252,24 @@ async function shot(page, name) {
 async function openPaymentForm(page) {
   await page.getByRole('button', { name: '記錄我已付款' }).click()
   await page.fill('#settle-amount', '777')
+}
+
+/** Someone else changes the ledger just when the version cannot be read; a payment is half filled in. */
+async function returnToTrouble(world, browser, breakIt) {
+  const page = await open(world, browser, `${TRIP}/balance`)
+  await openPaymentForm(page)
+  world.owed = 500
+  breakIt()
+  await comeBack(page)
+  return page
+}
+
+/** The amounts behind the form are the new ones, the form is as it was, nothing reloaded. */
+async function checkCaughtUp(world, page) {
+  await page.locator('main').getByText('500', { exact: true }).first().waitFor()
+  await staleNote(page).waitFor({ state: 'detached' })
+  check(await page.inputValue('#settle-amount') === '777', 'the typed amount is gone')
+  await checkUntouched(world, page, 'while catching up')
 }
 
 // ---------- Flows ----------
@@ -455,6 +476,127 @@ const FLOWS = {
     check(!await pushPrompt.isVisible(), 'two prompts on top of each other')
     await notice(page).getByRole('button', { name: '先不更新' }).click()
     await pushPrompt.waitFor()
+    return page
+  },
+
+  /** The connection is not back yet at the moment of return, as iOS often does. */
+  async blip(world, browser) {
+    const page = await returnToTrouble(world, browser, () => { world.down = true })
+    await page.waitForTimeout(1500)
+    check(await staleNote(page).count() === 0, 'a short gap already shows the note')
+    world.down = false
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await checkCaughtUp(world, page)
+    return page
+  },
+
+  /** No `online` event comes: the retry has to find out. */
+  async versionRecovers(world, browser) {
+    const page = await returnToTrouble(world, browser, () => { world.spoil = 'serverError' })
+    await page.waitForTimeout(1000)
+    world.spoil = null
+    await checkCaughtUp(world, page)
+    return page
+  },
+
+  async versionStaysBroken(world, browser) {
+    const page = await returnToTrouble(world, browser, () => { world.spoil = 'serverError' })
+    const form = page.getByRole('dialog')
+    await form.getByText('資料可能不是最新').waitFor()
+    check(await page.inputValue('#settle-amount') === '777', 'the typed amount is gone')
+    await shot(page, `${world.name}-form`)
+    // The retries end, the note stays.
+    for (let i = 0; i < 8; i++) { await page.clock.fastForward(MINUTE); await page.waitForTimeout(150) }
+    const asked = world.versionAsked
+    check(asked <= 10, `asked ${asked} times`)
+    await page.clock.fastForward(10 * MINUTE)
+    await settle(page)
+    check(world.versionAsked === asked, 'keeps asking for ever')
+    await form.getByRole('button', { name: '再試一次' }).click()
+    await settle(page)
+    check(world.versionAsked === asked + 1, '再試一次 did not ask')
+    await checkUntouched(world, page, 'while the version stays broken')
+    // With the form closed the note moves to the page, clear of its last button.
+    await form.getByRole('button', { name: '取消' }).click()
+    const note = page.getByRole('region', { name: '資料狀態' })
+    await note.waitFor()
+    await settle(page)
+    await shot(page, `${world.name}-page`)
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    const [content, box] = [await page.locator('main').boundingBox(), await note.boundingBox()]
+    check(content.y + content.height <= box.y, 'the note covers the end of the page')
+    await openPaymentForm(page)
+    world.spoil = null
+    await form.getByRole('button', { name: '再試一次' }).click()
+    await checkCaughtUp(world, page)
+    return page
+  },
+
+  /** A new version turns up while the page still waits: one notice, the offer. */
+  async staleThenNew(world, browser) {
+    const page = await open(world, browser, TRIP, { askPush: true })
+    const pushPrompt = page.getByText('開啟通知')
+    await page.clock.fastForward(5000)
+    await pushPrompt.waitFor()
+    world.spoil = 'serverError'
+    await comeBack(page)
+    await staleNote(page).waitFor()
+    check(!await pushPrompt.isVisible(), 'two prompts on top of each other')
+    world.spoil = null
+    world.deploy('b')
+    await page.getByRole('button', { name: '再試一次' }).click()
+    await notice(page).waitFor()
+    check(await staleNote(page).count() === 0, 'the note is still there next to the offer')
+    check(!await pushPrompt.isVisible(), 'two prompts on top of each other')
+    await checkUntouched(world, page, 'when the new version turned up')
+    return page
+  },
+
+  /** A failed undo owes the page behind it a refresh too. */
+  async unbindRecovers(world, browser) {
+    world.bindings = [{ user_id: 'friend', offline_name: '小美', merged: true, can_undo: true }]
+    const page = await open(world, browser, TRIP)
+    await page.getByRole('button', { name: '張小美（綁定自「小美」）' }).click()
+    await page.getByRole('button', { name: '復原合併' }).click()
+    world.lunchTitle = '別人改過的'
+    world.spoil = 'serverError'
+    await page.getByRole('button', { name: '把「小美」分開' }).click()
+    await page.getByRole('dialog').getByRole('alert').waitFor()
+    await settle(page)
+    world.spoil = null
+    await page.getByText('別人改過的').first().waitFor({ state: 'attached' })
+    check(await page.getByRole('dialog').getByRole('alert').count() === 1, 'the message is gone')
+    await checkUntouched(world, page, 'after a failed undo')
+    return page
+  },
+
+  async mergeRecovers(world, browser) {
+    const page = await open(world, browser, TRIP)
+    await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
+    await page.getByRole('button', { name: '這位已經用自己的帳號加入了' }).click()
+    await page.getByRole('radio', { name: '張小美' }).check()
+    world.lunchTitle = '別人改過的'
+    world.spoil = 'serverError'
+    await page.getByRole('button', { name: '下一步，看金額怎麼變' }).click()
+    await page.getByRole('dialog').getByRole('alert').waitFor()
+    await settle(page)
+    world.spoil = null
+    await page.getByText('別人改過的').first().waitFor({ state: 'attached' })
+    check(await page.getByRole('dialog').getByRole('alert').count() === 1, 'the merge dialog is gone')
+    await checkUntouched(world, page, 'after a failed merge')
+    return page
+  },
+
+  /** Setting a manager failed: the page behind may be old, the message must stay. */
+  async managerFails(world, browser) {
+    const page = await open(world, browser, TRIP)
+    await page.getByRole('button', { name: '＋ 成員' }).click()
+    await page.getByRole('menuitem', { name: /設定管理者/ }).click()
+    world.deploy('b')
+    await page.getByRole('dialog').getByText('一般成員').first().click()
+    await page.getByRole('dialog').getByRole('alert').waitFor()
+    await checkUntouched(world, page, 'when a manager could not be set')
+    check(await page.getByRole('dialog').getByRole('alert').count() === 1, 'the message is gone')
     return page
   },
 

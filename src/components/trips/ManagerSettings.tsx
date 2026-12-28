@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { setTripManagerAction } from '@/lib/actions/members'
+import { refreshInPlace } from '@/lib/utils/refresh'
 import { MemberSheet, primaryClass, SheetAlert } from './MemberSheet'
 
 type Props = {
@@ -28,7 +29,11 @@ export function ManagerSettings({ tripId, members, onClose }: Props) {
         .catch(() => ({ error: '不確定有沒有設定成功。請檢查網路，再看一次開關。' }))
       // Wrapped again after the await: the switch moves with the refreshed page.
       startTransition(() => {
-        if ('error' in res) setError(res.error)
+        if ('error' in res) {
+          setError(res.error)
+          void refreshInPlace(() => router.refresh())
+          return
+        }
         router.refresh()
       })
     })

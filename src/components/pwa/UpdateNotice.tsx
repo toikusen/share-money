@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { usePathname } from 'next/navigation'
 import { X } from 'lucide-react'
 import { APP_VERSION, appUpdate } from '@/lib/app-update'
+import { pageRefresh } from '@/lib/utils/refresh'
+import { StaleText, useStale } from './StaleNote'
 
 const CHECK_WHILE_OPEN_MS = 30 * 60_000
 
@@ -13,6 +15,8 @@ const CHECK_WHILE_OPEN_MS = 30 * 60_000
  * or stays open for long. Only the button reloads, and it stays out of the way
  * while something is half filled in: here for fields on the page itself, in
  * globals.css for dialogs.
+ *
+ * The same place says when the data may be out of date. The offer goes first.
  */
 export function UpdateNotice() {
   const available = useSyncExternalStore(appUpdate.subscribe, appUpdate.isOffered, () => false)
@@ -21,14 +25,21 @@ export function UpdateNotice() {
   const edited = useRef(new Set<Element>())
   const [editingOn, setEditingOn] = useState<string | null>(null)
   const offered = available && editingOn !== pathname
+  const stale = useStale() && !offered
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+
+  useEffect(() => pageRefresh.watch(), [])
+  // Going to another page worked, so an owed refresh may work now too.
+  useEffect(() => { void pageRefresh.retry() }, [pathname])
 
   useEffect(() => {
     if (APP_VERSION === null) return
 
     const look = () => {
-      if (document.visibilityState === 'visible') appUpdate.checkIfDue()
+      if (document.visibilityState !== 'visible') return
+      appUpdate.checkIfDue()
+      void pageRefresh.retry()
     }
     const comeBack = () => {
       if (document.visibilityState !== 'visible') return
@@ -81,26 +92,30 @@ export function UpdateNotice() {
   }
 
   return (
-    <div data-app-update={offered || undefined}>
-      <p role="status" className="sr-only">{offered && '有新版本'}</p>
-      {offered && (
+    <div data-app-update={offered || stale || undefined}>
+      <p role="status" className="sr-only">{offered ? '有新版本' : stale && '資料可能不是最新'}</p>
+      {(offered || stale) && (
         <>
-          {/* Room to scroll the end of the page clear of the offer */}
+          {/* Room to scroll the end of the page clear of the notice */}
           <div aria-hidden="true" className="h-[calc(5rem+env(safe-area-inset-bottom))]" />
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-            <section aria-label="版本更新" className="anim-rise pointer-events-auto mx-auto flex max-w-lg items-center gap-1 rounded-2xl bg-white py-2.5 pl-4 pr-1.5 shadow-card-hover">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-ink">有新版本</p>
-                {failed && <p role="alert" className="mt-0.5 text-xs text-ink-4">現在連不上，請稍後再試</p>}
-              </div>
-              <button type="button" onClick={update} disabled={busy}
-                className="min-h-11 shrink-0 rounded-lg bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
-                {busy ? '更新中…' : '更新'}
-              </button>
-              <button type="button" onClick={appUpdate.dismiss} aria-label="先不更新"
-                className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-4 transition-colors hover:bg-fill">
-                <X size={18} aria-hidden="true" />
-              </button>
+            <section aria-label={offered ? '版本更新' : '資料狀態'} className="anim-rise pointer-events-auto mx-auto flex max-w-lg items-center gap-1 rounded-2xl bg-white py-2.5 pl-4 pr-1.5 shadow-card-hover">
+              {offered ? (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-ink">有新版本</p>
+                    {failed && <p role="alert" className="mt-0.5 text-xs text-ink-4">現在連不上，請稍後再試</p>}
+                  </div>
+                  <button type="button" onClick={update} disabled={busy}
+                    className="min-h-11 shrink-0 rounded-lg bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
+                    {busy ? '更新中…' : '更新'}
+                  </button>
+                  <button type="button" onClick={appUpdate.dismiss} aria-label="先不更新"
+                    className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-4 transition-colors hover:bg-fill">
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </>
+              ) : <StaleText />}
             </section>
           </div>
         </>
