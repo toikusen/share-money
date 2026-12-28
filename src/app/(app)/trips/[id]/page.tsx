@@ -16,7 +16,7 @@ import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
 
-type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id: string | null }
+type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id: string | null; deleted_at: string | null }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -35,7 +35,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     supabase.from('trips').select('*').eq('id', id).single(),
     supabase
       .from('trip_members')
-      .select('user_id, profiles(id, display_name, avatar_url, created_at, offline_trip_id)')
+      .select('user_id, profiles(id, display_name, avatar_url, created_at, offline_trip_id, deleted_at)')
       .eq('trip_id', id)
       // Fixed order: the first one pays the odd cents of a new equal split.
       .order('joined_at')
@@ -178,7 +178,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       )}
 
       {/* 成員 + 邀請 / 新增臨時成員 */}
-      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} isOwner={canDeleteTrip} bindings={bindings ?? []} />
+      <TripMembers tripId={id} members={members} currentUserId={user!.id} exchangeRate={trip.exchange_rate} inviteUrl={inviteUrl} isOwner={canDeleteTrip} bindings={bindings ?? []} />
 
       {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
           有費用後幣別鎖定，只改匯率。 */}

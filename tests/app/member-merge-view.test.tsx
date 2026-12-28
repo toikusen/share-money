@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }) }))
+vi.mock('@/lib/actions/members', () => ({}))
+
+import { MergeReview } from '@/components/trips/MergeMember'
+import { BoundMember, UndoSummary } from '@/components/trips/BoundMember'
+import type { MergePreview } from '@/lib/utils/member-merge'
+
+const text = (node: React.ReactNode) => renderToStaticMarkup(node)
+  .replace(/<span aria-hidden="true"[^>]*><span[^>]*>.<\/span><\/span>/gu, '').replace(/<[^>]+>/g, '').replace(/\s+/g, '')
+const share = (user_id: string, before: number, resplit: number, add: number) => ({ user_id, before, resplit, add })
+const base: MergePreview = {
+  version: 'v', choices: { e1: 'resplit' }, settlements: [], expense_count: 1,
+  expenses: [{
+    expense_id: 'e1', title: '晚餐', amount: 300, currency: 'TWD', paid_by: 'me', paid_at: '2026-07-01T04:00:00Z', counted: true, is_equal: true,
+    shares: [share('me', 100, 150, 100), share('dad', 100, 0, 0), share('wang', 100, 150, 200)],
+  }],
+  nets: [{ user_id: 'me', currency: 'TWD', before: 200, after: 150 }, { user_id: 'dad', currency: 'TWD', before: -100, after: 0 }, { user_id: 'wang', currency: 'TWD', before: -100, after: -150 }],
+}
+const view = (patch: Partial<MergePreview> = {}) => text(
+  <MergeReview preview={{ ...base, ...patch }} state={{ picked: {}, loading: false }} offline={{ id: 'dad', name: '爸爸' }}
+    target={{ id: 'wang', name: '王大明', boundTo: null }} members={[['me', '林小華'], ['dad', '爸爸'], ['wang', '王大明'], ['mei', '張小美']].map(([id, name]) => ({ id, name }))}
+    currentUserId="me" exchangeRate={null} disabled={false} onChoose={() => {}} />)
+
+describe('MergeReview', () => {
+  it('answers who, which records and whose money, in that order', () => {
+    const t = view()
+    const at = ['合併後只剩王大明一個人', '1筆帳把「爸爸」和王大明重複算了兩個人', '1筆：重算成少一個人', '誰的錢會變', '原本要付NT$100→之後要付NT$150', '原本要收NT$200→之後要收NT$150', '其他1人不變'].map(s => t.indexOf(s))
+    expect(at.every(i => i >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(t).toContain('「爸爸」原本要付NT$100，也併進來了')
+    expect(t).not.toContain('淨額')
+  })
+  it('says so when nothing was counted twice and nobody changes', () => {
+    const t = view({ expenses: [], choices: {}, expense_count: 2, nets: [] })
+    expect(t).toContain('沒有重複算的帳')
+    expect(t).toContain('有關的2筆帳')
+    expect(t).toContain('每個人要付、要收的金額都不變')
+  })
+  it('warns about someone who was settled', () => {
+    expect(view({ nets: [{ user_id: 'mei', currency: 'TWD', before: 0, after: -50 }] })).toContain('張小美原本已經結清，合併後會再出現差額')
+    expect(view({ nets: [{ user_id: 'wang', currency: 'TWD', before: 0, after: -50 }] })).toContain('王大明自己原本不用付也不用收，接了「爸爸」的帳以後會有差額')
+    expect(view()).not.toMatch(/注意/)
+  })
+})
+
+describe('BoundMember', () => {
+  const card = (binding: { merged: boolean; can_undo?: boolean }) => text(
+    <BoundMember tripId="t1" member={{ id: 'wang', name: '王大明' }} self={false} onClose={() => {}} binding={{ user_id: 'wang', offline_name: '爸爸', ...binding }} />)
+  it('offers to undo a merge that can be undone', () => {
+    const t = card({ merged: true, can_undo: true })
+    expect(t).toContain('復原合併')
+    expect(t).not.toContain('無法自動解除')
+  })
+  it('explains a merge that cannot be undone, or when that is unknown', () => {
+    for (const t of [card({ merged: true, can_undo: false }), card({ merged: true })]) {
+      expect(t).toContain('這次綁定是合併，無法自動解除')
+      expect(t).not.toContain('復原合併')
+    }
+  })
+  it('still releases a member bound on joining', () => {
+    expect(card({ merged: false, can_undo: true })).toContain('解除綁定')
+  })
+})
+
+describe('UndoSummary', () => {
+  it('lists edited records and counts deleted ones', () => {
+    const t = text(<UndoSummary offlineName="爸爸" who="王大明" result={{ merged: true, restored: 3, changed: [{ expense_id: 'e', title: '車票' }], deleted: 2 }} />)
+    expect(t).toMatch(/3筆帳回到合併前.*這1筆合併後有人改過，所以沒有動.*車票.*2筆已經被刪除/)
+  })
+})

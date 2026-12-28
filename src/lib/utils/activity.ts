@@ -52,12 +52,23 @@ export function formatActivityText(
       return `${actorName} 將「${event.details.old_name}」改名為「${event.details.name}」`
     case 'member.removed_offline':
       return `${actorName} 刪除了臨時成員「${event.details.name}」`
-    case 'member.bound':
-      return event.details.merged
-        ? `${actorName} 合併了「${event.details.offline_name}」的帳目`
-        : `${actorName} 綁定為「${event.details.offline_name}」`
-    case 'member.unbound':
-      return `${actorName} 解除了「${event.details.offline_name}」的綁定`
+    case 'member.bound': {
+      const { offline_name, user_id, merged } = event.details
+      if (!merged) return `${actorName} 綁定為「${offline_name}」`
+      // Before 0030 people merged into themselves; a creator still can.
+      return actorId === undefined || user_id === actorId
+        ? `${actorName} 合併了「${offline_name}」的帳目`
+        : `${actorName} 把「${offline_name}」的帳目合併到 ${nameOf(user_id)}`
+    }
+    case 'member.unbound': {
+      const { offline_name, user_id, merged, changed = [], deleted = 0 } = event.details
+      if (!merged) return `${actorName} 解除了「${offline_name}」的綁定`
+      return [
+        `${actorName} 復原了合併，「${offline_name}」和 ${user_id === actorId ? '自己' : nameOf(user_id)} 分開記帳`,
+        changed.length > 0 && `${changed.length} 筆改過的帳沒有動：${changed.map(c => `『${c.title}』`).join('、')}`,
+        deleted > 0 && `${deleted} 筆已經刪除`,
+      ].filter(Boolean).join('；')
+    }
   }
 }
 
