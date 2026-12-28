@@ -445,8 +445,10 @@ const TESTS = {
     await start.click()
     await page.locator('[role=dialog] button[type=submit]').click()
     await page.getByRole('region').getByText('已經記到了').waitFor()
-    await start.waitFor({ state: 'detached' })
+    // Only on the new page itself: its placeholder has no button either
+    await page.getByText(/等張小美確認收款，.*不用再付/).waitFor()
     await shot(page, 'new-version-settlement')
+    check(await start.count() === 0, 'asked to pay again')
     check(await page.evaluate(() => window.notReloaded !== true), 'the page is still the old one')
     check(trip.rows.filter(r => r.kind === 'settlement').length === 1, 'not one settlement')
   },
