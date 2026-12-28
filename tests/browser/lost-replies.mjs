@@ -58,10 +58,14 @@ function answer(id, table, a, single) {
     case 'rpc/create_expense_with_splits': spend(t, a); return 'new'
     case 'rpc/create_settlement': repay(t, a); return 'new'
     case 'rpc/create_expense_once': return onceOnly(t, a, () => spend(t, a))
-    case 'rpc/create_settlement_once': return onceOnly(t, a, () => repay(t, a))
+    case 'rpc/record_settlement': return { status: onceOnly(t, a, () => repay(t, a)), actor: 'me' }
     case 'rpc/write_request_recorded': return t.ids.has(a.p_request_id)
-    case 'rpc/delete_expense': t.rows = t.rows.filter(r => r.id !== a.p_expense_id); return null
-    case 'rpc/approve_expense': case 'rpc/reject_expense': t.pending = t.pending.filter(r => r.id !== a.p_expense_id); return null
+    case 'rpc/remove_expense': {
+      const before = t.rows.find(r => r.id === a.p_expense_id)
+      t.rows = t.rows.filter(r => r !== before)
+      return before ? { actor: 'me', before: { ...before, trip_id: id } } : null
+    }
+    case 'rpc/confirm_settlement': case 'rpc/reject_expense': t.pending = t.pending.filter(r => r.id !== a.p_expense_id); return null
     case 'rpc/preview_member_merge': return { version: 'v', choices: {}, expenses: [], settlements: [], nets: [], expense_count: 1 }
     case 'rpc/create_trip': return id
     case 'rpc/add_offline_member': return 'new'

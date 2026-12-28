@@ -52,11 +52,13 @@ const seed = () => ({
 
 /** Writes land after a delay, so the in-flight state is observable. */
 const WRITES = {
-  create_settlement_once: (trip, a) =>
-    trip.rows.push(record('settlement', '還款', a.p_from_user, a.p_to_user, a.p_amount, 'pending')),
-  approve_expense: (trip, a) => { trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id) },
+  record_settlement: (trip, a) => {
+    trip.rows.push(record('settlement', '還款', a.p_from_user, a.p_to_user, a.p_amount, 'pending'))
+    return { status: 'created', actor: 'me' }
+  },
+  confirm_settlement: (trip, a) => { trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id) },
   reject_expense: (trip, a) => { trip.pending = trip.pending.filter(r => r.id !== a.p_expense_id) },
-  delete_expense: (trip, a) => { trip.rows = trip.rows.filter(r => r.id !== a.p_expense_id) },
+  remove_expense: (trip, a) => { trip.rows = trip.rows.filter(r => r.id !== a.p_expense_id) },
 }
 
 function answer(req, url, body) {
@@ -82,8 +84,7 @@ function answer(req, url, body) {
       if (!write) return []
       trip.writes++
       if (tripId.includes('fail')) return { failure: true }
-      write(trip, body)
-      return 'created'
+      return write(trip, body) ?? null
     }
   }
 }

@@ -5,6 +5,11 @@ const eq = vi.fn()
 const push = vi.fn()
 const revalidate = vi.fn()
 
+const jobs: Promise<unknown>[] = []
+/** What the action left running in the background is over, too. */
+const finished = async <T>(action: Promise<T>): Promise<T> => { try { return await action } finally { await Promise.all(jobs) } }
+
+vi.mock('next/server', () => ({ after: (job: Promise<unknown>) => { jobs.push(job) } }))
 vi.mock('next/cache', () => ({ revalidatePath: (path: string) => revalidate(path) }))
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
 vi.mock('@/lib/site-url', () => ({ getRequestSiteUrl: vi.fn() }))
@@ -21,7 +26,7 @@ import { mergeOfflineMemberAction, previewMemberMergeAction, setTripManagerActio
 
 const member = (id: string, name: string, offline: string | null = null) =>
   ({ user_id: id, profiles: { display_name: name, offline_trip_id: offline } })
-const merge = () => mergeOfflineMemberAction('t1', 'dad', 'wang', 'v1', { e1: 'add' })
+const merge = () => finished(mergeOfflineMemberAction('t1', 'dad', 'wang', 'v1', { e1: 'add' }))
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -73,18 +78,18 @@ describe('unbindMemberAction', () => {
   it('returns what the undo did and tells the others', async () => {
     const result = { merged: true, restored: 2, changed: [{ expense_id: 'e', title: '晚餐' }], deleted: 1 }
     rpc.mockResolvedValue({ data: result, error: null })
-    expect(await unbindMemberAction('t1', 'wang')).toEqual({ result })
+    expect(await finished(unbindMemberAction('t1', 'wang'))).toEqual({ result })
     expect(push.mock.calls[0][0]).toEqual(['wang', 'mei'])
     expect(push.mock.calls[0][1].title).toBe('成員合併已復原')
   })
   it('stays silent for a member bound on joining, as before', async () => {
     rpc.mockResolvedValue({ data: { merged: false }, error: null })
-    expect(await unbindMemberAction('t1', 'wang')).toEqual({ result: { merged: false } })
+    expect(await finished(unbindMemberAction('t1', 'wang'))).toEqual({ result: { merged: false } })
     expect(push).not.toHaveBeenCalled()
   })
   it('says whom to undo first', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'UNDO_LATER_MERGE_FIRST:媽媽' } })
-    expect(await unbindMemberAction('t1', 'wang')).toMatchObject({ error: expect.stringContaining('「媽媽」') })
+    expect(await finished(unbindMemberAction('t1', 'wang'))).toMatchObject({ error: expect.stringContaining('「媽媽」') })
   })
 })
 

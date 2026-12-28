@@ -6,8 +6,9 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { claimErrorMessage, offlineMemberErrorMessage } from '@/lib/utils/offline-member'
 import { getRequestSiteUrl } from '@/lib/site-url'
+import { inBackground } from '@/lib/background'
 import { sendPushToUsers } from '@/lib/push'
-import { MEMBER_BOUND_TTL, memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
+import { memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
 import { writeError } from '@/lib/utils/rpc-outcome'
 import { mergeError, type MergeChoices, type MergeError, type MergePreview, type UndoResult } from '@/lib/utils/member-merge'
 
@@ -32,7 +33,6 @@ async function notifyMembers(
     await sendPushToUsers(
       pushRecipients(members, actorId, offlineIds),
       payloadFor(name),
-      MEMBER_BOUND_TTL,
     )
   } catch (err) {
     console.error('Failed to notify members of a member change', err)
@@ -77,7 +77,7 @@ export async function joinTripAsAction(inviteToken: string, offlineId: string) {
   }
 
   // already_done = double click or retry: everyone was told the first time.
-  if (!row.already_done) await notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, false, row.trip_id))
+  if (!row.already_done) inBackground(() => notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, false, row.trip_id)))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
@@ -129,7 +129,7 @@ export async function claimOfflineMemberAction(token: string) {
     redirect(`/claim/${encodeURIComponent(token)}?error=${code}`)
   }
 
-  await notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id))
+  inBackground(() => notifyMembers(supabase, row.trip_id, user.id, user.id, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id)))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
@@ -160,7 +160,7 @@ export async function mergeOfflineMemberAction(
   if (error || !result) return reportMergeError('Failed to merge an offline member', error, true)
 
   // already_done = double click or retry: everyone was told the first time.
-  if (!result.already_done) await notifyByCaller(supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId))
+  if (!result.already_done) inBackground(() => notifyByCaller(supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId)))
   revalidateLedger(tripId)
   return { offlineName: result.offline_name }
 }
@@ -175,7 +175,7 @@ export async function unbindMemberAction(tripId: string, userId: string): Promis
   const result = data as UndoResult | null
   if (error || !result) return reportMergeError('Failed to unbind a member', error, true)
 
-  if (result.merged) await notifyByCaller(supabase, tripId, userId, name => memberUndonePayload(name, tripId))
+  if (result.merged) inBackground(() => notifyByCaller(supabase, tripId, userId, name => memberUndonePayload(name, tripId)))
   revalidateLedger(tripId)
   return { result }
 }

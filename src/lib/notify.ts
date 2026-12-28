@@ -1,6 +1,22 @@
 // Pure helpers for push notifications: recipient selection and copy. No I/O.
+import type { Currency } from '@/types/database'
+import { formatAmount } from '@/lib/utils/currency'
+import { isRejected } from '@/lib/utils/expenses'
+import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 
 export type NotificationPayload = { title: string; body: string; url: string }
+
+/** One person's notice; nobody gets two for the same write. */
+export type Notice = { to: string; payload: NotificationPayload }
+
+/** An expense or a repayment as the functions of migration 0034 return it. */
+export type NoticeRecord = LedgerRecord & { trip_id: string; created_by: string }
+
+/** A whole trip, as it was right after a repayment was confirmed (0034). */
+export type NoticeLedger = { name: string; foreign_currency: Currency | null; exchange_rate: number | null; records: LedgerRecord[] }
+
+/** Who is in the trip now; `reachable` = has an account that is not deleted. */
+export type NoticeMembers = Map<string, { name: string; reachable: boolean }>
 
 /**
  * Who to push to: everyone in the splits except the person who recorded it
@@ -32,9 +48,6 @@ export function settlementRecordedPayload(payerName: string, amountText: string)
   return { title: '有還款等你確認', body: `${payerName} 記錄了還款 ${amountText},請確認`, url: '/review' }
 }
 
-/** Seconds the push service keeps it for an offline device: a wrong pick should be noticed. */
-export const MEMBER_BOUND_TTL = 3 * 24 * 60 * 60
-
 /** To the other members: an offline member's records moved to an account (picked on joining, claim link, or merged by the creator or a manager). */
 export function memberBoundPayload(userName: string, offlineName: string, merged: boolean, tripId: string): NotificationPayload {
   return {
@@ -51,4 +64,97 @@ export function memberUndonePayload(userName: string, tripId: string): Notificat
     body: `合併到 ${userName} 的臨時成員已經分開，你要付或要收的金額可能有變`,
     url: `/trips/${tripId}`,
   }
+}
+
+const shareOf = (record: NoticeRecord, userId: string): number =>
+  record.expense_splits.find(s => s.user_id === userId)?.amount ?? 0
+
+/** The payer and everybody with a share; a share of 0 takes no part. */
+const involved = (record: NoticeRecord): string[] =>
+  [record.paid_by, ...record.expense_splits.filter(s => s.amount > 0).map(s => s.user_id)]
+
+/** Each of `userIds` once, without the one who did it, 臨時成員, deleted accounts and anyone not in the trip. */
+const reachable = (userIds: string[], actorId: string, members: NoticeMembers): string[] =>
+  [...new Set(userIds)].filter(id => id !== actorId && members.get(id)?.reachable)
+
+const nameFor = (reader: string, members: NoticeMembers) => (id: string): string =>
+  id === reader ? '你' : members.get(id)?.name ?? '成員'
+
+/**
+ * To whoever paid or shared an expense before it was changed, or does now.
+ * Empty when no money moved: only its name, note or time differ, or nothing.
+ */
+export function expenseChangedNotices(actorId: string, before: NoticeRecord, after: NoticeRecord, members: NoticeMembers): Notice[] {
+  const totalChanged = before.amount !== after.amount || before.currency !== after.currency
+  const payerChanged = before.paid_by !== after.paid_by
+  const everyone = [...involved(before), ...involved(after)]
+  if (!totalChanged && !payerChanged && everyone.every(id => shareOf(before, id) === shareOf(after, id))) return []
+
+  return reachable(everyone, actorId, members).map(to => {
+    const name = nameFor(to, members)
+    const [had, has] = [shareOf(before, to), shareOf(after, to)]
+    const [hadText, hasText] = [formatAmount(had, before.currency), formatAmount(has, after.currency)]
+    const parts = [
+      totalChanged && `總額從 ${formatAmount(before.amount, before.currency)} 改成 ${formatAmount(after.amount, after.currency)}`,
+      payerChanged && `付款人從 ${name(before.paid_by)} 改成 ${name(after.paid_by)}`,
+      had > 0 && has === 0 && `你不用再分攤這筆（原本 ${hadText}）`,
+      had === 0 && has > 0 && `你被加進這筆，要分攤 ${hasText}`,
+      had > 0 && has > 0 && hadText !== hasText && `你的分攤從 ${hadText} 改成 ${hasText}`,
+    ].filter(Boolean)
+    const renamed = before.title === after.title ? '' : `（現在叫「${after.title}」）`
+    return {
+      to,
+      payload: {
+        title: '費用有更動',
+        body: `${name(actorId)} 改了「${before.title}」${renamed}：${parts.join('，') || '其他人的分攤有調整'}`,
+        url: `/trips/${after.trip_id}`,
+      },
+    }
+  })
+}
+
+/**
+ * To whoever paid or shared a deleted expense, or is a side of a deleted
+ * repayment. Empty for a refused one: it never counted.
+ */
+export function recordDeletedNotices(actorId: string, record: NoticeRecord, members: NoticeMembers): Notice[] {
+  if (isRejected(record.expense_splits)) return []
+  const amount = formatAmount(record.amount, record.currency)
+  const url = `/trips/${record.trip_id}`
+
+  return reachable(involved(record), actorId, members).map(to => {
+    const name = nameFor(to, members)
+    if (record.kind === 'settlement') {
+      const [receiver] = record.expense_splits
+      const effect = receiver?.approval_status === 'pending' ? '不用再確認' : '已不計入結算'
+      return { to, payload: { title: '還款紀錄已刪除', body: `${name(actorId)} 刪除了 ${name(record.paid_by)} 還給 ${name(receiver?.user_id)} 的還款 ${amount}，${effect}`, url } }
+    }
+    const share = shareOf(record, to)
+    const mine = share > 0 ? `。你原本分攤 ${formatAmount(share, record.currency)}` : ''
+    return { to, payload: { title: '費用已刪除', body: `${name(actorId)} 刪除了「${record.title}」${amount}，已不計入結算${mine}`, url } }
+  })
+}
+
+/**
+ * To every other account in the trip when `record`, a repayment that just
+ * counted, left nothing to pay and nothing waiting; null when something is left.
+ * Whoever recorded it reads here that it was confirmed, instead of in a notice
+ * of its own.
+ */
+export function allSettledNotices(actorId: string, record: NoticeRecord, ledger: NoticeLedger, members: NoticeMembers): Notice[] | null {
+  const { status } = buildSettlementView({
+    records: ledger.records, memberIds: [...members.keys()], meId: actorId,
+    foreignCurrency: ledger.foreign_currency, exchangeRate: ledger.exchange_rate,
+  })
+  if (status !== 'allSettled') return null
+
+  const settled = `「${ledger.name}」沒有未付或待確認的款項了`
+  return reachable([...members.keys()], actorId, members).map(to => ({
+    to,
+    payload: {
+      title: '全部結清',
+      body: to === record.created_by ? `對方確認收到還款 ${formatAmount(record.amount, record.currency)}，${settled}` : settled,
+      url: `/trips/${record.trip_id}`,
+    },
+  }))
 }
