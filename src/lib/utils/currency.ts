@@ -1,4 +1,4 @@
-import type { Currency, ForeignCurrency } from '@/types/database'
+import type { Currency, ForeignCurrency, SplitInput } from '@/types/database'
 
 export const CURRENCIES: Record<Currency, { label: string; symbol: string; decimals: number }> = {
   JPY: { label: '日圓', symbol: '¥', decimals: 0 },
@@ -91,6 +91,19 @@ export function splitWithRemainder(
     : Math.abs(customSum - total) < 0.005
 
   return { splits, customSum, remaining, autoCount: autoEntries.length, valid }
+}
+
+/**
+ * splitEqually for named people, returned in the order of `ids`. The remainder
+ * goes to whoever has the largest share in `current` (ties: first in `ids`),
+ * the rule merge_shares uses in SQL, so saving an old equal expense again does
+ * not hand the odd cents to someone else.
+ */
+export function splitEquallyAmong(total: number, currency: Currency, ids: string[], current: SplitInput[] = []): SplitInput[] {
+  const own = (id: string) => current.find(s => s.user_id === id)?.amount ?? 0
+  const first = ids.reduce((best, id) => (own(id) > own(best) ? id : best), ids[0])
+  const [withRemainder, base] = splitEqually(total, ids.length, currency)
+  return ids.map(id => ({ user_id: id, amount: id === first ? withRemainder : base }))
 }
 
 export function splitEqually(total: number, count: number, currency: Currency): number[] {

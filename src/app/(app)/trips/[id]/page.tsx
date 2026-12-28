@@ -36,7 +36,10 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     supabase
       .from('trip_members')
       .select('user_id, profiles(id, display_name, avatar_url, created_at, offline_trip_id)')
-      .eq('trip_id', id),
+      .eq('trip_id', id)
+      // Fixed order: the first one pays the odd cents of a new equal split.
+      .order('joined_at')
+      .order('user_id'),
     supabase
       .from('expenses')
       .select('*, expense_splits(*), payer:profiles!paid_by(id, display_name, avatar_url, created_at)')
