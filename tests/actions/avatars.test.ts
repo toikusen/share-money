@@ -48,7 +48,7 @@ describe('uploadAvatarAction', () => {
   })
   it('does nothing when signed out', async () => {
     session.user = null
-    expect(await uploadAvatarAction(null, form(file(3)))).toEqual({ error: '請先登入' })
+    expect(await uploadAvatarAction(null, form(file(3)))).toEqual({ error: expect.stringContaining('請重新登入') })
     expect(rpc).not.toHaveBeenCalled()
   })
   it('does not claim success, or refresh, when saving fails', async () => {

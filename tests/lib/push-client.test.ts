@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { enablePush } from '@/lib/push-client'
+import { enablePush, leavePush } from '@/lib/push-client'
 import { saveSubscriptionAction } from '@/lib/actions/push'
 
 vi.mock('@/lib/actions/push', () => ({
@@ -61,5 +61,18 @@ describe('enablePush', () => {
     vi.mocked(saveSubscriptionAction).mockResolvedValue({ error: '未登入' })
     expect(await enablePush()).toBe('error')
     expect(unsubscribe).toHaveBeenCalled()
+  })
+})
+
+describe('leavePush', () => {
+  it('gives up when the browser or the server does not answer', async () => {
+    vi.useFakeTimers()
+    stubBrowser()
+    Object.assign(navigator.serviceWorker, { getRegistration: () => new Promise(() => {}) })
+    const left = vi.fn()
+    void leavePush().then(left)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(left).toHaveBeenCalled()
+    vi.useRealTimers()
   })
 })

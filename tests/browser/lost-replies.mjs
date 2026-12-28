@@ -64,6 +64,8 @@ function answer(id, table, a, single) {
     case 'rpc/approve_expense': case 'rpc/reject_expense': t.pending = t.pending.filter(r => r.id !== a.p_expense_id); return null
     case 'rpc/preview_member_merge': return { version: 'v', choices: {}, expenses: [], settlements: [], nets: [], expense_count: 1 }
     case 'rpc/create_trip': return id
+    case 'rpc/add_offline_member': return 'new'
+    case 'payment_accounts': return null
     default: return []
   }
 }
@@ -107,6 +109,8 @@ async function open(browser, where = '') {
     const request = route.request()
     // The page's own data, while the server cannot make it
     if (page.down && request.method() === 'GET' && request.headers().rsc) return route.fulfill({ status: 500, contentType: 'text/plain', body: 'down' })
+    // Another version is being served, or nobody can tell
+    if (page.version && request.url().endsWith('/version')) return page.version === 'unknown' ? route.abort() : route.fulfill({ json: { version: page.version } })
     const fate = request.method() === 'POST' ? page.fates.shift() : null
     return fate ? (FATES[fate] ?? fate)(route) : route.continue()
   })
@@ -114,6 +118,14 @@ async function open(browser, where = '') {
   await page.waitForLoadState('networkidle')
   await page.evaluate(() => { window.notReloaded = true })
   return { page, context, trip: trips.get(id), id }
+}
+/** The next POST is saved at once, but its answer waits for release(). */
+function slow(page) {
+  let arrive, release
+  const arrived = new Promise(resolve => { arrive = resolve })
+  const released = new Promise(resolve => { release = resolve })
+  page.fates.push(async route => { const response = await route.fetch(); arrive(); await released; await route.fulfill({ response }) })
+  return { arrived, release }
 }
 const stayed = async page => check(await page.evaluate(() => window.notReloaded === true), 'the page was reloaded')
 const unsure = page => page.getByRole('alert').filter({ hasText: UNSURE }).waitFor()
@@ -321,8 +333,135 @@ const TESTS = {
     await page.fill('#new-trip-name', '東京')
     if (await page.locator('#new-trip-rate').count()) await page.fill('#new-trip-rate', '0.2')
     page.fates.push('error')
-    await page.getByRole('button', { name: '建立' }).click(); await unsure(page)
+    await page.getByRole('button', { name: '建立' }).click()
+    await page.getByRole('alert').filter({ hasText: '不確定' }).waitFor()
     check(await page.inputValue('#new-trip-name') === '東京', 'the name is gone'); await stayed(page)
+  },
+  async 'the empty note about old amounts takes no room'(browser) {
+    const { page } = await open(browser)
+    await add(page).click()
+    const box = await page.locator('form[role=dialog] [role=status]').boundingBox()
+    check(!box || (box.width <= 1 && box.height <= 1), `an empty note of ${box?.width}×${box?.height}`)
+  },
+  // What closes a form must not close the one opened after it: the wait is over 8 s.
+  async 'later: a second expense stays open'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await fill(page); await page.waitForTimeout(9500)
+    await kept(page); one(trip)
+  },
+  async 'later: after editing and deleting, another expense stays open'(browser) {
+    const { page } = await open(browser)
+    const details = name => page.getByRole('button', { name }).first().click()
+    await fill(page); await send(page).click(); await closed(page)
+    await details(/拉麵/)
+    await page.getByRole('button', { name: '編輯費用' }).click()
+    await page.fill('#ef-amount', '350')
+    await page.getByRole('button', { name: '儲存變更' }).click(); await closed(page)
+    await fill(page); await page.waitForTimeout(9500); await kept(page)
+    await page.getByRole('button', { name: '取消' }).click()
+    await details(/拉麵/)
+    await page.getByRole('button', { name: '刪除費用' }).click()
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await details(/住宿/); await page.waitForTimeout(9500)
+    check(await page.getByRole('dialog').isVisible(), 'the details were closed')
+  },
+  async 'later: a second settlement stays open'(browser) {
+    const { page } = await open(browser, 'balance')
+    const start = page.getByRole('button', { name: '記錄我已付款' })
+    await start.click(); await page.fill('#settle-amount', '500')
+    await page.locator('[role=dialog] button[type=submit]').click()
+    await page.locator('[role=dialog]').waitFor({ state: 'detached' })
+    await start.click(); await page.fill('#settle-amount', '77'); await page.waitForTimeout(9500)
+    check(await page.inputValue('#settle-amount') === '77', 'the input is gone')
+  },
+  async 'closed while sending, changed and sent again: the first answer closes nothing'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page)
+    const first = slow(page)
+    await send(page).click(); await first.arrived
+    await page.getByRole('button', { name: '取消' }).click()
+    await add(page).click(); await kept(page)
+    await page.fill('#ef-amount', '400'); await send(page).click()
+    await page.getByText('這次改的沒有存').waitFor()
+    first.release(); await page.waitForTimeout(2000)
+    check(await page.getByText('這次改的沒有存').isVisible(), 'the message is gone')
+    await kept(page, '400'); one(trip, 300)
+  },
+  async 'closed while sending: the first answer leaves another member form alone'(browser) {
+    const { page } = await open(browser)
+    const start = async name => {
+      await page.getByRole('button', { name: '＋ 成員' }).click()
+      await page.getByRole('menuitem', { name: /新增臨時成員/ }).click()
+      await page.fill('#member-name', name)
+    }
+    await start('阿姨')
+    const first = slow(page)
+    await page.getByRole('button', { name: '新增', exact: true }).click(); await first.arrived
+    await page.getByRole('button', { name: '取消' }).click()
+    await start('叔叔')
+    first.release(); await page.waitForTimeout(2000)
+    check(await page.inputValue('#member-name') === '叔叔', 'the form is gone')
+  },
+  async 'new version: a saved expense shows up, and it says so'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page)
+    page.version = 'other'
+    await send(page).click()
+    await page.getByRole('region').getByText('已經記到了').waitFor()
+    await page.getByText('拉麵').first().waitFor()
+    await shot(page, 'new-version')
+    check(await page.evaluate(() => window.notReloaded !== true), 'the page is still the old one'); one(trip)
+  },
+  async 'new version, put off before, with other input on the page: says so, loads nothing'(browser) {
+    const { page } = await open(browser, '/settings')
+    page.version = 'other'
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.getByRole('button', { name: '先不更新' }).click()
+    await page.fill('#account_number', '12345678')
+    await page.fill('#display_name', '小華')
+    await page.locator('form', { has: page.locator('#display_name') }).getByRole('button', { name: '儲存' }).click()
+    await page.getByRole('region').getByText('已經記到了').waitFor()
+    await shot(page, 'new-version-input')
+    check(await page.inputValue('#account_number') === '12345678', 'the input is gone'); await stayed(page)
+  },
+  async 'new version: the edit that was not saved is still explained'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page)
+    page.fates.push('lost')
+    await send(page).click(); await unsure(page)
+    await page.fill('#ef-amount', '400')
+    page.version = 'other'
+    await send(page).click()
+    await page.getByText('這次改的沒有存').waitFor(); await page.waitForTimeout(1500)
+    await stayed(page); await kept(page, '400'); one(trip, 300)
+  },
+  async 'saved, but the page cannot be brought up to date: says so'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page)
+    page.version = 'unknown'
+    await send(page).click(); await closed(page)
+    await page.getByRole('region').getByText('已經記到了').waitFor()
+    one(trip); await stayed(page)
+  },
+  async 'a new ledger, nobody knows: the way to the list'(browser) {
+    const { page } = await open(browser, '/trips/new')
+    await page.fill('#new-trip-name', '東京')
+    if (await page.locator('#new-trip-rate').count()) await page.fill('#new-trip-rate', '0.2')
+    page.fates.push('lost')
+    await page.getByRole('button', { name: '建立' }).click()
+    await shot(page, 'new-ledger')
+    await page.getByRole('button', { name: '到帳本清單看' }).click()
+    await page.waitForURL(/\/trips$/)
+  },
+  async 'signing out while notifications do not answer'(browser) {
+    const { page } = await open(browser, '/settings')
+    await page.evaluate(() => {
+      window.PushManager ??= function () {}
+      Object.defineProperty(navigator, 'serviceWorker', { value: { getRegistration: () => new Promise(() => {}) }, configurable: true })
+    })
+    await page.getByRole('button', { name: '登出' }).click()
+    await page.waitForURL(/\/login/, { timeout: 12_000 })
   },
   async 'merge fails while the page cannot be loaded: the message stays'(browser) {
     const { page } = await open(browser)

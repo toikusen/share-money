@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { NO_CONNECTION, useShowDone } from '@/lib/use-write'
+import { sendingForm } from '@/lib/unsent'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
 import { isTrouble, write, type Trouble } from '@/lib/write'
 
@@ -23,9 +24,9 @@ export function keep<Values>(key: string, kept: Kept<Values>) {
   try { sessionStorage.setItem(PREFIX + key, raw) } catch { /* as above */ }
 }
 
-/** Only the form with this id: another one may have been started since. */
-export function forget(key: string, id: string) {
-  if (readKept(key)?.id !== id) return
+/** Only what is still the same: the form may have been changed and sent again, or another one started. */
+export function forget(key: string, kept: Kept<unknown>) {
+  if (JSON.stringify(readKept(key)) !== JSON.stringify(kept)) return
   memory.delete(key)
   try { sessionStorage.removeItem(PREFIX + key) } catch { /* as above */ }
 }
@@ -52,7 +53,7 @@ export function useSubmission<Values>(
   const { showDone, showing } = useShowDone()
 
   function settle() {
-    forget(storageKey, id.current)
+    if (kept.current) forget(storageKey, kept.current)
     kept.current = null
   }
 
@@ -67,15 +68,17 @@ export function useSubmission<Values>(
     const sent = before && !edited ? before.sent : values
     kept.current = { id: id.current, sent, mixed: before !== null && (before.mixed || edited) }
     keep(storageKey, kept.current)
+    const notSent = sendingForm()
 
     const reply: object = await send(id.current, sent)
+    if (isTrouble(reply)) notSent()
     if (!isTrouble(reply)) {
       settle()
       await showDone(onDone)
     } else if ('changed' in reply) {
       settle()
       // The recorded one belongs in the list behind the form.
-      await showDone(() => {})
+      await showDone(() => {}, false)
       setTrouble(reply)
     } else if (reply.unsure) {
       setTrouble(reply)
@@ -94,12 +97,12 @@ export function useSubmission<Values>(
   async function refresh(edited: boolean): Promise<Trouble | null> {
     if (!kept.current) return null
     const reply = await write('wasRecorded', id.current)
-    if (!('recorded' in reply)) return { error: NO_CONNECTION, unsure: true }
+    if (!('recorded' in reply)) return { error: 'access' in reply ? reply.error : NO_CONNECTION, unsure: true }
     if (!reply.recorded) return { error: NOT_YET, unsure: true }
     const { mixed } = kept.current
     settle()
     if (!mixed && !edited) { await showDone(onDone); return null }
-    await showDone(() => {})
+    await showDone(() => {}, false)
     return { error: mixed ? RECORDED_ONE : RECORDED_BEFORE_EDIT }
   }
 
@@ -112,7 +115,7 @@ export function useForgetRecorded(storageKey: string) {
     const kept = readKept(storageKey)
     if (!kept) return
     void write('wasRecorded', kept.id).then(reply => {
-      if ('recorded' in reply && reply.recorded) forget(storageKey, kept.id)
+      if ('recorded' in reply && reply.recorded) forget(storageKey, kept)
     })
   }, [storageKey])
 }

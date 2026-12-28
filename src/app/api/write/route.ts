@@ -8,6 +8,8 @@ import {
   removeOfflineMemberAction, renameOfflineMemberAction, setTripManagerAction, unbindMemberAction,
 } from '@/lib/actions/members'
 import { deleteAccountAction, deletePaymentAccountAction, signOutAction, updateDisplayNameAction, upsertPaymentAccountAction } from '@/lib/actions/profile'
+import { createClient } from '@/lib/supabase/server'
+import { NOT_ALLOWED, SIGN_IN } from '@/lib/utils/access'
 import { createTripAction, deleteTripAction, updateExchangeRateAction, updateTripCurrencyAction, updateTripInfoAction } from '@/lib/actions/trips'
 
 /** Everything the pages may write. Each one checks for itself who is asking. */
@@ -42,6 +44,32 @@ const WRITES = {
 }
 export type Writes = typeof WRITES
 
+/** The largest thing sent is a photo of 100 KB (AVATAR_MAX_BYTES). */
+const MAX_BYTES = 256 * 1024
+
+/** The body, or null as soon as it turns out larger, whatever content-length says. */
+async function readUpTo(request: Request, limit: number): Promise<Blob | null> {
+  if (Number(request.headers.get('content-length')) > limit) return null
+  const reader = request.body?.getReader()
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  let size = 0
+  for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+    size += part.value.byteLength
+    if (size > limit) { void reader?.cancel().catch(() => {}); return null }
+    parts.push(part.value)
+  }
+  return new Blob(parts)
+}
+
+/** The database says the same to somebody signed out and to somebody without the right. */
+async function explainDenied(result: unknown): Promise<unknown> {
+  if (typeof result !== 'object' || result === null || !('access' in result) || result.access !== 'denied') return result
+  const { data: { user }, error } = await (await createClient()).auth.getUser()
+  // Asking may fail too: only a clear answer means signed out.
+  const signedOut = !user && error?.name !== 'AuthRetryableFetchError'
+  return { ...result, error: signedOut ? SIGN_IN : NOT_ALLOWED, access: signedOut ? 'login' : 'denied' }
+}
+
 /**
  * One fixed address for every write (see lib/write.ts), instead of server
  * actions: those wait in line behind each other in the browser, cannot be given
@@ -52,11 +80,13 @@ export async function POST(request: Request): Promise<Response> {
   const site = request.headers.get('sec-fetch-site')
   if (request.headers.get('x-write') !== '1' || (site && site !== 'same-origin')) return new Response(null, { status: 403 })
 
-  const form = await request.formData()
+  const body = await readUpTo(request, MAX_BYTES)
+  if (!body) return new Response(null, { status: 413 })
+  const form = await new Response(body, { headers: { 'content-type': request.headers.get('content-type') ?? '' } }).formData()
   const name = String(form.get('$name'))
   if (!Object.hasOwn(WRITES, name)) return new Response(null, { status: 404 })
   const args: unknown[] = JSON.parse(String(form.get('$args')))
   if (form.has('$form')) args.push(form)
   const write = WRITES[name as keyof Writes] as (...args: unknown[]) => Promise<unknown>
-  return Response.json({ result: await write(...args) }, { headers: { 'cache-control': 'no-store' } })
+  return Response.json({ result: await explainDenied(await write(...args)) }, { headers: { 'cache-control': 'no-store' } })
 }

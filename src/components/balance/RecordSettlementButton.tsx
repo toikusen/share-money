@@ -86,7 +86,7 @@ export function RecordSettlementButton({ className, ...props }: Props) {
       onClose={() => setOpen(false)}
       onStartOver={() => {
         const kept = readKept(storageKey)
-        if (kept) forget(storageKey, kept.id)
+        if (kept) forget(storageKey, kept)
         setRound(r => r + 1)
       }}
     />

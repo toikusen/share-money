@@ -108,9 +108,16 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
     setDialog(next)
   }
 
-  const run = (action: () => Promise<object>) => void send(action, () => setDialog(null))
+  /** An answer only concerns the dialog it was asked from, which may be closed by then. */
+  const [askedFrom, setAskedFrom] = useState<Dialog>(null)
+  const run = (action: () => Promise<object>) => {
+    const mine = dialog
+    setAskedFrom(mine)
+    void send(action, () => setDialog(current => current === mine ? null : current))
+  }
 
   function issueClaim(offlineId: string) {
+    setAskedFrom(dialog)
     void send(() => write('createMemberClaim', offlineId), async ({ url }) => {
       const copied = await navigator.clipboard.writeText(url).then(() => true, () => false)
       setClaim({ url, copied })
@@ -313,7 +320,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
               />
             </div>
 
-            <TroubleNote trouble={trouble} onChange={setTrouble} />
+            <TroubleNote trouble={askedFrom === dialog ? trouble : null} onChange={setTrouble} />
 
             <button
               type="submit"
@@ -344,7 +351,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
                 >
                   {claim ? '重新產生專屬綁定連結' : '產生專屬綁定連結'}
                 </button>
-                {claim ? (
+                {claim && askedFrom === dialog ? (
                   <div className="text-xs text-ink-3 bg-fill rounded-xl px-3.5 py-2.5 flex flex-col gap-1">
                     <span className="font-medium text-ink-2">{claim.copied ? '✓ 已複製，傳給本人或幫他操作的家人' : '請手動複製這條連結'}</span>
                     <input readOnly value={claim.url} aria-label="專屬綁定連結" onFocus={e => e.currentTarget.select()}

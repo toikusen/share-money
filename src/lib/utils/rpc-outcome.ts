@@ -1,3 +1,5 @@
+import { accessError, type AccessError } from '@/lib/utils/access'
+
 type DbError = { message: string; code?: string }
 
 /**
@@ -10,7 +12,9 @@ export function isRefusal({ code = '' }: { code?: string }): boolean {
 }
 
 /** The answer for a failed write: `text` when it was refused, otherwise nobody knows. */
-export function writeError(error: DbError, text: string): { error: string; unsure?: true } {
+export function writeError(error: DbError, text: string): { error: string; unsure?: true } | AccessError {
+  const access = accessError(error)
+  if (access) return access
   if (isRefusal(error)) return { error: text }
   console.error('Unknown outcome of a write', error.code, error.message)
   return { error: UNSURE, unsure: true }
