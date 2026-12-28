@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { breakdownTerms, buildSettlementView, type LedgerRecord, type SettlementView } from '@/lib/utils/settlement-view'
+import { buildSettlementView, flowGroups, paidAheadTWD, repaymentTerms, type LedgerRecord, type SettlementView } from '@/lib/utils/settlement-view'
 import { calculateNetBalances } from '@/lib/utils/balance'
 import { countsTowardBalance } from '@/lib/utils/expenses'
 import { convertToTWD, splitEqually } from '@/lib/utils/currency'
@@ -83,8 +83,10 @@ function expectConsistent(records: LedgerRecord[], v: SettlementView, rate = 1, 
     expect(cents(b.netTWD)).toBe(cents(existing.get(b.userId) ?? 0) + 0)
     expect(cents(b.netTWD)).toBe(cents(b.paidTWD) - cents(b.shareTWD) + cents(b.sentTWD) - cents(b.receivedTWD))
     // The lines on screen really do subtract down to the result
-    const shown = breakdownTerms(b).reduce((sum, t) => sum + (t.sign === '−' ? -1 : 1) * cents(t.amountTWD), 0)
-    expect(shown).toBe(Math.abs(cents(b.netTWD)))
+    const terms = repaymentTerms(b)
+    const shown = terms.slice(0, -1).reduce((sum, t) => sum + (t.sign === '−' ? -1 : 1) * cents(t.amountTWD), 0)
+    expect(Math.abs(shown)).toBe(cents(terms.at(-1)!.amountTWD))
+    expect(cents(terms.at(-1)!.amountTWD)).toBe(Math.abs(cents(b.netTWD)))
     // Listed expenses add up to 該分攤的費用
     expect(b.shares.reduce((sum, s) => sum + cents(s.shareTWD), 0)).toBe(cents(b.shareTWD))
     // Net = this person's transfers; only a conversion tail may be left over
@@ -194,9 +196,7 @@ describe('settlement view: who gives whom', () => {
   it('someone who never paid anything starts from their share', () => {
     const records = [spend('me', { me: 300, mei: 300 })]
     const v = view(records)
-    expect(breakdownTerms(of(v, 'mei')).map(t => [t.sign, t.kind, t.amountTWD])).toEqual([
-      ['', 'share', 300], ['−', 'paid', 0],
-    ])
+    expect(paidAheadTWD(of(v, 'mei'))).toBe(-300)
     // A member with no records at all is still listed, at zero
     expect(of(v, 'ming')).toMatchObject({ paidTWD: 0, shareTWD: 0, netTWD: 0 })
     expectConsistent(records, v)
@@ -248,15 +248,39 @@ describe('settlement view: details', () => {
     expect(view([], 'fen').breakdowns.map(b => b.userId)).toEqual(['fen', 'me', 'mei', 'ming'])
   })
 
-  it('starts the subtraction from the larger side', () => {
-    const v = view([spend('me', { me: 100, mei: 300 }), repay('mei', 'me', 50)])
-    expect(breakdownTerms(of(v, 'me')).map(t => `${t.sign}${t.kind}`)).toEqual(['paid', '−share', '−received'])
-    expect(breakdownTerms(of(v, 'mei')).map(t => `${t.sign}${t.kind}`)).toEqual(['share', '−paid', '−sent'])
+  const math = (v: SettlementView, id: string) => repaymentTerms(of(v, id)).map(t => `${t.sign}${t.label} ${t.amountTWD}`).join(' ')
+
+  it('原本少付 − 已還 ＝ 還要付, and the same from the other side', () => {
+    const v = view([spend('mei', { me: 2000 }), repay('me', 'mei', 800)])
+    expect(math(v, 'me')).toBe('原本少付 2000 −已還 800 ＝還要付 1200')
+    expect(math(v, 'mei')).toBe('原本多付 2000 −已收到還款 800 ＝還能收回 1200')
   })
 
-  it('never starts from zero when money came from a repayment', () => {
-    const v = view([spend('mei', { me: 100, mei: 0 }), repay('me', 'mei', 200)])
-    expect(breakdownTerms(of(v, 'me')).map(t => `${t.sign}${t.kind}`)).toEqual(['sent', '＋paid', '−share'])
+  it('says so when a repayment was too much, or nothing was owed', () => {
+    const v = view([spend('mei', { me: 100, mei: 0 }), repay('me', 'mei', 250)])
+    expect(math(v, 'me')).toBe('原本少付 100 −已還 250 ＝還能收回 150')
+    expect(math(v, 'mei')).toBe('原本多付 100 −已收到還款 250 ＝還要付 150')
+    expect(math(view([repay('me', 'mei', 50)]), 'me')).toBe('原本打平 0 ＋還給別人 50 ＝還能收回 50')
+    expect(math(view([spend('mei', { me: 100 }), repay('me', 'mei', 100)]), 'me')).toBe('原本少付 100 −已還 100 ＝剛好打平 0')
+  })
+
+  it('groups by receiver, mine first, and never counts pending money as received', () => {
+    const v = view([
+      spend('ming', { fen: 5000 }), spend('mei', { me: 900, guest: 300 }),
+      repay('me', 'mei', 400, { status: 'pending' }), repay('fen', 'ming', 5000, { status: 'pending' }),
+    ], 'me', 1, ['me', 'mei', 'fen', 'ming', 'guest'])
+    expect(flowGroups([...v.others, ...v.mine], 'me').map(g => [g.to, g.rows.map(r => r.from), g.remainingTWD, g.pendingTWD])).toEqual([
+      ['mei', ['me', 'guest'], 800, 400],
+      ['ming', ['fen'], 0, 5000],
+    ])
+  })
+
+  it('an unreadable amount stops the page instead of looking settled', () => {
+    for (const bad of [NaN, null as unknown as number, undefined as unknown as number]) {
+      const row = spend('mei', { me: 100 })
+      expect(() => view([{ ...row, amount: bad }])).toThrow('Unreadable')
+      expect(() => view([{ ...row, expense_splits: [{ ...row.expense_splits[0], amount: bad }] }])).toThrow('Unreadable')
+    }
   })
 
   it('lists each shared expense newest first, with title, date and that person\'s share', () => {

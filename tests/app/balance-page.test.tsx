@@ -71,8 +71,10 @@ describe('balance page', () => {
     const page = await html([spend('mei', { me: 2000 }), spend('fen', { guest: 850 })])
     const t = text(page)
     expect(t).toContain('你要給張小美NT$2,000記錄我已付款')
-    expect(t.indexOf('你要給張小美')).toBeLessThan(t.indexOf('其他人的款項'))
-    expect(t).toMatch(/其他人的款項.*周子晴要給.*王淑芬NT\$850/)
+    expect(t.indexOf('你要給張小美')).toBeLessThan(t.indexOf('全員流向'))
+    expect(t).toMatch(/全員流向.*周子晴（臨時）NT\$850付給王淑芬合計要收NT\$850/)
+    // One list of transfers, not three
+    expect(t).not.toMatch(/其他人的款項|大家要給誰/)
     expect(t).not.toMatch(/最少|筆結清|淡化/)
     expect(page).not.toContain('opacity-55')
   })
@@ -151,18 +153,56 @@ describe('balance page', () => {
     expect(t).not.toContain('等對方登記付款')
   })
 
-  it('hides the overview with one transfer or none, collapses it with more', async () => {
-    const title = '大家要給誰多少錢'
-    expect(text(await html([spend('mei', { me: 80 })]))).not.toContain(title)
+  it('leaves the flow out when my own transfer is all there is, or everything is settled', async () => {
+    for (const rows of [[spend('mei', { me: 80 })], [spend('mei', { me: 80, fen: 10 }), repay('me', 'mei', 80), repay('fen', 'mei', 10)], []]) {
+      expect(text(await html(rows))).not.toContain('全員流向')
+    }
     const page = await html([spend('mei', { me: 80 }), spend('fen', { me: 70 })])
-    expect(text(page)).toContain(title)
-    // Only my own breakdown starts open; every other section starts closed
-    expect(page.match(/<details[^>]* open=""/g)).toHaveLength(1)
+    expect(text(page)).toContain('全員流向4人，還有2筆沒付，周子晴已打平')
+    // Everything else starts closed
+    expect(page).not.toMatch(/<details[^>]* open=""/)
+  })
+
+  it('flow: pending money is apart and not in what is still to come', async () => {
+    const t = text(await html([
+      spend('mei', { me: 2000, fen: 1000 }), spend('mei', { guest: 500 }),
+      repay('me', 'mei', 300), repay('me', 'mei', 700, 'pending'), repay('fen', 'mei', 1000, 'pending'),
+    ]))
+    const flow = t.slice(t.indexOf('全員流向'), t.indexOf('金額怎麼算'))
+    expect(flow).toContain('4人，還有2筆沒付，2筆待確認')
+    expect(flow).toContain('你NT$1,000另有NT$700等張小美確認')
+    expect(flow).toContain('王淑芬NT$1,000等張小美確認')
+    expect(flow).toContain('還要收NT$1,500另有待確認NT$1,700')
+    // The confirmed 300 is only in the calculation
+    expect(t).toContain('已確認的還款你已付給張小美NT$300原本少付NT$2,000−已還NT$300＝還要付NT$1,700')
+  })
+
+  it('differences point left for less, right for more, on one scale', async () => {
+    const page = await html([spend('mei', { me: 2000, fen: 1000, mei: 500 })])
+    const bars = [...page.matchAll(/data-ahead="(-?[\d.]+)"[^>]*><span class="[^"]*(right|left)-1\/2[^"]*" style="width:([\d.]+)%"/g)].map(m => m.slice(1))
+    expect(bars).toEqual([['-2000', 'right', String(2000 / 3000 * 50)], ['3000', 'left', '50'], ['-1000', 'right', String(1000 / 3000 * 50)], ['0', 'left', '0']])
+    expect(text(page)).toContain('你少付NT$2,000先付NT$0分攤NT$2,000')
+  })
+
+  it('someone who left or deleted their account keeps their amounts', async () => {
+    const t = text(await html([spend('gone', { me: 100, fen: 50 })]))
+    expect(t).toContain('你要給未知成員NT$100')
+    expect(t).toContain('付給未知成員合計要收NT$150')
+  })
+
+  it('without a usable rate it warns before any amount', async () => {
+    const rows = [spend('mei', { me: 1000 }, 'approved', 'JPY')]
+    for (const exchange_rate of [0, null as unknown as number]) {
+      const t = text(await html(rows, { foreign_currency: 'JPY', exchange_rate }))
+      expect(t.indexOf('金額不準')).toBeGreaterThan(-1)
+      expect(t.indexOf('金額不準')).toBeLessThan(t.indexOf('NT$1,000'))
+    }
+    expect(text(await html(rows, { foreign_currency: 'JPY', exchange_rate: 0.2 }))).not.toContain('金額不準')
   })
 
   it('cents show the same on the card and in the details', async () => {
     const page = text(await html([spend('mei', { me: 333.33 })]))
-    // card, 該分攤, 還要付, 你要給張小美, the listed expense, and 張小美's own block
+    // card, 少付, 分攤, the listed expense, and 張小美's own block
     expect(page.match(/NT\$333\.33/g)!.length).toBeGreaterThanOrEqual(5)
     expect(page).not.toMatch(/NT\$333(?!\.33)/)
   })

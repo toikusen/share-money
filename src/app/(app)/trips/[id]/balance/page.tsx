@@ -3,9 +3,12 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { loadTripPhotos } from '@/lib/avatars'
 import { approxForeign, usableRate } from '@/lib/utils/currency'
+import { needsRate } from '@/lib/utils/daily-spend'
 import { buildSettlementView, type LedgerRecord, type SettlementRow } from '@/lib/utils/settlement-view'
-import { actionClass, MyTransfer, OtherTransfers, StatusCard, type Person } from '@/components/balance/SettlementCards'
-import { CalculationSection, OverviewSection, PaymentHistorySection } from '@/components/balance/SettlementDetails'
+import { actionClass, MyTransfer, StatusCard, type Person } from '@/components/balance/SettlementCards'
+import { FlowSection } from '@/components/balance/FlowSection'
+import { RateWarning } from '@/components/balance/RateWarning'
+import { CalculationSection, PaymentHistorySection } from '@/components/balance/SettlementDetails'
 import { RecordSettlementButton } from '@/components/balance/RecordSettlementButton'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 
@@ -123,6 +126,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
       </div>
 
       <h1 className="pt-2.5 pb-3 text-[1.45rem] font-bold leading-normal">結算</h1>
+      {needsRate((expenseRecords ?? []) as LedgerRecord[], trip.exchange_rate) && <RateWarning />}
 
       <div className="rounded-2xl border border-edge bg-white px-[18px]">
         {waitFirst && (
@@ -154,21 +158,22 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
         <p className="pt-3.5 text-center text-base text-ink-2 text-pretty">請先自行付款，這裡只做記錄。</p>
       )}
 
-      {view.others.length > 0 && <OtherTransfers rows={view.others} personOf={personOf} />}
+      {/* My own single transfer is all there is to say then, and it is above */}
+      {(view.others.length > 0 || view.mine.length > 1) && (
+        <FlowSection rows={[...view.mine, ...view.others]} everyone={view.breakdowns.map(b => b.userId)} meId={meId} personOf={personOf} />
+      )}
 
       {(view.status !== 'empty' || view.payments.length > 0) && (
-        <div className={view.others.length > 0 ? 'mt-1' : 'mt-6'}>
+        <div className="mt-6">
           <CalculationSection
             breakdowns={view.breakdowns}
+            payments={view.payments}
             totalSpendTWD={view.totalSpendTWD}
             personOf={personOf}
             foreignCurrency={trip.foreign_currency}
             exchangeRate={exchangeRate}
           />
           <PaymentHistorySection payments={view.payments} personOf={personOf} />
-          {view.transfers.length > 1 && (
-            <OverviewSection rows={[...view.mine, ...view.others].filter(r => r.amountTWD > 0)} personOf={personOf} />
-          )}
         </div>
       )}
     </main>

@@ -1,17 +1,13 @@
+import { Amount } from '@/components/Amount'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { CURRENCIES, formatAmount, formatTWD } from '@/lib/utils/currency'
 import { formatExpenseDate } from '@/lib/utils/datetime'
-import { breakdownTerms, type BreakdownTerm, type MemberBreakdown, type PaymentRecord, type SettlementRow } from '@/lib/utils/settlement-view'
+import { paidAheadTWD, repaymentTerms, type MemberBreakdown, type PaymentRecord } from '@/lib/utils/settlement-view'
 import type { Currency } from '@/types/database'
 import type { PersonOf } from './SettlementCards'
 
 const summaryClass =
   'flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-lg font-semibold focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden'
-const num = 'ml-auto min-w-0 wrap-anywhere font-mono font-semibold tabular-nums'
-
-const LABELS: Record<BreakdownTerm['kind'], string> = {
-  paid: '先付的費用', share: '該分攤的費用', sent: '已經還了', received: '已經收到',
-}
 
 function Chevron({ className }: { className: string }) {
   return (
@@ -29,7 +25,7 @@ export function Disclosure({ title, children }: { title: string; children: React
         {title}
         <Chevron className="group-open/section:rotate-180" />
       </summary>
-      {children}
+      <div className="@container">{children}</div>
     </details>
   )
 }
@@ -38,92 +34,128 @@ function Line({ label, amountTWD, className = '' }: { label: React.ReactNode; am
   return (
     <div className={`flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-1 py-[7px] ${className}`}>
       <span className="min-w-0 wrap-anywhere">{label}</span>
-      <span className={num}>{formatTWD(amountTWD)}</span>
+      <Amount className="ml-auto">{formatTWD(amountTWD)}</Amount>
     </div>
   )
 }
 
-const callName = (personOf: PersonOf, id: string) => (personOf(id).self ? '你' : personOf(id).name)
+export const callName = (personOf: PersonOf, id: string) => (personOf(id).self ? '你' : personOf(id).name)
 
-function TransferLine({ row, personOf }: { row: SettlementRow; personOf: PersonOf }) {
+/** How far someone is from even: to the left of the line paid less, to the right paid more. */
+function Difference({ aheadTWD, scaleTWD }: { aheadTWD: number; scaleTWD: number }) {
+  const width = scaleTWD > 0 ? Math.max(aheadTWD === 0 ? 0 : 1, (Math.abs(aheadTWD) / scaleTWD) * 50) : 0
   return (
-    <>
-      <Line label={`${callName(personOf, row.from)} 要給 ${callName(personOf, row.to)}`} amountTWD={row.amountTWD} />
-      {row.pendingTWD > 0 && <p className="-mt-1.5 pb-1.5 text-right text-base text-ink-2">{row.remainingTWD > 0 ? `其中 ${formatTWD(row.pendingTWD)} 待確認` : '已登記付款，待確認'}</p>}
-    </>
+    <div aria-hidden="true" data-ahead={aheadTWD} className="relative my-2 h-3 bg-line">
+      <span
+        className={`absolute inset-y-0 ${aheadTWD < 0 ? 'right-1/2 rounded-l-sm bg-owe' : 'left-1/2 rounded-r-sm bg-gain'}`}
+        style={{ width: `${width}%` }}
+      />
+      <span className="absolute -inset-y-1 left-1/2 w-0.5 -translate-x-1/2 bg-ink" />
+    </div>
   )
 }
 
-function MemberCalc({ member, personOf }: { member: MemberBreakdown; personOf: PersonOf }) {
-  const person = personOf(member.userId)
-  const onlyLeftover = member.rows.length === 0 && member.tailTWD > 0
-  const result = member.netTWD === 0 ? '剛好打平' : onlyLeftover ? '換算的零頭，不用給' : member.netTWD < 0 ? '還要付' : '還能收回'
-
+function RepaymentMath({ member }: { member: MemberBreakdown }) {
   return (
-    <details open={person.self} className="group/person border-t border-edge open:pb-[18px]">
-      <summary className={`${summaryClass} py-[18px] group-open/person:text-xl`}>
+    <div className="my-2 rounded-lg bg-accent/10 px-3.5 py-1.5">
+      {repaymentTerms(member).map(({ sign, label, amountTWD }) => (
+        <Line key={sign + label} label={`${sign && `${sign} `}${label}`} amountTWD={amountTWD}
+          className={sign === '＝' ? 'mt-1 border-t border-accent-soft font-bold' : ''} />
+      ))}
+    </div>
+  )
+}
+
+const repaid = (member: MemberBreakdown) => member.sentTWD > 0 || member.receivedTWD > 0
+
+function MemberCalc({ member, scaleTWD, personOf }: { member: MemberBreakdown; scaleTWD: number; personOf: PersonOf }) {
+  const person = personOf(member.userId)
+  const ahead = paidAheadTWD(member)
+  // Mine is spelled out below, under 已確認的還款
+  const math = repaid(member) && !person.self
+  return (
+    <li className="border-t border-edge pt-3.5 pb-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[1.0625rem] font-semibold">
         <span className="flex min-w-0 items-center gap-[9px]">
           <MemberAvatar {...person} />
           <span className="min-w-0 wrap-anywhere">{callName(personOf, person.id)}</span>
         </span>
-        <Chevron className="group-open/person:rotate-180" />
-      </summary>
-
-      <div className="text-lg">
-        {breakdownTerms(member).map(({ kind, sign, amountTWD }) => {
-          const label = `${sign && `${sign} `}${LABELS[kind]}`
-          if (kind !== 'share' || member.shares.length === 0) return <Line key={kind} label={label} amountTWD={amountTWD} />
-          return (
-            <details key={kind}>
-              <summary className={`${summaryClass} flex-wrap py-2 font-medium! text-accent-deep`}>
-                <span className="underline underline-offset-4">{label}</span>
-                <span className={num}>{formatTWD(amountTWD)}</span>
-              </summary>
-              <ul className="mb-2.5 bg-fill px-3 py-2 text-base">
-                {member.shares.map(s => (
-                  <li key={s.expenseId} className="py-[7px]">
-                    <Line label={s.title} amountTWD={s.shareTWD} className="py-0!" />
-                    <p className="text-ink-2">
-                      {formatExpenseDate(s.paidAt)}
-                      {s.currency !== 'TWD' && `，${formatAmount(s.amount, s.currency)}`}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )
-        })}
-        <Line label={result} amountTWD={member.netTWD} className="mt-2 border-t-2 border-ink-2 py-3.5! font-bold [&>span:last-child]:text-[min(1.38rem,12cqi)]" />
-        {member.rows.length > 0 && (
-          <div className="bg-fill px-2.5 py-2 text-[1.0625rem]">
-            {member.rows.map(row => <TransferLine key={`${row.from}>${row.to}`} row={row} personOf={personOf} />)}
-            {member.tailTWD > 0 && <Line label="換算的零頭，不用給" amountTWD={member.tailTWD} className="text-ink-2" />}
-          </div>
-        )}
+        <span className="ml-auto flex min-w-0 flex-wrap items-baseline justify-end gap-x-1.5">
+          {ahead === 0 ? '剛好打平' : ahead < 0 ? '少付' : '多付'}
+          {ahead !== 0 && <Amount>{formatTWD(ahead)}</Amount>}
+        </span>
       </div>
-    </details>
+      <Difference aheadTWD={ahead} scaleTWD={scaleTWD} />
+      <p className="flex flex-wrap gap-x-4 text-base text-ink-2">
+        <span>先付 <Amount rem={1} className="font-normal!">{formatTWD(member.paidTWD)}</Amount></span>
+        <span>分攤 <Amount rem={1} className="font-normal!">{formatTWD(member.shareTWD)}</Amount></span>
+      </p>
+      {(member.shares.length > 0 || math) && (
+        <details className="group/person">
+          <summary className={`${summaryClass} justify-start! gap-1! text-base! text-accent-deep`}>
+            {math ? '看每筆分攤和還款' : '看每筆分攤'}
+            <span className="sr-only">：{callName(personOf, person.id)}</span>
+            <Chevron className="size-5! group-open/person:rotate-180" />
+          </summary>
+          {math && <RepaymentMath member={member} />}
+          {member.shares.length > 0 && (
+            <ul className="mb-2.5 bg-fill px-3 py-2 text-base">
+              {member.shares.map(s => (
+                <li key={s.expenseId} className="py-[7px]">
+                  <Line label={s.title} amountTWD={s.shareTWD} className="py-0!" />
+                  <p className="text-ink-2 wrap-anywhere">
+                    {formatExpenseDate(s.paidAt)}
+                    {s.currency !== 'TWD' && `，${formatAmount(s.amount, s.currency)}`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      )}
+    </li>
   )
 }
 
-/** 金額怎麼算？ One subtraction per member, mine open. */
-export function CalculationSection({ breakdowns, totalSpendTWD, personOf, foreignCurrency, exchangeRate }: {
+/** 金額怎麼算？ First what everyone spent against their share, then what confirmed repayments made of it. */
+export function CalculationSection({ breakdowns, payments, totalSpendTWD, personOf, foreignCurrency, exchangeRate }: {
   breakdowns: MemberBreakdown[]
+  payments: PaymentRecord[]
   totalSpendTWD: number
   personOf: PersonOf
   foreignCurrency: Currency | null
   exchangeRate: number
 }) {
+  const scaleTWD = Math.max(...breakdowns.map(b => Math.abs(paidAheadTWD(b))))
+  const confirmed = payments.filter(p => p.status === 'approved')
+  const me = breakdowns.find(b => personOf(b.userId).self)
   return (
     <Disclosure title="金額怎麼算？">
-      {foreignCurrency && (
-        <p className="pb-5 text-[1.0625rem] text-ink-2">
-          1 {CURRENCIES[foreignCurrency].label}換 NT${exchangeRate.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}，以下用台幣計算。
-        </p>
-      )}
-      <div className="@container">
-        {breakdowns.map(b => <MemberCalc key={b.userId} member={b} personOf={personOf} />)}
-        <Line label="全帳本消費總額" amountTWD={totalSpendTWD} className="border-t border-edge py-[17px]! text-[1.0625rem] text-ink-2" />
+      <h3 className="text-xl font-bold">先付與分攤</h3>
+      <div className="pt-2 pb-3 text-[1.0625rem] text-ink-2 text-pretty wrap-anywhere">
+        <p>全帳本消費總額 <Amount>{formatTWD(totalSpendTWD)}</Amount>。這裡只看消費，還沒算還款。</p>
+        {foreignCurrency && (
+          <p>1 {CURRENCIES[foreignCurrency].label}換 NT${exchangeRate.toLocaleString('zh-TW', { maximumFractionDigits: 4 })}，以下用台幣計算。</p>
+        )}
       </div>
+      <p aria-hidden="true" className="grid grid-cols-3 pb-1.5 text-[.9375rem] text-ink-2">
+        <span>← 少付</span><span className="text-center">打平</span><span className="text-right">多付 →</span>
+      </p>
+      <ul>
+        {breakdowns.map(b => <MemberCalc key={b.userId} member={b} scaleTWD={scaleTWD} personOf={personOf} />)}
+      </ul>
+      {confirmed.length > 0 && (
+        <section className="border-t border-edge pt-5 pb-4 text-[1.0625rem]">
+          <h3 className="pb-1 text-xl font-bold">已確認的還款</h3>
+          {confirmed.map(p => (
+            <div key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-2.5 py-[7px]">
+              <span className="min-w-0 wrap-anywhere">{callName(personOf, p.from)}已付給{callName(personOf, p.to)}</span>
+              <Amount className="ml-auto">{formatAmount(p.amount, p.currency)}</Amount>
+            </div>
+          ))}
+          {me && repaid(me) && <RepaymentMath member={me} />}
+        </section>
+      )}
     </Disclosure>
   )
 }
@@ -141,42 +173,12 @@ export function PaymentHistorySection({ payments, personOf }: { payments: Paymen
           {payments.map(p => (
             <li key={p.id} className="pb-3 wrap-anywhere">
               {callName(personOf, p.from)} {p.status === 'approved' ? '已還給' : '登記還給'} {callName(personOf, p.to)}{' '}
-              {p.currency === 'TWD' ? formatTWD(p.amount) : formatAmount(p.amount, p.currency)}，{statusOf(p)}。
+              {formatAmount(p.amount, p.currency)}，{statusOf(p)}。
               <span className="block text-base text-ink-2">{formatExpenseDate(p.paidAt)}</span>
             </li>
           ))}
         </ul>
       )}
-    </Disclosure>
-  )
-}
-
-/** 大家要給誰多少錢？ One arrow per transfer, all the same weight. */
-export function OverviewSection({ rows, personOf }: { rows: SettlementRow[]; personOf: PersonOf }) {
-  const face = (id: string) => (
-    <span className="flex min-w-0 max-w-full flex-col items-center gap-2 text-xl font-bold @max-[18rem]:flex-row">
-      <MemberAvatar {...personOf(id)} className="text-lg" />
-      <span className="min-w-0 wrap-anywhere">{callName(personOf, id)}</span>
-    </span>
-  )
-  return (
-    <Disclosure title="大家要給誰多少錢？">
-      <ul className="@container">
-        {rows.map(row => (
-          <li key={`${row.from}>${row.to}`} className="grid grid-cols-[minmax(0,1fr)_32%_minmax(0,1fr)] items-center gap-3 border-t border-edge py-4 text-center @max-[18rem]:flex @max-[18rem]:flex-col @max-[18rem]:gap-1">
-            {face(row.from)}{' '}
-            <span className="text-lg">
-              <span className="block font-semibold text-accent-deep">要給</span>
-              <svg aria-hidden="true" viewBox="0 0 110 14" fill="none" className="my-1 block h-3.5 w-full text-accent @max-[18rem]:hidden">
-                <path d="M0 7H108M100 1L108 7L100 13" stroke="currentColor" strokeWidth="2" />
-              </svg>
-              <span className="whitespace-nowrap font-mono text-[min(1.06rem,5cqi)] font-semibold tabular-nums @max-[18rem]:text-[1.12rem]">{formatTWD(row.amountTWD)}</span>
-              {row.pendingTWD > 0 && <span className="block text-base text-ink-2">{row.remainingTWD > 0 ? '部分待確認' : '待確認'}</span>}
-            </span>{' '}
-            {face(row.to)}
-          </li>
-        ))}
-      </ul>
     </Disclosure>
   )
 }

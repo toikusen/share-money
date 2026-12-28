@@ -60,7 +60,10 @@ export type SettlementView = {
   leftoverText: string | null
 }
 
-export type BreakdownTerm = { kind: 'paid' | 'share' | 'sent' | 'received'; amountTWD: number; sign: '' | '−' | '＋' }
+/** Everybody who pays one person. Money not confirmed yet is never part of `remainingTWD`. */
+export type FlowGroup = { to: string; rows: SettlementRow[]; remainingTWD: number; pendingTWD: number }
+
+export type RepaymentTerm = { sign: '' | '−' | '＋' | '＝'; label: string; amountTWD: number }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 const newestFirst = (a: { paidAt: string }, b: { paidAt: string }) => b.paidAt.localeCompare(a.paidAt)
@@ -83,6 +86,10 @@ export function buildSettlementView({ records: queried, memberIds, meId, foreign
   foreignCurrency: Currency | null
   exchangeRate: number | null
 }): SettlementView {
+  // Compared with NaN every balance looks settled: rather no page than that one
+  if (queried.some(r => ![r.amount, ...r.expense_splits.map(sp => sp.amount)].every(Number.isFinite))) {
+    throw new Error('Unreadable amount in the ledger')
+  }
   const exchangeRate = usableRate(storedRate)
   const limit = leftoverLimit(foreignCurrency, storedRate)
   const records = queried
@@ -205,16 +212,39 @@ function leftoverText({ netTWD, tailTWD, sentTWD, receivedTWD }: MemberBreakdown
   return receivedTWD > sentTWD ? `多收 ${amount}，是換算零頭` : `零頭 ${amount}，不用再付`
 }
 
+/** 全員流向: one group per receiver, mine first, then the largest. */
+export function flowGroups(rows: SettlementRow[], meId: string): FlowGroup[] {
+  const sum = (list: SettlementRow[], key: 'remainingTWD' | 'pendingTWD') => round2(list.reduce((s, r) => s + r[key], 0))
+  const size = (g: FlowGroup) => g.remainingTWD + g.pendingTWD
+  const isMine = (list: SettlementRow[]) => Number(list.some(involves(meId)))
+  return [...new Set(rows.map(r => r.to))]
+    .map(to => {
+      const own = rows.filter(r => r.to === to)
+        .sort((a, b) => Number(b.from === meId) - Number(a.from === meId) || b.remainingTWD - a.remainingTWD || b.pendingTWD - a.pendingTWD)
+      return { to, rows: own, remainingTWD: sum(own, 'remainingTWD'), pendingTWD: sum(own, 'pendingTWD') }
+    })
+    .sort((a, b) => isMine(b.rows) - isMine(a.rows) || size(b) - size(a))
+}
+
+/** What someone paid up front beyond their share (below 0: less than it), before any repayment. */
+export const paidAheadTWD = (b: MemberBreakdown): number => round2(b.paidTWD - b.shareTWD)
+
 /**
- * The subtraction that leads to |net|, written so it runs from the big number
- * down: a creditor starts from what they paid, a debtor from their share.
+ * From that difference to what is left after confirmed repayments, e.g.
+ * 原本少付 2,000 − 已還 800 ＝ 還要付 1,200. Told from the side the person started
+ * on, so an ordinary repayment is always a subtraction.
  */
-export function breakdownTerms(b: MemberBreakdown): BreakdownTerm[] {
-  const out = [{ kind: 'paid' as const, amountTWD: b.paidTWD }, { kind: 'sent' as const, amountTWD: b.sentTWD }]
-  const back = [{ kind: 'share' as const, amountTWD: b.shareTWD }, { kind: 'received' as const, amountTWD: b.receivedTWD }]
-  const [plus, minus] = b.netTWD < 0 ? [back, out] : [out, back]
+export function repaymentTerms(b: MemberBreakdown): RepaymentTerm[] {
+  const ahead = paidAheadTWD(b)
+  const debtor = ahead < 0 || (ahead === 0 && b.netTWD < 0)
+  const onlyLeftover = b.netTWD !== 0 && b.tailTWD > 0 && !b.rows.length
   return [
-    ...plus.sort((x, y) => y.amountTWD - x.amountTWD).map((t, i) => ({ ...t, sign: i === 0 ? '' as const : '＋' as const })),
-    ...minus.map(t => ({ ...t, sign: '−' as const })),
-  ].filter(t => t.amountTWD > 0 || t.kind === 'paid' || t.kind === 'share')
+    { sign: '', label: ahead === 0 ? '原本打平' : debtor ? '原本少付' : '原本多付', amountTWD: Math.abs(ahead) },
+    ...(b.sentTWD > 0 ? [{ sign: debtor ? '−' as const : '＋' as const, label: debtor ? '已還' : '還給別人', amountTWD: b.sentTWD }] : []),
+    ...(b.receivedTWD > 0 ? [{ sign: debtor ? '＋' as const : '−' as const, label: '已收到還款', amountTWD: b.receivedTWD }] : []),
+    {
+      sign: '＝', amountTWD: Math.abs(b.netTWD),
+      label: b.netTWD === 0 ? '剛好打平' : onlyLeftover ? '換算的零頭，不用給' : b.netTWD < 0 ? '還要付' : '還能收回',
+    },
+  ]
 }
