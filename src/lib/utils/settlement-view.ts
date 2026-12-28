@@ -1,6 +1,6 @@
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 import { calculateNetBalances, minimizeTransfers, type Transfer } from './balance'
-import { convertToTWD } from './currency'
+import { convertToTWD, formatTWD, leftoverLimit, usableRate } from './currency'
 import { countsTowardBalance, isRejected } from './expenses'
 
 export type LedgerRecord = {
@@ -10,6 +10,7 @@ export type LedgerRecord = {
   currency: Currency
   paid_by: string
   paid_at: string
+  created_at: string
   kind: ExpenseKind
   expense_splits: { expense_id: string; user_id: string; amount: number; approval_status: ApprovalStatus }[]
 }
@@ -18,8 +19,10 @@ export type LedgerRecord = {
  * One "A gives B" line. `pendingTWD` is recorded but not confirmed by B: it is
  * not deducted from `amountTWD`, only from what A is still asked to pay.
  * `amountTWD` 0 = a pending payment that matches no current transfer.
+ * `overTWD`: how much more is pending than the transfer asks for.
+ * Conversion leftovers (leftoverLimit) count as neither remaining nor over.
  */
-export type SettlementRow = Transfer & { pendingTWD: number; remainingTWD: number }
+export type SettlementRow = Transfer & { pendingTWD: number; remainingTWD: number; overTWD: number }
 
 /** One expense's share for one member; `amount`/`currency` as recorded. */
 export type ShareItem = { expenseId: string; title: string; paidAt: string; shareTWD: number; amount: number; currency: Currency }
@@ -35,7 +38,7 @@ export type MemberBreakdown = {
   netTWD: number
   shares: ShareItem[]
   rows: SettlementRow[]
-  /** Part of the net no transfer covers: rounding left by currency conversion */
+  /** Part of the net no transfer covers: what currency conversion left over */
   tailTWD: number
 }
 
@@ -53,6 +56,8 @@ export type SettlementView = {
   totalSpendTWD: number
   /** Some expense is left out because it was refused before 0028 */
   hasExcludedExpenses: boolean
+  /** My conversion leftover in words, or null when there is none to mention */
+  leftoverText: string | null
 }
 
 export type BreakdownTerm = { kind: 'paid' | 'share' | 'sent' | 'received'; amountTWD: number; sign: '' | '−' | '＋' }
@@ -62,23 +67,40 @@ const newestFirst = (a: { paidAt: string }, b: { paidAt: string }) => b.paidAt.l
 const involves = (userId: string) => (t: Transfer) => t.from === userId || t.to === userId
 
 /**
- * Everything the balance page shows, derived from one list of transfers.
- * Who counts (countsTowardBalance) and who pays whom (minimizeTransfers) are
- * the existing rules; this only arranges their result.
+ * Everything the balance page shows, and whether the ledger page says settled,
+ * derived from one list of transfers. Who counts (countsTowardBalance) and who
+ * pays whom (minimizeTransfers) are decided there; this arranges their result
+ * and leaves out transfers that are only a conversion leftover. Nets stay exact.
  *
- * `records` must keep the query's order: equal balances are paired in that order.
+ * Equal balances are paired in the order of the records and their splits, so
+ * both are sorted here: the pages load them differently but must pair alike.
  */
-export function buildSettlementView({ records, memberIds, meId, exchangeRate }: {
+export function buildSettlementView({ records: queried, memberIds, meId, foreignCurrency, exchangeRate: storedRate }: {
   records: LedgerRecord[]
   memberIds: string[]
   meId: string
-  exchangeRate: number
+  /** null = TWD-only ledger */
+  foreignCurrency: Currency | null
+  exchangeRate: number | null
 }): SettlementView {
+  const exchangeRate = usableRate(storedRate)
+  const limit = leftoverLimit(foreignCurrency, storedRate)
+  const records = queried
+    .map(r => ({ ...r, expense_splits: [...r.expense_splits].sort((a, b) => a.user_id.localeCompare(b.user_id)) }))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
   const twd = (amount: number, currency: Currency) => convertToTWD(amount, currency, exchangeRate)
 
   const counted = records.filter(countsTowardBalance)
   const net = calculateNetBalances(counted, counted.flatMap(r => r.expense_splits), exchangeRate)
-  const transfers = minimizeTransfers(net)
+  const allTransfers = minimizeTransfers(net)
+
+  // Only people who sent or received a confirmed foreign repayment can have a leftover.
+  const repaidInForeign = new Set(counted
+    .filter(r => r.kind === 'settlement' && r.currency !== 'TWD')
+    .flatMap(r => [r.paid_by, ...r.expense_splits.map(s => s.user_id)]))
+  const mayHaveLeftover = (t: Transfer) => repaidInForeign.has(t.from) || repaidInForeign.has(t.to)
+  const isLeftover = (t: Transfer) => t.amountTWD < limit && mayHaveLeftover(t)
+  const transfers = allTransfers.filter(t => !isLeftover(t))
 
   const payments = records
     .filter(r => r.kind === 'settlement' && r.expense_splits.length > 0)
@@ -89,21 +111,35 @@ export function buildSettlementView({ records, memberIds, meId, exchangeRate }: 
     }))
     .sort(newestFirst)
 
-  const pending = new Map<string, Transfer>()
+  const pending = new Map<string, Transfer & { foreign: boolean }>()
   for (const p of payments) {
     if (p.status !== 'pending') continue
     const key = `${p.from}>${p.to}`
-    const sum = (pending.get(key)?.amountTWD ?? 0) + twd(p.amount, p.currency)
-    pending.set(key, { from: p.from, to: p.to, amountTWD: round2(sum) })
+    const earlier = pending.get(key)
+    pending.set(key, {
+      from: p.from, to: p.to,
+      amountTWD: round2((earlier?.amountTWD ?? 0) + twd(p.amount, p.currency)),
+      foreign: earlier?.foreign || p.currency !== 'TWD',
+    })
   }
-  const rows: SettlementRow[] = transfers.map(t => {
+  const rows: SettlementRow[] = allTransfers.flatMap(t => {
     const key = `${t.from}>${t.to}`
-    const pendingTWD = pending.get(key)?.amountTWD ?? 0
+    const sent = pending.get(key)
     pending.delete(key)
-    return { ...t, pendingTWD, remainingTWD: Math.max(0, round2(t.amountTWD - pendingTWD)) }
+    if (!sent) return isLeftover(t) ? [] : [{ ...t, pendingTWD: 0, remainingTWD: t.amountTWD, overTWD: 0 }]
+    // Compared with the whole transfer, even one that is only a leftover by itself
+    const gap = round2(t.amountTWD - sent.amountTWD)
+    const evens = Math.abs(gap) < limit && (sent.foreign || mayHaveLeftover(t))
+    return [{
+      ...t,
+      amountTWD: isLeftover(t) ? 0 : t.amountTWD,
+      pendingTWD: sent.amountTWD,
+      remainingTWD: evens ? 0 : Math.max(0, gap),
+      overTWD: evens ? 0 : Math.max(0, -gap),
+    }]
   })
   for (const { from, to, amountTWD } of pending.values()) {
-    rows.push({ from, to, amountTWD: 0, pendingTWD: amountTWD, remainingTWD: 0 })
+    rows.push({ from, to, amountTWD: 0, pendingTWD: amountTWD, remainingTWD: 0, overTWD: amountTWD })
   }
 
   const breakdownOf = (userId: string): MemberBreakdown => {
@@ -139,17 +175,34 @@ export function buildSettlementView({ records, memberIds, meId, exchangeRate }: 
   const userIds = [...new Set([meId, ...memberIds, ...net.map(n => n.userId)])]
   const spend = counted.filter(r => r.kind === 'expense')
   const mine = rows.filter(involves(meId))
+  const breakdowns = userIds.map(breakdownOf)
+  // While I still have transfers, a stray cent from converting expenses is only in the breakdown
+  const mentionLeftover = mine.length === 0 || allTransfers.some(t => involves(meId)(t) && isLeftover(t))
 
   return {
     status: rows.length > 0 ? (mine.length > 0 ? 'open' : 'meSettled') : spend.length > 0 ? 'allSettled' : 'empty',
     transfers,
     mine,
     others: rows.filter(r => !involves(meId)(r)),
-    breakdowns: userIds.map(breakdownOf),
+    breakdowns,
     payments,
     totalSpendTWD: round2(spend.reduce((s, r) => s + twd(r.amount, r.currency), 0)),
     hasExcludedExpenses: records.some(r => r.kind === 'expense' && isRejected(r.expense_splits)),
+    leftoverText: mentionLeftover ? leftoverText(breakdowns[0], breakdowns.length) : null,
   }
+}
+
+/**
+ * Worded for whoever is reading: the one short of money is told so, not "nothing
+ * to pay". Which repayment left it is only certain between two people who repaid
+ * in one direction; otherwise the text names no direction.
+ */
+function leftoverText({ netTWD, tailTWD, sentTWD, receivedTWD }: MemberBreakdown, people: number): string | null {
+  if (tailTWD <= 0) return null
+  const amount = formatTWD(tailTWD)
+  if (people !== 2 || (sentTWD > 0) === (receivedTWD > 0)) return `剩下 ${amount}，是換算零頭，不用處理`
+  if (netTWD > 0) return `${sentTWD > receivedTWD ? '多付' : '少收'} ${amount}，是換算零頭`
+  return receivedTWD > sentTWD ? `多收 ${amount}，是換算零頭` : `零頭 ${amount}，不用再付`
 }
 
 /**

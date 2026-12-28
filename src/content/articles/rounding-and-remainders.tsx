@@ -118,7 +118,8 @@ export const article: Article = {
       </ul>
       <p>
         ShareMoney 用的是第二種，門檻 0.005 元——半分錢。
-        任何小於半分錢的餘額都不會產生轉帳。細節寫在<Link href="/settlement">結算原理</Link>。
+        任何小於半分錢的餘額都不會產生轉帳。
+        用外幣還款後，換算留下的零頭另有較寬的門檻。細節寫在<Link href="/settlement">結算原理</Link>。
       </p>
 
       <h2>幣別的小數位不一樣，這會咬人</h2>

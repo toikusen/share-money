@@ -30,6 +30,22 @@ export function convertToTWD(amount: number, currency: Currency, rate: number): 
   return Math.round(amount * rate * 100) / 100
 }
 
+/** A missing, zero or unreadable rate counts foreign amounts 1:1, so a debt never converts to nothing. */
+export const usableRate = (rate: number | null): number => (isRate(rate) ? rate : 1)
+
+const isRate = (rate: number | null): rate is number => Number.isFinite(rate) && rate! > 0
+
+/**
+ * In TWD, how much less than this is a leftover of converting a repayment: one
+ * smallest unit of the ledger's foreign currency, at least NT$0.10 because each
+ * record is itself rounded to a cent, and at most NT$1 so a mistyped rate cannot
+ * hide a debt. 0 (nothing is a leftover) without a foreign currency or a usable rate.
+ */
+export function leftoverLimit(currency: Currency | null, rate: number | null): number {
+  if (!currency || currency === 'TWD' || !CURRENCIES[currency] || !isRate(rate)) return 0
+  return Math.min(1, Math.max(0.1, convertToTWD(10 ** -CURRENCIES[currency].decimals, currency, rate)))
+}
+
 export function formatAmount(amount: number, currency: Currency): string {
   const { symbol, decimals } = CURRENCIES[currency]
   const value = decimals === 0

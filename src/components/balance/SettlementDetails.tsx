@@ -56,7 +56,8 @@ function TransferLine({ row, personOf }: { row: SettlementRow; personOf: PersonO
 
 function MemberCalc({ member, personOf }: { member: MemberBreakdown; personOf: PersonOf }) {
   const person = personOf(member.userId)
-  const result = member.netTWD === 0 ? '剛好打平' : member.netTWD < 0 ? '還要付' : '還能收回'
+  const onlyLeftover = member.rows.length === 0 && member.tailTWD > 0
+  const result = member.netTWD === 0 ? '剛好打平' : onlyLeftover ? '換算的零頭，不用給' : member.netTWD < 0 ? '還要付' : '還能收回'
 
   return (
     <details open={person.self} className="group/person border-t border-edge open:pb-[18px]">
@@ -93,7 +94,7 @@ function MemberCalc({ member, personOf }: { member: MemberBreakdown; personOf: P
           )
         })}
         <Line label={result} amountTWD={member.netTWD} className="mt-2 border-t-2 border-ink-2 py-3.5! font-bold [&>span:last-child]:text-[min(1.38rem,12cqi)]" />
-        {(member.rows.length > 0 || member.tailTWD > 0) && (
+        {member.rows.length > 0 && (
           <div className="bg-fill px-2.5 py-2 text-[1.0625rem]">
             {member.rows.map(row => <TransferLine key={`${row.from}>${row.to}`} row={row} personOf={personOf} />)}
             {member.tailTWD > 0 && <Line label="換算的零頭，不用給" amountTWD={member.tailTWD} className="text-ink-2" />}
