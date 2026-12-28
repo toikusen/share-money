@@ -196,3 +196,38 @@ describe('after a write failed', () => {
     unmount()
   })
 })
+
+describe('after saving something', () => {
+  it('is quiet once the page shows it', async () => {
+    const { pageRefresh } = setUp()
+    answer = 'same'
+    expect(await pageRefresh.saved(refresh)).toBe('same')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['fresh', false])
+  })
+
+  it('says so when a new version is out, even if nothing was missed before', async () => {
+    const { pageRefresh } = setUp()
+    answer = 'new'
+    expect(await pageRefresh.saved(refresh)).toBe('new')
+    expect(refresh).not.toHaveBeenCalled()
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['outdated', true])
+  })
+
+  it('says so at once without a connection, and stops when a retry works', async () => {
+    const { pageRefresh } = setUp()
+    await pageRefresh.saved(refresh)
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['stale', true])
+    answer = 'same'
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(pageRefresh.isSavedUnseen()).toBe(false)
+  })
+
+  it('a refresh for another reason does not hide that a new version keeps it from showing', async () => {
+    const { pageRefresh } = setUp()
+    answer = 'new'
+    await Promise.all([pageRefresh.request(refresh), pageRefresh.saved(refresh)])
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['outdated', true])
+  })
+})

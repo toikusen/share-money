@@ -29,6 +29,8 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
   let missed = false
   /** Something just went wrong, so the page itself is asked first too */
   let careful = false
+  /** Something was just saved here and is not on the page yet */
+  let savedUnseen = false
   let state: DataState = 'fresh'
   let watching = false
   let retries = 0
@@ -37,9 +39,10 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
 
   const mayWait = () => watching && document.visibilityState !== 'hidden'
 
-  function setState(next: DataState) {
-    if (state === next) return
+  function setState(next: DataState, unseen = savedUnseen) {
+    if (state === next && savedUnseen === unseen) return
     state = next
+    savedUnseen = unseen
     listeners.forEach(listener => listener())
   }
 
@@ -60,6 +63,7 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
     if (!owed) return result // paid by another check meanwhile
     if (result === 'unknown') {
       missed = true
+      if (savedUnseen && state === 'fresh') setState('stale')
       if (state !== 'outdated' && !retryTimer && mayWait() && retries < RETRY_AFTER_MS.length) {
         retryTimer = setTimeout(() => void pay(), RETRY_AFTER_MS[retries++])
       }
@@ -67,7 +71,7 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
     }
     retries = 0
     stopTimers()
-    if (result === 'new' && (missed || state !== 'fresh')) {
+    if (result === 'new' && (missed || savedUnseen || state !== 'fresh')) {
       setState('outdated')
       return result
     }
@@ -75,7 +79,7 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
     const refresh = owed
     owed = null
     missed = careful = false
-    setState('fresh')
+    setState('fresh', false)
     if (result === 'same') refresh()
     return result
   }
@@ -93,6 +97,15 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
       owed = refresh
       // A retry is on its way and pays for this one too.
       if (!retryTimer) await pay()
+    },
+    /**
+     * After saving something: the page has to show it, or say that it was saved.
+     * `new` = it cannot without being loaded again.
+     */
+    saved(refresh: () => void): Promise<VersionCheck> {
+      owed = refresh
+      setState(state, true)
+      return pay()
     },
     retry,
     /** Retries when the app comes back or reconnects, and rests while it is hidden. */
@@ -117,6 +130,7 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
       }
     },
     getState: () => state,
+    isSavedUnseen: () => savedUnseen,
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

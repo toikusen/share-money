@@ -1,6 +1,7 @@
 // src/lib/actions/expenses.ts
 'use server'
 
+import { accessError, SIGN_IN, type AccessError } from '@/lib/utils/access'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { validateExpenseInput, validateSettlementInput } from '@/lib/utils/expenses'
@@ -45,9 +46,11 @@ function recordedAs(status: unknown, changedText: string): { created: boolean } 
 }
 
 /** Whether my form with this number was recorded; changes nothing. */
-export async function wasRecordedAction(requestId: string): Promise<{ recorded: boolean } | { error: string }> {
+export async function wasRecordedAction(requestId: string): Promise<{ recorded: boolean } | { error: string } | AccessError> {
   const supabase = await createClient()
   const { data, error } = await supabase.rpc('write_request_recorded', { p_request_id: requestId })
+  const access = error && accessError(error)
+  if (access) return access
   return error || typeof data !== 'boolean' ? { error: '現在連不上，請稍後再試。' } : { recorded: data }
 }
 
@@ -71,7 +74,7 @@ export async function createExpenseAction(params: Submission & {
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
   if (user.id !== params.userId) return { error: OTHER_ACCOUNT }
   const { data: status, error } = await supabase.rpc('create_expense_once', {
     p_request_id: params.requestId,
@@ -151,7 +154,7 @@ export async function createSettlementAction(params: Submission & {
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
   if (user.id !== params.userId) return { error: OTHER_ACCOUNT }
   const fromUser = params.fromUser ?? user.id
 

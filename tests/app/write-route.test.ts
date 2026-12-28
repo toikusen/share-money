@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { rpc, sendPush, user } = vi.hoisted(() => ({ rpc: vi.fn(), sendPush: vi.fn(), user: { id: 'me' } }))
+const { rpc, sendPush, getUser } = vi.hoisted(() => ({ rpc: vi.fn(), sendPush: vi.fn(), getUser: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/push', () => ({ sendPushToUsers: sendPush }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     rpc,
-    auth: { getUser: async () => ({ data: { user } }) },
+    auth: { getUser },
     from: () => ({ select: () => ({ in: () => ({ not: async () => ({ data: [] }) }) }) }),
   }),
 }))
@@ -23,7 +23,7 @@ function post(name: string, args: unknown[], headers: Record<string, string> = {
 }
 const result = async (response: Promise<Response>) => (await (await response).json()).result
 
-beforeEach(() => { rpc.mockReset(); sendPush.mockReset() })
+beforeEach(() => { rpc.mockReset(); sendPush.mockReset(); getUser.mockReset().mockResolvedValue({ data: { user: { id: 'me' } }, error: null }) })
 
 describe('POST /api/write', () => {
   it('refuses other sites and unknown names', async () => {
@@ -54,6 +54,52 @@ describe('POST /api/write', () => {
   it('takes a lost connection to the database for no answer', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
     expect(await result(post('deleteExpense', ['e1', 't1']))).toMatchObject({ unsure: true })
+  })
+
+  describe('a body over the limit', () => {
+    const large = (headers: Record<string, string>) => {
+      let read = 0
+      const body = new ReadableStream({ pull(controller) { read += 65_536; controller.enqueue(new Uint8Array(65_536)); if (read > 5_000_000) controller.close() } })
+      const request = new Request('http://localhost/api/write', { method: 'POST', body, duplex: 'half', headers: { 'x-write': '1', 'content-type': 'multipart/form-data; boundary=x', ...headers } } as RequestInit)
+      return { answer: POST(request), read: () => read }
+    }
+    it.each([['announced', { 'content-length': '5000000' }], ['not announced', {}], ['announced wrongly', { 'content-length': '10' }], ['no number', { 'content-length': 'x' }]])('%s: 413, without reading it all', async (_, headers) => {
+      const { answer, read } = large(headers as Record<string, string>)
+      expect((await answer).status).toBe(413)
+      expect(read()).toBeLessThan(600_000)
+    })
+    it('leaves room for the largest photo', async () => {
+      const body = new FormData()
+      body.set('image', new Blob([new Uint8Array(100 * 1024)]), 'avatar.jpg')
+      body.set('$name', 'uploadAvatar'); body.set('$args', '[null]'); body.set('$form', '1')
+      rpc.mockResolvedValue({ error: null })
+      expect(await result(POST(new Request('http://localhost/api/write', { method: 'POST', body, headers: { 'x-write': '1' } })))).toEqual({ success: true })
+    })
+  })
+
+  describe('who is asking', () => {
+    const denied = { data: null, error: { code: '42501', message: 'permission denied for function delete_expense' } }
+    it.each(['PGRST301', 'PGRST303'])('%s: sign in again', async code => {
+      rpc.mockResolvedValue({ data: null, error: { code, message: 'JWT expired' } })
+      expect(await result(post('deleteExpense', ['e1', 't1']))).toMatchObject({ error: expect.stringContaining('請重新登入') })
+      expect(await result(post('mergeOfflineMember', ['t1', 'o1', 'u1', 'v', {}]))).toMatchObject({ error: expect.stringContaining('請重新登入') })
+    })
+    it('42501 of somebody signed out: sign in again', async () => {
+      rpc.mockResolvedValue(denied)
+      getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthSessionMissingError' } })
+      expect(await result(post('deleteExpense', ['e1', 't1']))).toMatchObject({ error: expect.stringContaining('請重新登入') })
+    })
+    it('42501 of somebody signed in: no permission, and nothing in English', async () => {
+      rpc.mockResolvedValue(denied)
+      const { error } = await result(post('deleteExpense', ['e1', 't1']))
+      expect(error).toContain('沒有權限')
+      expect(error).not.toMatch(/登入|[a-z]/)
+    })
+    it('42501 while nobody can tell who it is: does not send them to sign in', async () => {
+      rpc.mockResolvedValue(denied)
+      getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthRetryableFetchError' } })
+      expect((await result(post('deleteExpense', ['e1', 't1']))).error).not.toContain('登入')
+    })
   })
 
   it('writes nothing for a form that somebody else filled in', async () => {

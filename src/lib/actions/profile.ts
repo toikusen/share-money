@@ -1,6 +1,7 @@
 // src/lib/actions/profile.ts
 'use server'
 
+import { SIGN_IN } from '@/lib/utils/access'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { validateDisplayName } from '@/lib/utils/profile'
@@ -11,7 +12,7 @@ import { revalidatePath } from 'next/cache'
 export async function updateDisplayNameAction(formData: FormData) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
 
   const validation = validateDisplayName(formData.get('display_name'))
   if (!validation.ok) return { error: validation.error }
@@ -34,7 +35,7 @@ export async function updateDisplayNameAction(formData: FormData) {
 export async function upsertPaymentAccountAction(formData: FormData) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
 
   const validation = validatePaymentAccount({
     bankCode: formData.get('bank_code'),
@@ -60,7 +61,7 @@ export async function upsertPaymentAccountAction(formData: FormData) {
 export async function deletePaymentAccountAction() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
 
   const { error } = await supabase
     .from('payment_accounts')
@@ -90,7 +91,7 @@ export async function signOutAction() {
 export async function deleteAccountAction() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
 
   const admin = createAdminClient()
 

@@ -47,6 +47,11 @@ describe('write', () => {
     expect(await answer).toEqual({ error: expect.stringContaining('等太久'), unsure: true })
   })
 
+  it('says that something too large was not sent', async () => {
+    send.mockResolvedValue(new Response(null, { status: 413 }))
+    expect(await remove()).toEqual({ error: expect.stringContaining('太大，沒有送出') })
+  })
+
   it('knows that a server without this address did nothing', async () => {
     send.mockResolvedValue(new Response('', { status: 404 }))
     expect(await remove()).toEqual({ error: expect.stringContaining('沒有送出') })

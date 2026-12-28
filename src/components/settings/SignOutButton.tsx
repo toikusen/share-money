@@ -3,7 +3,7 @@
 import { TroubleNote } from '@/components/TroubleNote'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
-import { disablePush } from '@/lib/push-client'
+import { leavePush } from '@/lib/push-client'
 
 export function SignOutButton() {
   const { run, busy: isPending, trouble, setTrouble } = useWrite()
@@ -15,7 +15,7 @@ export function SignOutButton() {
       type="button"
       disabled={isPending}
       onClick={() => void run(async () => {
-        await disablePush().catch(() => {})
+        await leavePush()
         return write('signOut')
       }, () => window.location.assign('/login'), false)}
       className="w-full flex items-center justify-center gap-2 rounded-[10px] bg-fill px-4 py-2 text-sm font-medium text-ink-2 transition-colors hover:bg-owe/10 hover:text-owe disabled:opacity-50"

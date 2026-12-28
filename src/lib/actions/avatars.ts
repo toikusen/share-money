@@ -1,6 +1,7 @@
 // src/lib/actions/avatars.ts
 'use server'
 
+import { SIGN_IN } from '@/lib/utils/access'
 import { createClient } from '@/lib/supabase/server'
 import { AVATAR_MAX_BYTES, avatarErrorMessage } from '@/lib/utils/avatar'
 import { writeError } from '@/lib/utils/rpc-outcome'
@@ -11,7 +12,7 @@ type Result = { success: true } | { error: string; unsure?: true }
 async function setAvatar(memberId: string | null, mode: 'google' | 'text' | 'upload', image?: string): Promise<Result> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
 
   // set_avatar decides who may change whom and what counts as an image.
   const { error } = await supabase.rpc('set_avatar', { p_user_id: memberId ?? user.id, p_mode: mode, p_image: image ?? null })

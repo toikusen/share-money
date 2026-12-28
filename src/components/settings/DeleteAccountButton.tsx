@@ -3,7 +3,7 @@
 import { TroubleNote } from '@/components/TroubleNote'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
-import { disablePush } from '@/lib/push-client'
+import { leavePush } from '@/lib/push-client'
 import { useState } from 'react'
 
 export function DeleteAccountButton() {
@@ -41,7 +41,7 @@ export function DeleteAccountButton() {
           type="button"
           disabled={isPending}
           onClick={() => void run(async () => {
-            await disablePush().catch(() => {})
+            await leavePush()
             return write('deleteAccount')
           }, () => window.location.assign('/login'), false)}
           className="flex-1 rounded-[10px] bg-owe px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-owe/90 disabled:opacity-50"

@@ -12,6 +12,7 @@ export const GIVE_UP_AFTER_MS = 20_000
 
 const NOT_SENT = '現在沒有網路，沒有送出。連上網路後可以再試一次。'
 const TOO_SLOW = `等太久沒有回應，${UNSURE}`
+const TOO_LARGE = '內容太大，沒有送出。請縮短文字，或換一張小一點的照片。'
 const OTHER_VERSION = '網站剛剛更新，沒有送出。請重新整理後再試一次。'
 
 /**
@@ -36,6 +37,7 @@ export async function write<Name extends keyof Writes>(
   try {
     const response = await fetch('/api/write', { method: 'POST', headers: { 'x-write': '1' }, body, cache: 'no-store', signal: controller.signal })
     if (response.status === 404) return { error: OTHER_VERSION }
+    if (response.status === 413) return { error: TOO_LARGE }
     const reply = response.ok ? await response.json() : null
     if (reply?.result && typeof reply.result === 'object') return reply.result
     return { error: UNSURE, unsure: true }

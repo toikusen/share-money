@@ -8,7 +8,8 @@ import { ledgerTypeMeta, type DateMode } from '@/lib/utils/ledger-type'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
 import { LedgerTypeGrid } from '@/components/trips/LedgerTypeGrid'
 import { TroubleNote } from '@/components/TroubleNote'
-import { useWrite } from '@/lib/use-write'
+import { appUpdate } from '@/lib/app-update'
+import { NO_CONNECTION, useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
 
@@ -20,6 +21,8 @@ const DATE_MODES: ReadonlyArray<[DateMode, string]> = [
   ['range', '多天區間'],
   ['none', '不指定'],
 ]
+
+const MAYBE_CREATED = '不確定有沒有建立，請先到帳本清單看看，免得多建一本。'
 
 type Props = { rates: Record<ForeignCurrency, number | null> }
 
@@ -34,6 +37,13 @@ export function NewTripForm({ rates }: Props) {
 
   const router = useRouter()
   const { run, busy, trouble, setTrouble } = useWrite()
+
+  /** Refreshing this page would not tell: the ledger would be in the list. */
+  async function toList() {
+    if (await appUpdate.check() === 'unknown') return { error: NO_CONNECTION, unsure: true }
+    window.location.assign('/trips')
+    return null
+  }
 
   const meta = ledgerTypeMeta(type)
 
@@ -175,7 +185,10 @@ export function NewTripForm({ rates }: Props) {
           </>
         )}
 
-        <TroubleNote trouble={trouble} onChange={setTrouble} />
+        <TroubleNote
+          trouble={trouble?.unsure ? { error: trouble.error === NO_CONNECTION ? NO_CONNECTION : MAYBE_CREATED, unsure: true } : trouble}
+          onChange={setTrouble} refresh={toList} label="到帳本清單看"
+        />
         <button type="submit" disabled={busy} className="w-full bg-accent text-white py-3 rounded-xl text-sm font-semibold hover:bg-accent-deep transition-colors disabled:opacity-50">
           {busy ? '建立中…' : '建立'}
         </button>

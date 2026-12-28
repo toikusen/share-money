@@ -1,6 +1,7 @@
 // src/lib/actions/trips.ts
 'use server'
 
+import { SIGN_IN } from '@/lib/utils/access'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { foreignToTwdRate, FOREIGN_CURRENCIES } from '@/lib/utils/currency'
@@ -135,7 +136,7 @@ export async function updateTripCurrencyAction(tripId: string, currency: string,
 export async function deleteTripAction(tripId: string) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  if (!user) return { error: SIGN_IN }
 
   const { error, count } = await supabase
     .from('trips')

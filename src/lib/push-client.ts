@@ -1,5 +1,7 @@
 import { saveSubscriptionAction, deleteSubscriptionAction } from '@/lib/actions/push'
 
+const LEAVE_WITHIN_MS = 5_000
+
 export function isPushSupported(): boolean {
   return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window
 }
@@ -54,6 +56,14 @@ export async function enablePush(): Promise<'enabled' | 'denied' | 'unsupported'
     return 'error'
   }
   return 'enabled'
+}
+
+/** Before signing out or deleting the account: tries, but never keeps the user waiting. */
+export async function leavePush(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const enough = new Promise<void>(resolve => { timer = setTimeout(resolve, LEAVE_WITHIN_MS) })
+  await Promise.race([disablePush().catch(() => {}), enough])
+  clearTimeout(timer)
 }
 
 export async function disablePush(): Promise<void> {
