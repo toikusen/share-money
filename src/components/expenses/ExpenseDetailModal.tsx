@@ -77,6 +77,7 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
   }, [])
 
   function remove() {
+    if (!confirm(isSettlement ? '確定要刪除這筆還款嗎？刪除後會重新計算結算金額。' : '確定要刪除這筆費用嗎？分帳資料會一併刪除。')) return
     setError(null)
     startDeleting(async () => {
       const res = await deleteExpenseAction(expense.id, tripId)

@@ -63,6 +63,8 @@ export type DailyChart = {
   defaultDay: string
   /** The range is longer than MAX_RANGE_DAYS, so days without spending are left out */
   tooLong: boolean
+  /** The end is before the start: no range either */
+  backwards: boolean
 }
 
 /**
@@ -122,5 +124,5 @@ export function buildDailyChart({ records, startDate, endDate, rate, today, time
   const peak = top.spend.value > 0 ? top : null
   const firstSpend = days.find(day => day.spend.value > 0)
   const defaultDay = !started ? (firstSpend ?? days[0]).key : ended ? (peak ?? days[0]).key : today
-  return { days, peak, defaultDay, tooLong }
+  return { days, peak, defaultDay, tooLong, backwards: last < first }
 }

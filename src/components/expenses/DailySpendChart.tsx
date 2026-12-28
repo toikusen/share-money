@@ -35,7 +35,7 @@ function barHeight(day: ChartDay, peak: ChartDay | null): number {
  * picked. Arrow keys move between bars, Enter picks.
  */
 export function DailySpendChart({ tripId, chart, selected, today, ready, onSelect }: Props) {
-  const { days, peak, tooLong } = chart
+  const { days, peak, tooLong, backwards } = chart
   const rail = useRef<HTMLDivElement>(null)
   /** undefined = not placed yet */
   const anchor = useRef<LedgerView['rail'] | undefined>(undefined)
@@ -138,6 +138,7 @@ export function DailySpendChart({ tripId, chart, selected, today, ready, onSelec
           </button>
         )}
       </div>
+      {backwards && <p className="pb-1 text-sm text-ink-2 text-pretty">結束日期在開始日期之前，圖上只列有花費的日子。</p>}
       {tooLong && <p className="pb-1 text-sm text-ink-2 text-pretty">日期範圍超過一年，圖上只列有花費的日子。</p>}
       <div
         ref={rail}
