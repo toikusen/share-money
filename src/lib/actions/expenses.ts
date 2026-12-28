@@ -1,7 +1,8 @@
 // src/lib/actions/expenses.ts
 'use server'
 
-import { accessError, SIGN_IN, type AccessError } from '@/lib/utils/access'
+import { getCaller } from '@/lib/supabase/caller'
+import { accessError, type AccessError } from '@/lib/utils/access'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { validateExpenseInput, validateSettlementInput } from '@/lib/utils/expenses'
@@ -106,8 +107,8 @@ export async function createExpenseAction(params: Submission & {
   if (!paidAtIso) return { error: '請選擇付款時間' }
 
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: SIGN_IN }
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
   if (user.id !== params.userId) return { error: OTHER_ACCOUNT }
   const { data: status, error } = await supabase.rpc('create_expense_once', {
     p_request_id: params.requestId,
@@ -191,8 +192,8 @@ export async function createSettlementAction(params: Submission & {
   const { tripId, toUser, amount, currency, paidAt } = params
 
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: SIGN_IN }
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
   if (user.id !== params.userId) return { error: OTHER_ACCOUNT }
   const fromUser = params.fromUser ?? user.id
 

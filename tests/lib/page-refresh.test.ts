@@ -230,4 +230,12 @@ describe('after saving something', () => {
     await Promise.all([pageRefresh.request(refresh), pageRefresh.saved(refresh)])
     expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['outdated', true])
   })
+
+  it.each(['new', 'unknown'] as const)('something recorded earlier (%s version): the page is old, but nothing is said to be saved now', async version => {
+    const { pageRefresh } = setUp()
+    answer = version
+    expect(await pageRefresh.changedBefore(refresh)).toBe(version)
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual([version === 'new' ? 'outdated' : 'stale', false])
+  })
 })

@@ -54,7 +54,7 @@ export function BoundMember({ tripId, member, binding, self, isCreator, blocked,
       const { result } = res
       // Released themselves: this trip is no longer theirs to see.
       if (!result.merged && self) router.push('/trips')
-      else await showDone(() => { if (result.merged) setUndone(result); else onClose() }, !result.merged)
+      else await showDone(() => { if (result.merged) setUndone(result); else onClose() }, result.merged ? 'stay' : 'reload')
     }
     setSending(false)
   }

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const rpc = vi.fn()
 const eq = vi.fn()
 const push = vi.fn()
+const getUser = vi.fn()
 
 const jobs: Promise<unknown>[] = []
 /** What the action left running in the background is over, too. */
@@ -15,13 +16,13 @@ vi.mock('@/lib/site-url', () => ({ getRequestSiteUrl: vi.fn() }))
 vi.mock('@/lib/push', () => ({ sendPushToUsers: (...args: unknown[]) => push(...args) }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
-    auth: { getUser: async () => ({ data: { user: { id: 'me' } } }) },
+    auth: { getUser: () => getUser() },
     rpc,
     from: () => ({ select: () => ({ eq }) }),
   }),
 }))
 
-import { claimOfflineMemberAction, joinTripAsAction } from '@/lib/actions/members'
+import { claimOfflineMemberAction, joinTripAction, joinTripAsAction } from '@/lib/actions/members'
 
 const member = (id: string, name: string, offline: string | null = null) =>
   ({ user_id: id, profiles: { display_name: name, offline_trip_id: offline } })
@@ -29,6 +30,7 @@ const member = (id: string, name: string, offline: string | null = null) =>
 beforeEach(() => {
   vi.resetAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  getUser.mockResolvedValue({ data: { user: { id: 'me' } }, error: null })
   rpc.mockResolvedValue({ data: [{ trip_id: 't1', offline_name: '媽媽', already_done: false, merged: false }], error: null })
   eq.mockResolvedValue({ data: [member('owner', 'A'), member('b', 'B'), member('me', '小美'), member('dad', '爸爸', 't1')] })
 })
@@ -63,6 +65,19 @@ describe('joinTripAsAction', () => {
     rpc.mockResolvedValue({ data: [], error: null })
     await expect(finished(joinTripAsAction('tok', 'mom'))).rejects.toThrow('error=JOIN_FAILED')
     expect(push).not.toHaveBeenCalled()
+  })
+})
+
+describe('nobody can tell who is signed in', () => {
+  it('stays here instead of asking to sign in', async () => {
+    getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthRetryableFetchError', status: 0 } })
+    expect(await joinTripAction('tok')).toEqual({ error: expect.stringContaining('現在連不上') })
+    await expect(joinTripAsAction('tok', 'mom')).rejects.toThrow('REDIRECT /join/tok?error=JOIN_FAILED')
+    await expect(claimOfflineMemberAction('tok')).rejects.toThrow('REDIRECT /claim/tok?error=NO_ANSWER')
+  })
+  it('asks to sign in without a session', async () => {
+    getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthSessionMissingError', status: 400 } })
+    await expect(claimOfflineMemberAction('tok')).rejects.toThrow('REDIRECT /login')
   })
 })
 

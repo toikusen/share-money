@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GIVE_UP_AFTER_MS, write } from '@/lib/write'
+import { GIVE_UP_AFTER_MS, mayInterrupt, write } from '@/lib/write'
 import { isRefusal } from '@/lib/utils/rpc-outcome'
 
 const send = vi.fn()
@@ -55,6 +55,57 @@ describe('write', () => {
   it('knows that a server without this address did nothing', async () => {
     send.mockResolvedValue(new Response('', { status: 404 }))
     expect(await remove()).toEqual({ error: expect.stringContaining('沒有送出') })
+  })
+})
+
+describe('mayInterrupt', () => {
+  const answerLater = () => {
+    let answer!: (response: Response | Promise<never>) => void
+    send.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    return (response: Response | Promise<never>) => answer(response)
+  }
+
+  it('is true until every write has its answer', async () => {
+    const [first, second] = [answerLater(), answerLater()]
+    const writes = [remove(), remove()]
+    first(reply({ result: { success: true } })); await writes[0]
+    expect(mayInterrupt()).toBe(true)
+    second(reply({ result: { success: true } })); await writes[1]
+    expect(mayInterrupt()).toBe(false)
+  })
+
+  it.each([
+    ['a refusal', () => reply({ result: { error: 'x' } })],
+    ['a 500', () => reply({}, 500)],
+    ['a lost connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('stays true after %s of one of them, whichever comes last, and is forgotten by the next write', async (_, trouble) => {
+    for (const troubleLast of [true, false]) {
+      const [first, second] = [answerLater(), answerLater()]
+      const writes = [remove(), remove()]
+      const fine = () => reply({ result: { success: true } })
+      first(troubleLast ? fine() : trouble()); await writes[0]
+      second(troubleLast ? trouble() : fine()); await writes[1]
+      expect(mayInterrupt()).toBe(true)
+      send.mockResolvedValueOnce(fine()); await remove()
+      expect(mayInterrupt()).toBe(false)
+    }
+  })
+
+  it('does not count for ever after a timeout or something that cannot be sent', async () => {
+    vi.useFakeTimers()
+    send.mockImplementationOnce((_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))))
+    const answer = remove()
+    await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS); await answer
+    await expect(write('deleteExpense', BigInt(1) as unknown as string, 't1')).rejects.toThrow()
+    send.mockResolvedValueOnce(reply({ result: { success: true } })); await remove()
+    expect(mayInterrupt()).toBe(false)
+  })
+
+  it('leaves out what only reads', async () => {
+    const answer = answerLater()
+    const lookup = write('wasRecorded', 'r1')
+    expect(mayInterrupt()).toBe(false)
+    answer(reply({ result: { recorded: true } })); await lookup
   })
 })
 

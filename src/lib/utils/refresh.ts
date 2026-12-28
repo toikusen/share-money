@@ -107,6 +107,12 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
       setState(state, true)
       return pay()
     },
+    /** Something recorded earlier turned up: the page is old, but nothing was saved just now. */
+    changedBefore(refresh: () => void): Promise<VersionCheck> {
+      owed = refresh
+      missed = true
+      return pay()
+    },
     retry,
     /** Retries when the app comes back or reconnects, and rests while it is hidden. */
     watch() {

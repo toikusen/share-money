@@ -123,13 +123,24 @@ async function open(browser, where = '') {
   await page.evaluate(() => { window.notReloaded = true })
   return { page, context, trip: trips.get(id), id }
 }
-/** The next POST is saved at once, but its answer waits for release(). */
-function slow(page) {
+/** The next POST is saved at once, but its answer waits for release(); `fate`: what comes back then. */
+function slow(page, fate) {
   let arrive, release
   const arrived = new Promise(resolve => { arrive = resolve })
   const released = new Promise(resolve => { release = resolve })
-  page.fates.push(async route => { const response = await route.fetch(); arrive(); await released; await route.fulfill({ response }) })
+  page.fates.push(async route => { const response = await route.fetch(); arrive(); await released; await (fate ? FATES[fate](route) : route.fulfill({ response })) })
   return { arrived, release }
+}
+/** Two forms of the settings, sent one after the other before any answer. */
+async function saveTwo(page, secondFate) {
+  const form = id => page.locator('form', { has: page.locator(id) })
+  const account = form('#account_number')
+  await page.fill('#display_name', '小華')
+  await page.fill('#bank', '700'); await page.fill('#account_number', '12345678')
+  const first = slow(page), second = slow(page, secondFate)
+  await form('#display_name').getByRole('button', { name: '儲存' }).click(); await first.arrived
+  await account.getByRole('button', { name: /儲存/ }).click(); await second.arrived
+  return { first, second, account }
 }
 const stayed = async page => check(await page.evaluate(() => window.notReloaded === true), 'the page was reloaded')
 const unsure = page => page.getByRole('alert').filter({ hasText: UNSURE }).waitFor()
@@ -477,7 +488,93 @@ const TESTS = {
     page.version = 'other'
     await send(page).click()
     await page.getByText('這次改的沒有存').waitFor(); await page.waitForTimeout(1500)
+    check(await page.getByText('剛剛的變更已經記到了').count() === 0, 'says that the change was recorded')
+    await page.getByRole('dialog').getByText('金額可能不是最新').waitFor()
+    await shot(page, 'new-version-not-saved')
     await stayed(page); await kept(page, '400'); one(trip, 300)
+  },
+  async 'new version, two at once: the second fails, and both can be read'(browser) {
+    const { page } = await open(browser, '/settings')
+    page.version = 'other'
+    const { first, second, account } = await saveTwo(page, 'error')
+    first.release()
+    await page.getByRole('region').getByText(/已經記到了.*請更新/).waitFor(); await page.waitForTimeout(1500)
+    await stayed(page)
+    second.release()
+    await account.getByRole('alert').filter({ hasText: '不確定' }).waitFor(); await page.waitForTimeout(1500)
+    await stayed(page)
+    await shot(page, 'two-at-once')
+    check(await account.getByRole('alert').filter({ hasText: '不確定' }).isVisible(), 'the error is gone')
+    await page.getByRole('region').getByText('剛剛的變更已經記到了').waitFor()
+    check(await page.inputValue('#account_number') === '12345678', 'the input is gone')
+  },
+  async 'new version, two at once: both saved, loaded again once'(browser) {
+    for (const together of [false, true]) {
+      const { page } = await open(browser, '/settings')
+      page.version = 'other'
+      const { first, second } = await saveTwo(page)
+      let loads = 0
+      // Not framenavigated: the router's own replaceState counts there too
+      page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads++ })
+      first.release()
+      if (!together) { await page.waitForTimeout(1500); check(loads === 0, 'loaded again while the second was on its way') }
+      second.release()
+      await page.waitForFunction(() => window.notReloaded !== true)
+      await page.getByRole('region').getByText('剛剛的變更已經記到了').waitFor(); await page.waitForTimeout(1500)
+      check(loads === 1, `loaded again ${loads} times`)
+    }
+  },
+  async 'new version: what was chosen with a button is not thrown away'(browser) {
+    const settings = page => page.getByRole('button', { name: '設定', exact: true }).click()
+    const choices = {
+      type: async page => { await settings(page); return page.getByRole('radio', { name: '聚餐' }) },
+      dates: async page => { await settings(page); return page.getByRole('button', { name: '單日' }) },
+      split: async page => {
+        await page.getByRole('button', { name: /住宿/ }).first().click()
+        await page.getByRole('button', { name: '編輯費用' }).click()
+        return page.getByRole('button', { name: '自訂金額', exact: true })
+      },
+    }
+    for (const [what, find] of Object.entries(choices)) {
+      const { page } = await open(browser)
+      page.version = 'other'
+      await fill(page)
+      const first = slow(page)
+      await send(page).click(); await first.arrived
+      await page.getByRole('button', { name: '取消' }).click()
+      const choice = await find(page)
+      await choice.click()
+      first.release()
+      await page.locator('[data-app-update]').getByText('已經記到了').first().waitFor({ state: 'attached' }); await page.waitForTimeout(1500)
+      check(await page.evaluate(() => window.notReloaded === true), `${what}: the page was reloaded`)
+      check([await choice.getAttribute('aria-pressed'), await choice.getAttribute('aria-checked')].includes('true'), `${what}: the choice is gone`)
+    }
+  },
+  async 'new version: a photo that was moved stays, and saving it loads the page again'(browser) {
+    const { page } = await open(browser, '/settings')
+    page.version = 'other'
+    const first = slow(page)
+    await page.fill('#display_name', '小華')
+    await page.locator('form', { has: page.locator('#display_name') }).getByRole('button', { name: '儲存' }).click()
+    await first.arrived
+    await page.locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+    const picture = page.getByRole('img', { name: /照片預覽/ })
+    const { x, y } = await picture.boundingBox()
+    await page.mouse.move(x + 100, y + 100); await page.mouse.down(); await page.mouse.move(x + 60, y + 60, { steps: 4 }); await page.mouse.up()
+    first.release(); await page.waitForTimeout(2500)
+    await stayed(page); check(await picture.isVisible(), 'the photo is gone')
+    await page.getByRole('dialog').getByRole('button', { name: '儲存' }).click()
+    await page.waitForFunction(() => window.notReloaded !== true)
+    await page.getByRole('region').getByText('剛剛的變更已經記到了').waitFor()
+  },
+  async 'signed out while asking whether it was recorded: does not say that it was not'(browser) {
+    const { page } = await open(browser)
+    await fill(page)
+    page.fates.push('lost', route => route.fulfill({ json: { result: { error: '登入已經失效，這次沒有存。請重新登入。', access: 'login' } } }))
+    await send(page).click(); await unsure(page)
+    await page.getByRole('dialog').getByRole('button', { name: '重新整理' }).click()
+    await page.getByRole('alert').filter({ hasText: '還不知道有沒有記到' }).waitFor()
+    check(await page.getByText('沒有存').count() === 0, 'says that it was not saved'); await kept(page)
   },
   async 'saved, but the page cannot be brought up to date: says so'(browser) {
     const { page, trip } = await open(browser)

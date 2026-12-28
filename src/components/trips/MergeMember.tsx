@@ -60,7 +60,7 @@ export function MergeMember({ tripId, offline, candidates, members, currentUserI
 
   async function confirm() {
     if (!session) return
-    if (await session.confirm() !== null) await showDone(() => setDone(true), false)
+    if (await session.confirm() !== null) await showDone(() => setDone(true), 'stay')
   }
 
   const self = target?.id === currentUserId
