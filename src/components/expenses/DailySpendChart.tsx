@@ -1,117 +1,189 @@
 'use client'
 
-import { useSyncExternalStore } from 'react'
-import { convertToTWD } from '@/lib/utils/currency'
-import { formatExpenseDate } from '@/lib/utils/datetime'
-import type { Currency } from '@/types/database'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { Amount } from '@/components/Amount'
+import { readLedgerView, saveRail, type LedgerView } from '@/lib/ledger-view'
+import type { ChartDay, DailyChart } from '@/lib/utils/daily-spend'
+import { longDay, shortDay } from '@/lib/utils/datetime'
 
 type Props = {
-  expenses: Array<{ paid_at: string; amount: number; currency: Currency }>
-  exchangeRate: number
-  startDate: string | null
-  endDate: string | null
+  tripId: string
+  chart: DailyChart
+  selected: string
+  today: string
+  /** The browser took over: time zone and saved view are known */
+  ready: boolean
+  onSelect: (day: string) => void
 }
 
-const subscribeNoop = () => () => {}
-const MAX_DAYS = 16
+/** Narrowest bar that fits "12/31" and a finger, whatever the text size */
+const MIN_BAR_REM = 3.25
+const MIN_BAR_PX = 44
+const BAR_AREA_PX = 70
 
-function shortLabel(date: Date, timeZone?: string) {
-  return new Intl.DateTimeFormat('zh-TW', {
-    month: 'numeric',
-    day: 'numeric',
-    timeZone: timeZone ?? 'Asia/Taipei',
-  }).format(date)
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function barHeight(day: ChartDay, peak: ChartDay | null): number {
+  if (!peak || day.spend.value <= 0) return 2
+  return Math.max(5, Math.round((day.spend.value / peak.spend.value) * BAR_AREA_PX))
 }
 
 /**
- * 每日支出長條圖。同時是導覽工具:點某天的長條會發出
- * `sm:open-day` 事件,ExpenseList 收到後展開該日群組並捲過去。
- * 行程超過 16 天或費用不足以分組時自動不顯示。
+ * One row of bars, one scale. When the days do not fit it scrolls sideways,
+ * with half a bar at the edge to show there is more. Scrolling only looks
+ * around; pressing a bar picks the day. Dark bar = most spent, filled date =
+ * picked. Arrow keys move between bars, Enter picks.
  */
-export function DailySpendChart({ expenses, exchangeRate, startDate, endDate }: Props) {
-  const timeZone = useSyncExternalStore(
-    subscribeNoop,
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-    () => undefined,
-  )
+export function DailySpendChart({ tripId, chart, selected, today, ready, onSelect }: Props) {
+  const { days, peak, tooLong, backwards } = chart
+  const rail = useRef<HTMLDivElement>(null)
+  /** undefined = not placed yet */
+  const anchor = useRef<LedgerView['rail'] | undefined>(undefined)
+  const [scrolls, setScrolls] = useState(false)
+  const [focused, setFocused] = useState<string | null>(null)
+  const dayKeys = days.map(d => d.key).join()
 
-  // 行程日期區間 → 完整日序列;沒填日期就退回「有費用的日子」
-  const dayDates: Date[] = []
-  if (startDate && endDate) {
-    const [sy, sm, sd] = startDate.split('-').map(Number)
-    const [ey, em, ed] = endDate.split('-').map(Number)
-    const cursor = new Date(sy, sm - 1, sd, 12)
-    const last = new Date(ey, em - 1, ed, 12)
-    while (cursor <= last && dayDates.length <= MAX_DAYS) {
-      dayDates.push(new Date(cursor))
-      cursor.setDate(cursor.getDate() + 1)
+  const scrollTo = useCallback((left: number, smooth: boolean) => {
+    rail.current?.scrollTo({ left, behavior: smooth && !calm() ? 'smooth' : 'instant' })
+  }, [])
+
+  const latest = useRef({ selected, today })
+  useLayoutEffect(() => { latest.current = { selected, today } })
+
+  // Runs again when bars come or go and when the width or text size changes:
+  // whatever bar was at the left edge stays there.
+  useLayoutEffect(() => {
+    const el = rail.current
+    if (!el || !ready) return
+    const keys = dayKeys.split(',')
+
+    function fit() {
+      if (!el || el.clientWidth === 0) return
+      const width = el.clientWidth
+      const min = Math.max(MIN_BAR_PX, MIN_BAR_REM * parseFloat(getComputedStyle(document.documentElement).fontSize))
+      const overflows = keys.length * min > width
+      const whole = Math.max(1, Math.floor(width / min - 0.5))
+      el.style.setProperty('--bar', overflows ? `${width / (whole + 0.5)}px` : '0px')
+      setScrolls(overflows)
+      if (!overflows) return
+
+      const bar = el.scrollWidth / keys.length
+      const { selected, today } = latest.current
+      if (anchor.current === undefined) {
+        const saved = readLedgerView(tripId)
+        anchor.current = saved?.today === today ? saved.rail : null
+      }
+      const at = anchor.current ? keys.findIndex(key => key >= anchor.current!.day) : -1
+      if (at >= 0) {
+        scrollTo((at + anchor.current!.by) * bar, false)
+        return
+      }
+      const index = Math.max(0, keys.indexOf(selected))
+      // Today goes to the right edge, so the days before it show; others to the middle
+      scrollTo(selected === today ? (index + 1) * bar - width : (index + 0.5) * bar - width / 2, false)
     }
+
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [dayKeys, tripId, ready, scrollTo])
+
+  function onScroll() {
+    const el = rail.current
+    if (!el || el.scrollWidth <= el.clientWidth) return
+    const position = Math.max(0, el.scrollLeft / (el.scrollWidth / days.length))
+    const at = Math.min(days.length - 1, Math.floor(position))
+    anchor.current = { day: days[at].key, by: position - at }
+    saveRail(tripId, anchor.current)
   }
 
-  const totals = new Map<string, { total: number; first: Date }>()
-  for (const e of expenses) {
-    const key = formatExpenseDate(e.paid_at, timeZone)
-    const prev = totals.get(key)
-    const twd = convertToTWD(e.amount, e.currency, exchangeRate)
-    if (prev) prev.total += twd
-    else totals.set(key, { total: twd, first: new Date(e.paid_at) })
+  /** Scrolls only as far as needed; `center` for a bar that may be far away */
+  function reveal(index: number, center = false) {
+    const el = rail.current
+    if (!el || el.scrollWidth <= el.clientWidth) return
+    const bar = el.scrollWidth / days.length
+    if (center) scrollTo((index + 0.5) * bar - el.clientWidth / 2, true)
+    else if (index * bar < el.scrollLeft) scrollTo(index * bar, true)
+    else if ((index + 1) * bar > el.scrollLeft + el.clientWidth) scrollTo((index + 1) * bar - el.clientWidth, true)
   }
 
-  let days: Array<{ key: string; label: string; total: number }>
-  if (dayDates.length > 0) {
-    days = dayDates.map(d => {
-      const key = formatExpenseDate(d.toISOString(), timeZone)
-      return { key, label: shortLabel(d, timeZone), total: totals.get(key)?.total ?? 0 }
-    })
-  } else {
-    days = [...totals.entries()]
-      .sort((a, b) => a[1].first.getTime() - b[1].first.getTime())
-      .map(([key, v]) => ({ key, label: shortLabel(v.first, timeZone), total: v.total }))
+  function onKeyDown(event: React.KeyboardEvent, index: number) {
+    const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: days.length - 1 }[event.key]
+    if (to === undefined || !days[to]) return
+    event.preventDefault()
+    setFocused(days[to].key)
+    rail.current?.querySelectorAll('button')[to]?.focus({ preventScroll: true })
+    reveal(to)
   }
 
-  if (days.length < 2 || days.length > MAX_DAYS) return null
-
-  const max = Math.max(...days.map(d => d.total), 1)
-  const todayKey = formatExpenseDate(new Date().toISOString(), timeZone)
-
-  function openDay(key: string) {
-    window.dispatchEvent(new CustomEvent('sm:open-day', { detail: key }))
-  }
+  const tabStop = focused && days.some(d => d.key === focused) ? focused : selected
 
   return (
-    <div className="bg-white rounded-2xl shadow-card px-4 py-3.5 mt-3">
-      <div className="flex items-baseline justify-between mb-3">
-        <span className="text-xs font-semibold text-ink-2">每日支出</span>
-        <span className="text-[10.5px] text-ink-4 font-mono">單位 TWD · 點長條看當日</span>
+    <section aria-label="每日支出" className="mb-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <h3 className="text-base text-ink">
+          每日支出
+          {scrolls && <span className="ml-1.5 text-sm text-ink-2">左右滑</span>}
+        </h3>
+        {peak && (
+          <button
+            type="button"
+            suppressHydrationWarning
+            onClick={() => { onSelect(peak.key); reveal(days.indexOf(peak), true) }}
+            className="flex min-h-11 flex-wrap items-center gap-x-3 rounded-lg text-left font-semibold text-accent-deep focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <span className="whitespace-nowrap">{shortDay(peak.key)} 最高</span>
+            <Amount rem={1}>{peak.spend.text}</Amount>
+          </button>
+        )}
       </div>
-      <div className="flex items-end gap-2.5 h-[88px]">
-        {days.map((d, i) => {
-          const isToday = d.key === todayKey
-          const h = d.total > 0 ? Math.max(10, Math.round((d.total / max) * 56)) : 3
+      {backwards && <p className="pb-1 text-sm text-ink-2 text-pretty">結束日期在開始日期之前，圖上只列有花費的日子。</p>}
+      {tooLong && <p className="pb-1 text-sm text-ink-2 text-pretty">日期範圍超過一年，圖上只列有花費的日子。</p>}
+      <div
+        ref={rail}
+        role="group"
+        aria-label="選一天看明細，用左右鍵移動"
+        onScroll={onScroll}
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(null) }}
+        className="relative flex overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:thin] pointer-coarse:[scrollbar-width:none] pointer-coarse:[&::-webkit-scrollbar]:hidden"
+      >
+        {days.map((day, index) => {
+          const isPeak = day.key === peak?.key
+          const picked = day.key === selected
           return (
             <button
-              key={d.key}
+              key={day.key}
               type="button"
               suppressHydrationWarning
-              onClick={() => d.total > 0 && openDay(d.key)}
-              className={`flex-1 min-w-0 flex flex-col items-center justify-end gap-1 h-full ${d.total > 0 ? 'cursor-pointer hover:opacity-75' : 'cursor-default'} transition-opacity`}
-              aria-label={`${d.label} 支出 NT$${Math.round(d.total).toLocaleString('zh-TW')}`}
+              data-day={day.key}
+              data-peak={isPeak || undefined}
+              tabIndex={day.key === tabStop ? 0 : -1}
+              aria-pressed={picked}
+              aria-label={`${day.key === today ? '今天 ' : ''}${longDay(day.key, today)}，${day.spend.text}${isPeak ? '，花最多' : ''}`}
+              onClick={() => { onSelect(day.key); reveal(index) }}
+              onKeyDown={event => onKeyDown(event, index)}
+              className="flex min-w-11 flex-col items-center justify-end gap-1 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+              // Without a measured width yet, the narrowest one: fills the row when all fit
+              style={{ flex: `1 0 max(var(--bar, 0px), ${MIN_BAR_REM}rem)`, paddingTop: 2 }}
             >
-              <span className={`text-[10px] font-mono tabular-nums truncate max-w-full ${isToday ? 'font-semibold text-accent' : 'text-ink-4'}`}>
-                {d.total > 0 ? Math.round(d.total).toLocaleString('zh-TW') : ''}
-              </span>
               <span
                 aria-hidden="true"
-                className={`w-full rounded-t-md rounded-b-[3px] anim-grow-y ${isToday ? 'bg-accent' : d.total > 0 ? 'bg-edge' : 'bg-line'}`}
-                style={{ height: h, animationDelay: `${i * 60}ms` }}
+                className={`w-[56%] rounded-t ${isPeak ? 'bg-accent-deep' : day.spend.value > 0 ? 'bg-accent-soft' : 'bg-edge'}`}
+                style={{ height: barHeight(day, peak), marginTop: BAR_AREA_PX - barHeight(day, peak) }}
               />
-              <span className={`text-[10.5px] truncate max-w-full ${isToday ? 'font-semibold text-accent' : 'text-ink-3'}`}>
-                {isToday ? '今天' : d.label}
+              <span
+                aria-hidden="true"
+                className={`flex min-h-[1.625rem] items-center whitespace-nowrap rounded-md px-1 text-[.9375rem] tabular-nums ${
+                  picked ? 'bg-accent font-semibold text-white' : day.spend.value > 0 ? 'font-semibold text-ink-2' : 'text-ink-3'
+                }`}
+              >
+                {shortDay(day.key)}
               </span>
             </button>
           )
         })}
       </div>
-    </div>
+    </section>
   )
 }

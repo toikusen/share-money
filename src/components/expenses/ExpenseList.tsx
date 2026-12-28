@@ -1,11 +1,15 @@
 'use client'
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { EditExpenseButton } from '@/components/expenses/EditExpenseButton'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Amount } from '@/components/Amount'
+import { DailySpendChart } from '@/components/expenses/DailySpendChart'
 import { ExpenseDetailModal } from '@/components/expenses/ExpenseDetailModal'
-import { deleteExpenseAction } from '@/lib/actions/expenses'
-import { convertToTWD, formatAmount } from '@/lib/utils/currency'
-import { formatExpenseDate, formatExpenseDateTime, formatExpenseTime, groupByPaidDate } from '@/lib/utils/datetime'
+import { ExpenseForm } from '@/components/expenses/ExpenseForm'
+import { updateExpenseAction } from '@/lib/actions/expenses'
+import { readLedgerView, saveLedgerView, useLedgerView, type LedgerView } from '@/lib/ledger-view'
+import { formatAmount } from '@/lib/utils/currency'
+import { buildDailyChart, countsAsSpend, sumSpend, UNKNOWN_AMOUNT } from '@/lib/utils/daily-spend'
+import { dayKey, formatExpenseDateTime, formatExpenseTime, groupByPaidDate, longDay } from '@/lib/utils/datetime'
 import { countsTowardBalance, isRejected, isSettlementConfirmed, myInvolvement } from '@/lib/utils/expenses'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
@@ -25,310 +29,319 @@ export type ExpenseDisplayRow = {
   payer: MemberProfile | null
 }
 
-/** Small status pill for records left out of the balance; counted ones show nothing. */
-function StatusBadge({ expense }: { expense: ExpenseDisplayRow }) {
-  if (countsTowardBalance(expense)) return null
-  if (isRejected(expense.expense_splits)) {
-    return (
-      <span className="text-[10.5px] font-semibold text-owe bg-owe/10 rounded px-1.5 py-0.5">
-        {expense.kind === 'settlement' ? '已拒絕' : '曾被拒絕 · 未計入'}
-      </span>
-    )
-  }
-  return <span className="text-[10.5px] font-semibold text-amber-600 bg-amber-500/10 rounded px-1.5 py-0.5">待確認</span>
-}
-
 type Props = {
   tripId: string
   expenses: ExpenseDisplayRow[]
   members: MemberProfile[]
   currentUserId: string
-  /** null = 純 TWD 帳本(換算時視為 1,數學等價) */
+  /** null = 純 TWD 帳本 */
   exchangeRate: number | null
   foreignCurrency: Currency | null
-  /** 無日期帳本不做日期分組:單一清單、時間新→舊 */
-  groupByDate: boolean
+  /** Both null: no chart and no groups, one list from new to old */
+  startDate: string | null
+  endDate: string | null
 }
 
 // Device time zone never changes within a session; nothing to subscribe to.
 const subscribeNoop = () => () => {}
 
-export function ExpenseList({ tripId, expenses, members, currentUserId, exchangeRate, foreignCurrency, groupByDate }: Props) {
-  const rate = exchangeRate ?? 1
-  // Server render falls back to Asia/Taipei (undefined); after hydration we
-  // re-group and re-format in the viewer's device time zone so times match
-  // what they typed.
+const badgeClass = 'rounded px-1.5 py-0.5 text-sm font-semibold'
+const rowClass =
+  'flex w-full min-h-11 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-lg py-2.5 text-left focus-visible:outline-2 focus-visible:outline-accent'
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+      className={`size-5 shrink-0 text-ink-2 transition-transform ${open ? '' : '-rotate-90'}`}>
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  )
+}
+
+/** 費用明細: total, daily chart, the expenses by day, and repayments in a list of their own. */
+export function ExpenseList({ tripId, expenses, members, currentUserId, exchangeRate, foreignCurrency, startDate, endDate }: Props) {
+  // The server renders in Asia/Taipei (undefined); in the browser days and
+  // times follow the device, so they match what people typed.
   const timeZone = useSyncExternalStore(
     subscribeNoop,
     () => Intl.DateTimeFormat().resolvedOptions().timeZone,
     () => undefined,
   )
+  const ready = useSyncExternalStore(subscribeNoop, () => true, () => false)
+  const today = dayKey(new Date(), timeZone)
 
-  const memberName = (userId?: string) => members.find(m => m.id === userId)?.display_name ?? '成員'
+  const nameOf = (userId?: string) => userId === currentUserId ? '你' : members.find(m => m.id === userId)?.display_name ?? '成員'
   const isOffline = (userId?: string) => !!members.find(m => m.id === userId)?.offline_trip_id
   // A confirmed settlement is locked — unless a party is offline (one-sided record, must stay fixable).
   const settlementLocked = (e: ExpenseDisplayRow) =>
     e.kind === 'settlement' && isSettlementConfirmed(e.expense_splits)
     && !isOffline(e.paid_by) && !isOffline(e.expense_splits[0]?.user_id)
-  const settlementLabel = (e: ExpenseDisplayRow) => `還款給 ${memberName(e.expense_splits[0]?.user_id)}`
 
-  // 「全部 / 與我相關」切換;小計只算消費(還款不屬於墊付/應攤語意)
-  const [listMode, setListMode] = useState<'all' | 'mine'>('all')
+  // ---------- What is listed ----------
+
+  const view = useLedgerView(tripId)
+  const spending = expenses.filter(e => e.kind === 'expense')
   const mine = (e: ExpenseDisplayRow) => myInvolvement(e, currentUserId)
-  const mineExpenses = expenses.filter(e => mine(e).related)
-  const mineSpend = mineExpenses.filter(e => e.kind === 'expense')
-  const minePaidTWD = mineSpend.reduce(
-    (a, e) => a + (mine(e).paid ? convertToTWD(e.amount, e.currency, rate) : 0), 0)
-  const mineShareTWD = mineSpend.reduce(
-    (a, e) => a + convertToTWD(mine(e).share, e.currency, rate), 0)
+  const mySpending = spending.filter(e => mine(e).related)
+  const [plainTab, setPlainTab] = useState<LedgerView['tab']>('all')
+  const tab = view?.tab ?? plainTab
+  const visible = tab === 'mine' ? mySpending : spending
+  const settlements = expenses.filter(e => e.kind === 'settlement' && (tab === 'all' || mine(e).related))
+  const pending = settlements.filter(e => !isSettlementConfirmed(e.expense_splits) && !isRejected(e.expense_splits))
+  const handled = settlements.filter(e => !pending.includes(e))
 
-  const visibleExpenses = listMode === 'mine' ? mineExpenses : expenses
-  const expenseGroups = groupByPaidDate(visibleExpenses, timeZone)
-  const todayDate = formatExpenseDate(new Date().toISOString(), timeZone)
-  const [toggled, setToggled] = useState<Set<string>>(new Set())
-  const [detailExpenseId, setDetailExpenseId] = useState<string | null>(null)
+  const total = sumSpend(spending, exchangeRate)
+  const myPaid = sumSpend(mySpending.filter(e => mine(e).paid), exchangeRate, true)
+  const myShare = sumSpend(mySpending.map(e => ({ ...e, amount: mine(e).share })), exchangeRate, true)
 
-  const detailExpense = detailExpenseId ? expenses.find(e => e.id === detailExpenseId) ?? null : null
+  // ---------- Which day ----------
 
-  // Today defaults open, past dates default closed.
-  // toggled tracks explicit user overrides.
-  const isOpen = (date: string) => toggled.has(date) ? date !== todayDate : date === todayDate
+  const hasDates = !!(startDate || endDate)
+  const chart = buildDailyChart({ records: spending, startDate, endDate, rate: exchangeRate, today, timeZone, keep: view?.day })
+  const drawn = chart !== null && chart !== 'error' ? chart : null
+  const groups = groupByPaidDate(visible, timeZone)
+  const startDay = drawn?.defaultDay ?? groups[0]?.date ?? null
+  const day = view?.day ?? startDay
+  const openDays = view?.open ?? (startDay ? [startDay] : [])
+  // The picked day comes first, also when nothing was spent on it
+  const shownGroups = drawn && day
+    ? [groups.find(g => g.date === day) ?? { date: day, items: [] }, ...groups.filter(g => g.date !== day)]
+    : groups
 
-  const toggle = (date: string) =>
-    setToggled(prev => {
-      const next = new Set(prev)
-      if (next.has(date)) next.delete(date)
-      else next.add(date)
-      return next
-    })
+  // From the first look on the day is fixed: somebody else's changes may move
+  // the peak, but not what this person is looking at.
+  const pinned = useRef(false)
+  useLayoutEffect(() => {
+    if (!ready || pinned.current || !hasDates || !startDay || spending.length === 0) return
+    pinned.current = true
+    if (readLedgerView(tripId)?.today === today) return
+    saveLedgerView({ tripId, today, day: startDay, open: [startDay], tab, rail: null })
+  }, [ready, hasDates, startDay, spending.length, tripId, today, tab])
 
-  // DailySpendChart 點長條 → 展開該日群組並捲過去
-  useEffect(() => {
-    function onOpenDay(event: Event) {
-      const date = (event as CustomEvent<string>).detail
-      setToggled(prev => {
-        const next = new Set(prev)
-        if (date === todayDate) next.delete(date)
-        else next.add(date)
-        return next
-      })
-      requestAnimationFrame(() => {
-        const el = document.getElementById(`day-${date}`)
-        if (el) {
-          window.scrollTo({
-            top: el.getBoundingClientRect().top + window.scrollY - 88,
-            behavior: 'smooth',
-          })
-        }
-      })
-    }
-    window.addEventListener('sm:open-day', onOpenDay)
-    return () => window.removeEventListener('sm:open-day', onOpenDay)
-  }, [todayDate])
+  const update = (patch: Partial<LedgerView>) => {
+    const base = readLedgerView(tripId) ?? (day ? { tripId, today, day, open: openDays, tab, rail: null } : null)
+    if (base) saveLedgerView({ ...base, ...patch })
+  }
+  const firstGroup = useRef<HTMLDivElement>(null)
+  function selectDay(key: string) {
+    update({ day: key, open: [...new Set([...openDays, key])] })
+    // With large text the details can be below the screen
+    requestAnimationFrame(() => firstGroup.current?.scrollIntoView({
+      block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    }))
+  }
+  const toggleDay = (key: string) =>
+    update({ open: openDays.includes(key) ? openDays.filter(d => d !== key) : [...openDays, key] })
+  const switchTab = (next: LedgerView['tab']) => { setPlainTab(next); if (view) update({ tab: next }) }
 
-  // 當日小計:同一幣別顯示原幣,混幣別退回換算後的 NT$
-  function groupSum(items: ExpenseDisplayRow[]) {
-    const spendItems = items.filter(e => e.kind === 'expense')
-    if (spendItems.length === 0) return `${items.length} 筆還款`
-    const uniform = spendItems.every(e => e.currency === spendItems[0].currency)
-    if (uniform) {
-      const sum = spendItems.reduce((a, e) => a + e.amount, 0)
-      return formatAmount(sum, spendItems[0].currency)
-    }
-    const sum = spendItems.reduce((a, e) => a + convertToTWD(e.amount, e.currency, rate), 0)
-    return `≈${formatAmount(sum, 'TWD')}`
+  // ---------- Details, edit ----------
+
+  const [dialog, setDialog] = useState<{ id: string; edit: boolean } | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const current = dialog ? expenses.find(e => e.id === dialog.id) ?? null : null
+  function openDetails(id: string, button: HTMLElement) {
+    opener.current = button
+    setDialog({ id, edit: false })
+  }
+  function closeDialog() {
+    setDialog(null)
+    // Back to the same row, without moving the page
+    requestAnimationFrame(() => { if (opener.current?.isConnected) opener.current.focus({ preventScroll: true }) })
   }
 
-  // 收合標題:消費筆數+金額,還款另計,避免筆數與金額描述不同集合
-  function collapsedLabel(items: ExpenseDisplayRow[]) {
-    const spendCount = items.filter(e => e.kind === 'expense').length
-    const settleCount = items.length - spendCount
-    if (spendCount === 0) return `${settleCount} 筆還款`
-    const base = `${spendCount} 筆 · ${groupSum(items)}`
-    return settleCount > 0 ? `${base} · ${settleCount} 筆還款` : base
-  }
+  const settlementStatus = (e: ExpenseDisplayRow) =>
+    isRejected(e.expense_splits) ? '已拒絕，不計入'
+      : isSettlementConfirmed(e.expense_splits) ? '已確認'
+        : `等${nameOf(e.expense_splits[0]?.user_id)}確認`
 
-  // 列本體:分組模式顯示時刻,單一清單模式顯示完整日期時間
-  const renderRow = (expense: ExpenseDisplayRow) => (
-    <div
-      key={expense.id}
-      className={`flex justify-between items-center gap-3 px-4 py-3 ${countsTowardBalance(expense) ? '' : 'opacity-60'}`}
-    >
-      <button
-        type="button"
-        onClick={() => setDetailExpenseId(expense.id)}
-        className="min-w-0 flex-1 text-left"
-      >
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {expense.kind === 'settlement' && (
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-accent shrink-0">
-              <path d="M17 3l4 4-4 4" />
-              <path d="M21 7H9" />
-              <path d="M7 21l-4-4 4-4" />
-              <path d="M3 17h12" />
-            </svg>
-          )}
-          <span className="font-medium text-[14.5px] text-ink break-words">
-            {expense.kind === 'settlement' ? settlementLabel(expense) : expense.title}
+  // ---------- Rows ----------
+
+  const expenseRow = (e: ExpenseDisplayRow) => {
+    const counts = countsTowardBalance(e)
+    const { paid, share } = mine(e)
+    return (
+      <li key={e.id} className="border-b border-edge last:border-b-0">
+        <button type="button" data-expense={e.id} onClick={event => openDetails(e.id, event.currentTarget)} className={rowClass}>
+          <span className="min-w-0 wrap-anywhere text-[1.0625rem] font-semibold text-ink">{e.title}</span>
+          <Amount share={95} className={`ml-auto ${counts ? 'text-ink' : 'text-ink-3 line-through'}`}>{formatAmount(e.amount, e.currency)}</Amount>
+          <span className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[.9375rem] text-ink-2">
+            <time suppressHydrationWarning dateTime={e.paid_at} title={formatExpenseDateTime(e.paid_at, timeZone)}>
+              {hasDates ? formatExpenseTime(e.paid_at, timeZone) : formatExpenseDateTime(e.paid_at, timeZone)}
+            </time>
+            <span className="min-w-0 wrap-anywhere">{e.paid_by === currentUserId ? '你' : e.payer?.display_name ?? nameOf(e.paid_by)} 付</span>
+            {!counts && (
+              <span className={`${badgeClass} bg-owe/10 text-owe`}>{isRejected(e.expense_splits) ? '曾被拒絕，不計入' : '不計入'}</span>
+            )}
+            {tab === 'mine' && counts && (
+              <span className={`ml-auto font-mono font-semibold tabular-nums ${paid ? 'text-gain' : ''}`}>
+                {paid ? `你墊 +${formatAmount(e.amount - share, e.currency)}` : `你攤 ${formatAmount(share, e.currency)}`}
+              </span>
+            )}
           </span>
-          <StatusBadge expense={expense} />
-        </div>
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-4 mt-0.5">
-          <time suppressHydrationWarning dateTime={expense.paid_at} title={formatExpenseDateTime(expense.paid_at, timeZone)}>
-            {groupByDate ? formatExpenseTime(expense.paid_at, timeZone) : formatExpenseDateTime(expense.paid_at, timeZone)}
-          </time>
-          <span aria-hidden="true">·</span>
-          <span>{expense.payer?.display_name} {expense.kind === 'settlement' ? '還' : '付'}</span>
-        </div>
-      </button>
-      <div className="flex items-center gap-1 shrink-0">
+        </button>
+      </li>
+    )
+  }
+
+  const settlementRow = (e: ExpenseDisplayRow) => {
+    const counts = countsTowardBalance(e)
+    const refused = isRejected(e.expense_splits)
+    return (
+      <li key={e.id} className="border-b border-edge last:border-b-0">
+        <button type="button" data-expense={e.id} onClick={event => openDetails(e.id, event.currentTarget)} className={rowClass}>
+          <span className="min-w-0 wrap-anywhere text-[1.0625rem] font-semibold text-ink">
+            {nameOf(e.paid_by)}還給{nameOf(e.expense_splits[0]?.user_id)}
+          </span>
+          <Amount share={95} className={`ml-auto ${refused ? 'text-ink-3 line-through' : 'text-ink'}`}>{formatAmount(e.amount, e.currency)}</Amount>
+          <span className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[.9375rem] text-ink-2">
+            <time suppressHydrationWarning dateTime={e.paid_at}>{formatExpenseDateTime(e.paid_at, timeZone)}</time>
+            <span className={counts ? '' : `${badgeClass} ${refused ? 'bg-owe/10 text-owe' : 'bg-amber-500/15 text-amber-800'}`}>{settlementStatus(e)}</span>
+          </span>
+        </button>
+      </li>
+    )
+  }
+
+  const dayGroup = ({ date, items }: { date: string; items: ExpenseDisplayRow[] }, index: number) => {
+    const open = openDays.includes(date)
+    const counted = items.filter(countsAsSpend)
+    const sum = sumSpend(items, exchangeRate)
+    return (
+      <div key={date} data-group={date} ref={index === 0 ? firstGroup : undefined}
+        className="scroll-mt-4 scroll-mb-[calc(var(--dock-height,0px)+1rem)] border-b border-edge">
         <button
           type="button"
-          onClick={() => setDetailExpenseId(expense.id)}
-          className="flex flex-col items-end gap-0.5"
+          suppressHydrationWarning
+          onClick={() => toggleDay(date)}
+          aria-expanded={open}
+          className="flex w-full min-h-11 flex-wrap items-center gap-x-2 rounded-lg py-2.5 text-left focus-visible:outline-2 focus-visible:outline-accent"
         >
-          <span className="text-[15px] font-semibold font-mono tabular-nums text-ink whitespace-nowrap">
-            {formatAmount(expense.amount, expense.currency)}
+          <span suppressHydrationWarning className="font-semibold text-ink">{date === today && '今天 '}{longDay(date, today)}</span>
+          <span className="text-[.9375rem] text-ink-2">
+            {items.length} 筆{counted.length < items.length && `，${items.length - counted.length} 筆不計入`}
           </span>
-          {listMode === 'mine' && expense.kind === 'expense' && (() => {
-            const m = mine(expense)
-            return (
-              <span className={`text-[10.5px] font-semibold font-mono tabular-nums whitespace-nowrap ${m.paid ? 'text-gain' : 'text-ink-3'}`}>
-                {m.paid ? `你墊 +${formatAmount(expense.amount - m.share, expense.currency)}` : `你攤 ${formatAmount(m.share, expense.currency)}`}
-              </span>
-            )
-          })()}
+          <span className="ml-auto flex min-w-0 items-center gap-2">
+            {counted.length > 0 && (
+              <Amount className="text-ink">{sum?.text ?? UNKNOWN_AMOUNT}</Amount>
+            )}
+            <Chevron open={open} />
+          </span>
         </button>
-        {expense.created_by === currentUserId && (
-          <div className="flex items-center">
-            {expense.kind === 'expense' && (
-              <EditExpenseButton
-                tripId={tripId}
-                members={members}
-                currentUserId={currentUserId}
-                foreignCurrency={foreignCurrency}
-                expense={{
-                  id: expense.id,
-                  title: expense.title,
-                  amount: expense.amount,
-                  currency: expense.currency,
-                  paid_by: expense.paid_by,
-                  paid_at: expense.paid_at,
-                  note: expense.note,
-                  splits: expense.expense_splits.map(s => ({ user_id: s.user_id, amount: s.amount })),
-                }}
-              />
-            )}
-            {!settlementLocked(expense) && (
-            <form
-              action={deleteExpenseAction.bind(null, expense.id, tripId) as unknown as (formData: FormData) => Promise<void>}
-              className="flex items-center"
-            >
-              <button
-                type="submit"
-                aria-label="刪除費用"
-                className="p-2 rounded-lg text-ink-4/70 hover:text-owe hover:bg-owe/5 transition-colors"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <polyline points="3 6 5 6 21 6" />
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                  <path d="M10 11v6M14 11v6" />
-                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                </svg>
-              </button>
-            </form>
-            )}
-          </div>
-        )}
+        {open && (items.length > 0
+          ? <ul>{items.map(expenseRow)}</ul>
+          : <p className="pb-3 text-[.9375rem] text-ink-2">{tab === 'mine' ? '這天沒有與你相關的費用' : '這天沒有費用'}</p>)}
       </div>
-    </div>
-  )
+    )
+  }
 
   return (
     <>
-    {detailExpense && (
-      <ExpenseDetailModal
-        expense={detailExpense}
-        members={members}
-        timeZone={timeZone}
-        onClose={() => setDetailExpenseId(null)}
-      />
-    )}
-    <div className="flex flex-col gap-2 mb-3">
+    <section className="@container">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 pt-2.5">
+        <h2 className="text-lg font-bold text-ink">費用明細</h2>
+        {spending.length > 0 && (
+          <p className="ml-auto min-w-0 wrap-anywhere text-base font-semibold text-ink">
+            合計 <Amount rem={1}>{total?.text ?? UNKNOWN_AMOUNT}</Amount>
+          </p>
+        )}
+      </div>
+
+      {drawn && day && (
+        <DailySpendChart tripId={tripId} chart={drawn} selected={day} today={today} ready={ready} onSelect={selectDay} />
+      )}
+      {chart === 'error' && (
+        <p role="alert" className="my-2 rounded-xl bg-owe/5 px-3.5 py-3 text-ink text-pretty">每日支出算不出來，所以先不畫圖。請到「設定」檢查匯率。</p>
+      )}
+      <p role="status" className="sr-only">{drawn && view && `已選 ${longDay(view.day, today)}`}</p>
+
       {expenses.length > 0 && (
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex shrink-0 bg-fill rounded-[9px] p-0.5 gap-0.5">
-            {([['all', `全部 ${expenses.length}`], ['mine', `與我相關 ${mineExpenses.length}`]] as const).map(([mode, label]) => (
+        <>
+          <div className="flex flex-wrap gap-x-5 border-b border-edge">
+            {([['all', `全部 ${spending.length}`], ['mine', `與我相關 ${mySpending.length}`]] as const).map(([mode, label]) => (
               <button
                 key={mode}
                 type="button"
-                onClick={() => setListMode(mode)}
-                aria-pressed={listMode === mode}
-                className={`text-xs font-semibold whitespace-nowrap rounded-[7px] px-3 py-[5px] transition-all ${
-                  listMode === mode ? 'bg-white text-ink shadow-card' : 'text-ink-3'
+                onClick={() => switchTab(mode)}
+                aria-pressed={tab === mode}
+                className={`-mb-px min-h-11 min-w-11 border-b-[3px] text-base font-semibold focus-visible:outline-2 focus-visible:outline-accent ${
+                  tab === mode ? 'border-accent text-accent-deep' : 'border-transparent text-ink-2'
                 }`}
               >
                 {label}
               </button>
             ))}
           </div>
-          {listMode === 'mine' && (
-            <div className="flex flex-col items-end gap-px text-[11px] text-ink-3 font-mono tabular-nums whitespace-nowrap">
-              <span>你墊付 {formatAmount(minePaidTWD, 'TWD')}</span>
-              <span>應攤 {formatAmount(mineShareTWD, 'TWD')}</span>
-            </div>
+          {tab === 'mine' && mySpending.length > 0 && (
+            <p className="flex flex-wrap gap-x-4 border-b border-edge py-2 text-[.9375rem] text-ink-2">
+              <span>你墊付 <Amount rem={.9375} className="font-normal!">{myPaid?.text ?? UNKNOWN_AMOUNT}</Amount></span>
+              <span>應攤 <Amount rem={.9375} className="font-normal!">{myShare?.text ?? UNKNOWN_AMOUNT}</Amount></span>
+            </p>
           )}
-        </div>
+        </>
       )}
-      {listMode === 'mine' && mineExpenses.length === 0 && expenses.length > 0 && (
-        <p className="text-center text-sm text-ink-4 py-8">沒有與你相關的費用</p>
-      )}
-      {!groupByDate && visibleExpenses.length > 0 && (
-        <div className="bg-white rounded-2xl shadow-card divide-y divide-line">
-          {visibleExpenses.map(renderRow)}
-        </div>
-      )}
-      {groupByDate && expenseGroups.map(group => {
-        const open = isOpen(group.date)
-        return (
-        <div key={group.date} id={`day-${group.date}`} className="flex flex-col gap-2 scroll-mt-24">
-          {/* 日期群組標題:純文字列 + 當日小計 */}
-          <button
-            type="button"
-            suppressHydrationWarning
-            onClick={() => toggle(group.date)}
-            aria-expanded={open}
-            className="flex items-baseline justify-between w-full mt-2 px-0.5 hover:opacity-70 transition-opacity"
-          >
-            <span suppressHydrationWarning className="text-xs font-semibold text-ink-3">{group.date}</span>
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-4 font-mono tabular-nums">
-              {open ? groupSum(group.items) : collapsedLabel(group.items)}
-              <svg
-                width="12" height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className={`transition-transform duration-200 ${open ? 'rotate-0' : '-rotate-90'}`}
-                aria-hidden="true"
-              >
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </span>
-          </button>
 
-          {/* 同一天的費用進同一張卡,髮絲線分隔 */}
-          {open && (
-            <div className="bg-white rounded-2xl shadow-card divide-y divide-line">
-              {group.items.map(renderRow)}
-            </div>
+      {spending.length === 0
+        ? <p className="py-10 text-center text-base text-ink-2">還沒有費用，點「記一筆」開始</p>
+        : visible.length === 0
+          ? <p className="py-8 text-center text-base text-ink-2">沒有與你相關的費用</p>
+          : hasDates
+            ? shownGroups.map(dayGroup)
+            : <ul>{visible.map(expenseRow)}</ul>}
+
+      {settlements.length > 0 && (
+        <section aria-labelledby="repayments" className="pt-5">
+          <h2 id="repayments" className="text-lg font-bold text-ink">
+            還款紀錄 <span className="text-[.9375rem] font-normal text-ink-2">{settlements.length} 筆，不算在消費裡</span>
+          </h2>
+          {pending.length > 0 && <ul className="border-b border-edge">{pending.map(settlementRow)}</ul>}
+          {handled.length > 0 && (
+            <details className="group/handled border-b border-edge">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between py-2.5 font-semibold text-accent-deep focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+                已處理 {handled.length} 筆
+                <span className="-rotate-90 group-open/handled:rotate-0"><Chevron open /></span>
+              </summary>
+              <ul>{handled.map(settlementRow)}</ul>
+            </details>
           )}
-        </div>
-        )
-      })}
-    </div>
+        </section>
+      )}
+
+    </section>
+      {/* Outside the size container: there position: fixed would not mean the screen */}
+      {current && !dialog?.edit && (
+        <ExpenseDetailModal
+          tripId={tripId}
+          expense={current}
+          members={members}
+          currentUserId={currentUserId}
+          timeZone={timeZone}
+          status={current.kind === 'settlement' ? settlementStatus(current) : countsTowardBalance(current) ? null : '不計入結算和合計'}
+          onEdit={current.created_by === currentUserId && current.kind === 'expense' ? () => setDialog({ id: current.id, edit: true }) : null}
+          canDelete={current.created_by === currentUserId && !settlementLocked(current)}
+          onClose={closeDialog}
+        />
+      )}
+      {current && dialog?.edit && (
+        <ExpenseForm
+          heading="編輯費用"
+          submitLabel="儲存變更"
+          pendingLabel="儲存中..."
+          members={members}
+          currentUserId={currentUserId}
+          foreignCurrency={foreignCurrency}
+          initial={{
+            title: current.title,
+            amount: current.amount,
+            currency: current.currency,
+            paidBy: current.paid_by,
+            paidAt: current.paid_at,
+            note: current.note ?? '',
+            splits: current.expense_splits.map(s => ({ user_id: s.user_id, amount: s.amount })),
+          }}
+          onSubmit={values => updateExpenseAction({ expenseId: current.id, tripId, ...values })}
+          onClose={closeDialog}
+        />
+      )}
     </>
   )
 }

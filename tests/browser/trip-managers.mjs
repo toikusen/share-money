@@ -128,12 +128,14 @@ async function openTrip(browser, tripId, size) {
   }
   const menu = page.getByRole('menu')
   const openMenu = async () => { await page.getByRole('button', { name: '＋ 成員' }).click(); await menu.waitFor() }
-  return { page, step, menu, openMenu, dialog: page.getByRole('dialog'), trip: trips.get(tripId) }
+  /** 「5 人含 2 位臨時成員」: everybody by name, 臨時成員 and bound ones open their card */
+  const openMembers = async () => { await page.getByRole('button', { name: /^\d+ 人/ }).click(); await page.getByRole('dialog').getByRole('heading', { name: /^成員/ }).waitFor() }
+  return { page, step, menu, openMenu, openMembers, dialog: page.getByRole('dialog'), trip: trips.get(tripId) }
 }
 
 const items = async menu => (await menu.getByRole('menuitem').locator('span:first-child').allInnerTexts()).join(' ')
 
-async function merge({ page, step, menu, dialog, trip }) {
+async function merge({ page, step, menu, openMembers, dialog, trip }) {
   await menu.getByRole('menuitem', { name: /合併重複成員/ }).click()
   await dialog.getByRole('heading', { name: '要合併哪一位臨時成員？' }).waitFor()
   await step('pick-guest', dialog)
@@ -151,7 +153,10 @@ async function merge({ page, step, menu, dialog, trip }) {
   await step('done', dialog)
   check(trip.calls.at(-1).p_offline_id === 'dad' && trip.calls.at(-1).p_user_id === 'wang', 'merged someone else')
   await dialog.getByRole('button', { name: '知道了' }).click()
-  await page.getByRole('button', { name: '爸爸（臨時成員）' }).waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '4 人含 1 位臨時成員' }).waitFor()
+  await openMembers(); await step('members', dialog)
+  check(await dialog.getByText('爸爸').count() === 0, 'merged away')
+  await dialog.getByRole('button', { name: '關閉' }).click()
 }
 
 const FLOWS = {
@@ -159,7 +164,12 @@ const FLOWS = {
     await t.openMenu(); await t.step('menu', t.menu)
     await t.menu.getByRole('menuitem').last().scrollIntoViewIfNeeded(); await t.step('menu-end', t.menu)
     check(await items(t.menu) === '複製邀請連結 新增臨時成員 合併重複成員 設定管理者', await items(t.menu))
-    check(await t.page.getByRole('button', { name: '刪除帳本' }).count() === 1, 'the creator can delete the trip')
+    await t.page.mouse.click(5, 400)
+    await t.page.getByRole('button', { name: '設定', exact: true }).click()
+    check(await t.dialog.getByRole('button', { name: '刪除帳本' }).count() === 1, 'the creator can delete the trip')
+    await t.step('settings', t.dialog)
+    await t.dialog.getByRole('button', { name: '關閉' }).click()
+    await t.openMenu()
     await t.menu.getByRole('menuitem', { name: /設定管理者/ }).click()
     const sw = t.dialog.getByRole('switch', { name: /王大明/ })
     check(await t.dialog.getByRole('switch').count() === 2, 'only accounts other than the creator')
@@ -177,8 +187,11 @@ const FLOWS = {
     await t.openMenu(); await t.step('menu', t.menu)
     await t.menu.getByRole('menuitem').last().scrollIntoViewIfNeeded(); await t.step('menu-end', t.menu)
     check(await items(t.menu) === '複製邀請連結 新增臨時成員 合併重複成員', await items(t.menu))
-    check(await t.page.getByRole('button', { name: '刪除帳本' }).count() === 0, 'a manager cannot delete the trip')
     await merge(t)
+    await t.page.getByRole('button', { name: '設定', exact: true }).click()
+    check(await t.dialog.getByRole('button', { name: /刪除帳本|設定管理者|儲存/ }).count() === 0, 'a manager cannot delete the trip')
+    await t.dialog.getByRole('button', { name: '關閉' }).click()
+    await t.openMembers()
     // someone with a repayment to confirm: the reason instead of the button
     await t.page.getByRole('button', { name: /張小美（綁定自/ }).click()
     await t.dialog.getByText('請等他確認，或請帳本建立者解除').waitFor()
@@ -186,6 +199,7 @@ const FLOWS = {
     await t.step('release-blocked', t.dialog)
     await t.dialog.getByRole('button', { name: '關閉' }).click()
     // the way in through the face is still there
+    await t.openMembers()
     await t.page.getByRole('button', { name: '阿姨（臨時成員）' }).click()
     await t.dialog.getByRole('button', { name: '這位已經用自己的帳號加入了' }).waitFor()
     check(await t.dialog.getByRole('button', { name: '產生專屬綁定連結' }).count() === 1, 'claim link')
@@ -198,6 +212,7 @@ const FLOWS = {
     await t.dialog.getByText('請帳本建立者（張小美）或管理者處理').waitFor()
     await t.step('ask', t.dialog)
     await t.dialog.getByRole('button', { name: '知道了' }).click()
+    await t.openMembers()
     await t.page.getByRole('button', { name: '爸爸（臨時成員）' }).click()
     await t.dialog.getByText('請帳本建立者（張小美）或管理者處理').waitFor()
     check(await t.dialog.getByRole('button', { name: /專屬綁定連結|自己的帳號/ }).count() === 0, 'nothing they may not do')

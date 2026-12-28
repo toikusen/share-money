@@ -1,4 +1,5 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
+import { ForgetLedgerView } from '@/components/expenses/ForgetLedgerView'
 import { TripCard } from '@/components/trips/TripCard'
 import { getPendingSettlementCount } from '@/lib/reviews'
 import { redirect } from 'next/navigation'
@@ -27,6 +28,7 @@ export default async function TripsPage() {
 
   return (
     <main className="max-w-lg mx-auto px-5 pt-6 pb-10">
+      <ForgetLedgerView />
       {/* Brand topbar */}
       <div className="flex items-center justify-between mb-8">
         <div className="flex items-center gap-2">

@@ -21,8 +21,10 @@ function Face({ person }: { person: Person }) {
 }
 
 function BigAmount({ amountTWD }: { amountTWD: number }) {
+  // As large as fits on one line, however long the amount is
+  const fit = `${Math.floor(95 / (twdDigits(amountTWD).length * 0.56 + 1.4))}cqi`
   return (
-    <p className="mt-2.5 flex flex-wrap items-baseline justify-center gap-x-[.21em] font-mono text-[min(3rem,15cqi)] @max-[18rem]:text-[min(3rem,17cqi)] font-bold leading-[1.2] tracking-[-.055em] tabular-nums">
+    <p style={{ '--fit': fit } as React.CSSProperties} className="mt-2.5 flex flex-wrap items-baseline justify-center gap-x-[.21em] font-mono text-[min(3rem,15cqi,var(--fit))] @max-[18rem]:text-[min(3rem,17cqi,var(--fit))] font-bold leading-[1.2] tracking-[-.055em] tabular-nums">
       <span className="font-sans text-[.48em] tracking-normal">NT$</span>
       <span>{twdDigits(amountTWD)}</span>
     </p>
@@ -46,7 +48,7 @@ export function MyTransfer({ row, personOf, estimate, action }: {
   const waiting = row.remainingTWD === 0
   const partial = !waiting && row.pendingTWD > 0
   const amount = waiting ? row.pendingTWD : row.remainingTWD
-  const tone = waiting ? 'text-ink-2' : from.self ? 'text-owe' : 'text-gain'
+  const tone = waiting || row.waitFor.length > 0 ? 'text-ink-2' : from.self ? 'text-owe' : 'text-gain'
   const approx = estimate(amount)
 
   return (
@@ -71,6 +73,11 @@ export function MyTransfer({ row, personOf, estimate, action }: {
           待確認 <span className={`${mono} text-ink`}>{formatTWD(row.pendingTWD)}</span>
         </p>
       )}
+      {row.waitFor.length > 0 && (
+        <p className="mt-2 text-[1.0625rem] font-semibold text-amber-800 text-pretty wrap-anywhere">
+          先等{row.waitFor.map(id => personOf(id).self ? '你' : personOf(id).name).join('、')}確認，再看這筆要不要付。
+        </p>
+      )}
       <Note row={row} from={from} to={to} waiting={waiting} />
       {to.self && row.pendingTWD > 0 && <Link href="/review" className={`${actionClass} mt-[15px]`}>查看並確認收款</Link>}
       {action && <div className="mt-[15px]">{action}</div>}
@@ -83,43 +90,8 @@ function Note({ row, from, to, waiting }: { row: SettlementRow; from: Person; to
     ? to.self
       ? '對方已登記付款，請核對是否收到。'
       : `等${to.name}確認收款，${waiting ? '這筆' : '待確認的'}不用再付。`
-    : to.self && !from.guest ? '等對方登記付款' : null
-  return text && <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty">{text}</p>
-}
-
-/** Transfers between other people: same weight of ink, just smaller. */
-export function OtherTransfers({ rows, personOf }: { rows: SettlementRow[]; personOf: PersonOf }) {
-  const face = (id: string) => (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <MemberAvatar {...personOf(id)} className="text-sm" />
-      <span className="min-w-0 wrap-anywhere">{personOf(id).name}</span>
-    </span>
-  )
-  return (
-    <section className="pt-[22px] pb-4">
-      <h2 className="mb-1 text-[1.0625rem] font-medium text-ink-2">其他人的款項</h2>
-      <ul>
-        {rows.map(row => {
-          const waiting = row.remainingTWD === 0
-          return (
-            <li key={`${row.from}>${row.to}`} className="py-[7px] text-lg font-semibold">
-              <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1">
-                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                  {face(row.from)} {row.amountTWD === 0 ? '已付給' : '要給'} {face(row.to)}
-                </span>
-                <span className={`${mono} ml-auto`}>{formatTWD(row.amountTWD || row.pendingTWD)}</span>
-              </div>
-              {row.pendingTWD > 0 && (
-                <p className="text-right text-base font-normal text-ink-2">
-                  {waiting ? '已登記付款，待確認' : `待確認 ${formatTWD(row.pendingTWD)}，剩餘 ${formatTWD(row.remainingTWD)}`}
-                </p>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-    </section>
-  )
+    : to.self && !from.guest && row.waitFor.length === 0 ? '等對方登記付款' : null
+  return text && <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty wrap-anywhere">{text}</p>
 }
 
 /** Shown instead of the transfers when there is nothing for me to do. */
@@ -140,7 +112,7 @@ export function StatusCard({ people, title, children }: { people: Person[] | nul
         </>
       )}
       <h2 className="text-[1.65rem] font-bold leading-[1.4]">{title}</h2>
-      <p className="mt-2.5 text-[1.0625rem] text-ink-2 text-pretty">{children}</p>
+      <p className="mt-2.5 text-[1.0625rem] text-ink-2 text-pretty wrap-anywhere">{children}</p>
     </div>
   )
 }

@@ -30,7 +30,7 @@ describe('formatActivityText', () => {
 
   it('expense.deleted formats TWD amount', () => {
     expect(fmt({ action: 'expense.deleted', details: { title: '車票', amount: 120, currency: 'TWD' } }))
-      .toBe('小明 刪除了『車票』 NT$120.00')
+      .toBe('小明 刪除了『車票』 NT$120')
   })
 
   it('expense.approved', () => {
@@ -112,7 +112,7 @@ describe('formatActivityText', () => {
         '小明',
         nameOf,
       )
-      expect(text).toBe('小明 記錄了還款 NT$500.00 給 小華')
+      expect(text).toBe('小明 記錄了還款 NT$500 給 小華')
     })
 
     it('formats settlement.confirmed', () => {
@@ -121,7 +121,7 @@ describe('formatActivityText', () => {
         '小明',
         nameOf,
       )
-      expect(text).toBe('小明 確認了 小華 的還款 NT$500.00')
+      expect(text).toBe('小明 確認了 小華 的還款 NT$500')
     })
 
     it('formats settlement.rejected', () => {
@@ -130,7 +130,7 @@ describe('formatActivityText', () => {
         '小明',
         nameOf,
       )
-      expect(text).toBe('小明 拒絕了 小華 的還款 NT$500.00')
+      expect(text).toBe('小明 拒絕了 小華 的還款 NT$500')
     })
 
     it('formats settlement.deleted', () => {
@@ -151,25 +151,25 @@ describe('formatActivityText', () => {
       expect(formatActivityText(
         { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'me', from_user: 'mom' } },
         '小明', names, 'me',
-      )).toBe('小明 記錄了 媽媽 還款 NT$500.00 給 小明')
+      )).toBe('小明 記錄了 媽媽 還款 NT$500 給 小明')
     })
 
     it('settlement.created keeps the old sentence when the actor paid (or from_user is absent)', () => {
       expect(formatActivityText(
         { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'mom', from_user: 'me' } },
         '小明', names, 'me',
-      )).toBe('小明 記錄了還款 NT$500.00 給 媽媽')
+      )).toBe('小明 記錄了還款 NT$500 給 媽媽')
       expect(formatActivityText(
         { action: 'settlement.created', details: { amount: 500, currency: 'TWD', to_user: 'bob' } },
         '小明', names, 'me',
-      )).toBe('小明 記錄了還款 NT$500.00 給 小華')
+      )).toBe('小明 記錄了還款 NT$500 給 小華')
     })
 
     it('settlement.deleted names the offline payer', () => {
       expect(formatActivityText(
         { action: 'settlement.deleted', details: { title: '還款', amount: 500, currency: 'TWD', to_user: 'me', from_user: 'mom' } },
         '小明', names, 'me',
-      )).toBe('小明 刪除了 媽媽 給 小明 的還款 NT$500.00')
+      )).toBe('小明 刪除了 媽媽 給 小明 的還款 NT$500')
     })
 
     it('formats member.added_offline from the name snapshot', () => {

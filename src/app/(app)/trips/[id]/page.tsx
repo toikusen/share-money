@@ -2,19 +2,19 @@ import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
-import { DailySpendChart } from '@/components/expenses/DailySpendChart'
 import { loadTripPhotos } from '@/lib/avatars'
+import { Amount } from '@/components/Amount'
+import { MemberAvatar } from '@/components/MemberAvatar'
+import { RateWarning } from '@/components/balance/RateWarning'
 import { TripMembers } from '@/components/trips/TripMembers'
-import { deleteTripAction, updateExchangeRateAction, fetchForeignRates } from '@/lib/actions/trips'
-import { TripCurrencyEditor } from '@/components/trips/TripCurrencyEditor'
+import { fetchForeignRates } from '@/lib/actions/trips'
 import type { ForeignCurrency } from '@/types/database'
+import { TripSettings } from '@/components/trips/TripSettings'
 import { getRequestSiteUrl } from '@/lib/site-url'
-import { DeleteTripButton } from '@/components/trips/DeleteTripButton'
-import { EditTripInfoButton } from '@/components/trips/EditTripInfoButton'
-import { calculateMemberStats } from '@/lib/utils/balance'
-import { countsTowardBalance } from '@/lib/utils/expenses'
-import { formatTWD, usableRate } from '@/lib/utils/currency'
+import { CURRENCIES, formatTWD, isRate } from '@/lib/utils/currency'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
+import { needsRate } from '@/lib/utils/daily-spend'
+import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
 import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
@@ -88,190 +88,121 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     ? await supabase.rpc('trip_member_bindings', { p_trip_id: id })
     : { data: null }
 
-  // 你的目前淨額 — 結算入口直接預告答案。費用記了就算,還款要收款方確認才算。
-  const countedRows = expenseRows.filter(countsTowardBalance)
-  const statRows = countedRows.map(e => ({ id: e.id, amount: e.amount, currency: e.currency, paid_by: e.paid_by }))
-  const splitRows = countedRows.flatMap(e =>
-    e.expense_splits.map(s => ({ expense_id: e.id, user_id: s.user_id, amount: s.amount }))
-  )
-  // 純 TWD 帳本沒有匯率,用 1 數學上等價(金額本來就是 TWD)
-  const stats = calculateMemberStats(statRows, splitRows, usableRate(trip.exchange_rate))
-  const myNet = stats.find(s => s.userId === user!.id)?.netTWD ?? 0
-  // Settled or not is decided by the same view the balance page shows
-  const { mine, leftoverText } = buildSettlementView({
-    records: (expenses ?? []) as unknown as LedgerRecord[],
-    memberIds: members.map(m => m.id),
-    meId: user!.id,
-    foreignCurrency: trip.foreign_currency,
-    exchangeRate: trip.exchange_rate,
+  // The one line about me comes from the same view the balance page shows.
+  // Unreadable amounts must not turn into a wrong one, or into 已結清.
+  const nameOf = (userId: string) => members.find(m => m.id === userId)?.display_name ?? '未知成員'
+  let settlement: { line: SettlementLine; leftoverText: string | null } | null = null
+  try {
+    const { mine, leftoverText } = buildSettlementView({
+      records: (expenses ?? []) as unknown as LedgerRecord[],
+      memberIds: members.map(m => m.id),
+      meId: user!.id,
+      foreignCurrency: trip.foreign_currency,
+      exchangeRate: trip.exchange_rate,
+    })
+    settlement = { line: settlementLine(mine, user!.id, nameOf), leftoverText }
+  } catch (error) {
+    console.error('Failed to work out the settlement', { tripId: id, error })
+  }
+
+  const faceOf = (userId: string) => ({
+    id: userId, name: nameOf(userId), photo: photos[userId], self: userId === user!.id,
+    guest: !!members.find(m => m.id === userId)?.offline_trip_id,
   })
-  const settled = mine.length === 0
-  const waiting = !settled && mine.every(r => r.remainingTWD === 0)
-  const netWord = settled ? '已結清' : waiting ? '待確認' : myNet > 0 ? '你應收' : '你應付'
-  const netClass = settled || waiting ? 'text-ink-3' : myNet > 0 ? 'text-gain' : 'text-owe'
-  // Whole dollars, except below NT$1 where rounding would show 0 or double it
-  const money = (twd: number) => twd < 1 ? formatTWD(twd) : `NT$${Math.round(twd).toLocaleString('zh-TW')}`
-  const pendingSum = (rows: typeof mine) => rows.reduce((sum, r) => sum + r.pendingTWD, 0)
-  const sentTWD = pendingSum(mine.filter(r => r.from === user!.id))
-  const receivedTWD = pendingSum(mine.filter(r => r.from !== user!.id))
-  // Money going out and coming in is never added together
-  const netAmounts = settled ? ['—']
-    : !waiting ? [money(Math.abs(myNet))]
-    : sentTWD > 0 && receivedTWD > 0 ? [`付出 ${money(sentTWD)}`, `收到 ${money(receivedTWD)}`]
-    : [money(sentTWD + receivedTWD)]
+  const rateMissing = needsRate(expenseRows, trip.exchange_rate)
 
   const pendingReceivers = expenseRows.filter(e => e.kind === 'settlement')
     .flatMap(e => e.expense_splits.filter(s => s.approval_status === 'pending').map(s => s.user_id))
 
-  // 副標:有值才顯示,用 · 串接(匯率僅外幣帳本)
-  const metaSuffix = [
-    members.length > 0 ? `${members.length} 人` : '',
-    trip.foreign_currency ? `1 ${trip.foreign_currency} = ${trip.exchange_rate} TWD` : '',
-  ].filter(Boolean).join(' · ')
-  const subtitle = [formatTripDateRange(trip.start_date, trip.end_date), metaSuffix].filter(Boolean).join(' · ')
-
-  async function updateRate(formData: FormData) {
-    'use server'
-    const rate = parseFloat(formData.get('rate') as string)
-    await updateExchangeRateAction(id, rate)
-  }
+  const meta = [
+    formatTripDateRange(trip.start_date, trip.end_date),
+    trip.foreign_currency && isRate(trip.exchange_rate) ? `1 ${CURRENCIES[trip.foreign_currency as ForeignCurrency].label} = NT$${trip.exchange_rate}` : '',
+  ].filter(Boolean)
+  const line = settlement?.line
+  const toneClass = { owe: 'text-owe', gain: 'text-gain', wait: 'text-ink-2', settled: 'text-ink-2' }
 
   return (
-    <main className="max-w-lg mx-auto px-5 py-7">
-      {/* Header */}
-      <div className="mb-5">
-        <Link
-          href="/trips"
-          className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink-2 mb-4 transition-colors py-1.5"
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M19 12H5M12 19l-7-7 7-7" />
-          </svg>
-          帳本
-        </Link>
-
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-start gap-3 min-w-0">
-            <LedgerTypeIcon type={trip.type} size={42} />
-            {isCreator ? (
-              <EditTripInfoButton
-                tripId={id}
-                initialName={trip.name}
-                initialType={trip.type}
-                initialStartDate={trip.start_date}
-                initialEndDate={trip.end_date}
-                metaSuffix={metaSuffix}
-              />
-            ) : (
-              <div>
-                <h1 className="text-[23px] font-bold tracking-tight text-ink leading-snug">{trip.name}</h1>
-                {subtitle && <p className="text-[12.5px] text-ink-3 mt-0.5">{subtitle}</p>}
-              </div>
-            )}
-          </div>
-          {isCreator && (
-            <DeleteTripButton
-              action={deleteTripAction.bind(null, id) as (formData: FormData) => Promise<void>}
-              label="刪除帳本"
-              iconOnly
+    <main className="mx-auto max-w-lg px-[20px] pt-1.5 pb-[calc(var(--dock-height,0px)+1rem)] text-ink">
+      <div className="@container">
+        <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 @max-[17rem]:grid-cols-2">
+          <Link href="/trips" className="-ml-1 inline-flex min-h-11 min-w-11 items-center gap-1.5 justify-self-start whitespace-nowrap rounded-lg px-1 font-semibold text-accent-deep focus-visible:outline-2 focus-visible:outline-accent">
+            <svg viewBox="0 0 11 20" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true" className="h-3.5 w-2">
+              <path d="M10 1L1 10L10 19" />
+            </svg>
+            帳本
+          </Link>
+          <h1 className="flex min-w-0 items-center justify-center gap-2 py-1 text-xl font-bold leading-snug @max-[17rem]:order-last @max-[17rem]:col-span-2">
+            <LedgerTypeIcon type={trip.type} size={24} />
+            <span className="min-w-0 wrap-anywhere">{trip.name}</span>
+          </h1>
+          <div className="justify-self-end">
+            <TripSettings
+              tripId={id}
+              name={trip.name}
+              type={trip.type}
+              startDate={trip.start_date}
+              endDate={trip.end_date}
+              isCreator={isCreator}
+              foreignCurrency={trip.foreign_currency as ForeignCurrency | null}
+              exchangeRate={trip.exchange_rate}
+              rates={foreignRates}
+              accounts={members.filter(m => m.id !== trip.created_by && !m.offline_trip_id && !m.deleted_at)
+                .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager }))}
             />
-          )}
-        </div>
+          </div>
+        </header>
       </div>
+      {meta.length > 0 && (
+        <p className="flex flex-wrap justify-center gap-x-4 text-center text-[.9375rem] text-ink-2">
+          {meta.map(part => <span key={part}>{part}</span>)}
+        </p>
+      )}
 
-      {/* 結算入口:直接預告你的淨額 */}
+      {/* 結算入口:一整列都能按 */}
       <Link
         href={`/trips/${id}/balance`}
-        className="flex items-center justify-between bg-white rounded-2xl shadow-card hover:shadow-card-hover transition-shadow px-4 py-3.5"
+        className="@container mt-2.5 block rounded-xl bg-accent/10 text-ink no-underline! transition-colors hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[11.5px] text-ink-3">目前結算 · {netWord}</span>
-          {netAmounts.map(amount => (
-            <span key={amount} className={`text-xl font-bold font-mono tabular-nums ${netClass}`}>{amount}</span>
-          ))}
-          {leftoverText && <span className="text-[11.5px] text-ink-3">{leftoverText}</span>}
-        </div>
-        <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-accent">
-          結算帳目
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <span className="flex min-h-14 items-center gap-2 px-[12px] py-2">
+          {line && <MemberAvatar {...faceOf(line.person ?? user!.id)} className="text-base @max-[14rem]:hidden" />}
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="min-w-0 wrap-anywhere text-[1.0625rem] font-semibold">{line?.text ?? '結算金額算不出來，請稍後再試'}</span>
+              {line?.amountTWD != null && (
+                <Amount rem={1.25} share={76} className={`ml-auto font-bold! ${toneClass[line.tone]}`}>{formatTWD(line.amountTWD)}</Amount>
+              )}
+            </span>
+            {line?.notes.map(note => (
+              <span key={note.text} className="flex flex-wrap items-baseline justify-between gap-x-3 text-[.9375rem] text-ink-2">
+                <span className="min-w-0 wrap-anywhere">{note.text}</span>
+                {note.amountTWD !== null && <Amount rem={.9375} share={76} className="ml-auto">{formatTWD(note.amountTWD)}</Amount>}
+              </span>
+            ))}
+            {settlement?.leftoverText && <span className="block text-[.9375rem] text-ink-2">{settlement.leftoverText}</span>}
+          </span>
+          <span className="sr-only">，看結算</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 shrink-0 text-accent-deep">
             <path d="M9 18l6-6-6-6" />
           </svg>
         </span>
       </Link>
+      {rateMissing && <RateWarning />}
 
-      {/* 每日支出(點長條跳到該日明細)。無日期帳本清單不分組,長條沒有可跳的錨點,整張圖不顯示。 */}
-      {(trip.start_date || trip.end_date) && (
-        <DailySpendChart
-          expenses={countedRows
-            .filter(e => e.kind === 'expense')
-            .map(e => ({ paid_at: e.paid_at, amount: e.amount, currency: e.currency }))}
-          exchangeRate={trip.exchange_rate ?? 1}
-          startDate={trip.start_date}
-          endDate={trip.end_date}
-        />
-      )}
-
-      {/* 成員 + 邀請 / 新增臨時成員 */}
       <TripMembers tripId={id} members={members} currentUserId={user!.id} exchangeRate={trip.exchange_rate} inviteUrl={inviteUrl} creatorId={trip.created_by} canManage={canManage} pendingReceivers={pendingReceivers} photos={photos} bindings={bindings ?? []} />
 
-      {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
-          有費用後幣別鎖定，只改匯率。 */}
-      {foreignRates ? (
-        <TripCurrencyEditor
-          tripId={id}
-          currency={trip.foreign_currency as ForeignCurrency | null}
-          rate={trip.exchange_rate}
-          rates={foreignRates}
-        />
-      ) : (trip.foreign_currency && (
-        <form action={updateRate} className="flex items-center gap-1.5 text-xs text-ink-3 mt-3">
-          <span>匯率 1 {trip.foreign_currency} =</span>
-          <input
-            name="rate"
-            type="number"
-            step="0.0001"
-            defaultValue={trip.exchange_rate!}
-            className="w-20 bg-fill border-0 rounded-md px-2 py-1 text-xs text-ink text-right font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-accent/35"
-          />
-          <span>TWD</span>
-          <button type="submit" className="ml-1 text-accent hover:text-accent-deep text-xs font-medium transition-colors">更新</button>
-        </form>
-      ))}
+      <ExpenseList
+        key={id}
+        tripId={id}
+        expenses={expenseRows}
+        members={members}
+        currentUserId={user!.id}
+        exchangeRate={trip.exchange_rate}
+        foreignCurrency={trip.foreign_currency}
+        startDate={trip.start_date}
+        endDate={trip.end_date}
+      />
 
-      {/* Expenses */}
-      <section className="mt-7">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[13px] font-semibold text-ink-2">
-            費用明細 <span className="font-normal text-ink-4">· {expenseRows.length} 筆</span>
-          </h2>
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/trips/${id}/activity`}
-              aria-label="編輯紀錄"
-              className="p-2 rounded-lg text-ink-4 hover:text-ink-2 hover:bg-fill transition-colors"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8" />
-                <path d="M3 3v5h5" />
-                <path d="M12 7v5l3 2" />
-              </svg>
-            </Link>
-            <AddExpenseModal tripId={id} members={members} currentUserId={user!.id} foreignCurrency={trip.foreign_currency} compact />
-          </div>
-        </div>
-        {expenseRows.length === 0 && (
-          <p className="text-center text-sm text-ink-4 py-10">還沒有費用，點「記一筆」開始</p>
-        )}
-        <ExpenseList
-          tripId={id}
-          expenses={expenseRows}
-          members={members}
-          currentUserId={user!.id}
-          exchangeRate={trip.exchange_rate}
-          foreignCurrency={trip.foreign_currency}
-          groupByDate={!!(trip.start_date || trip.end_date)}
-        />
-      </section>
+      <AddExpenseModal tripId={id} members={members} currentUserId={user!.id} foreignCurrency={trip.foreign_currency} />
     </main>
   )
 }
