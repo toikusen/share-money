@@ -1,0 +1,127 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { ApprovalStatus, Currency } from '@/types/database'
+
+const db = vi.hoisted(() => ({ tables: {} as Record<string, unknown> }))
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), notFound: () => { throw new Error('404') } }))
+vi.mock('@/lib/actions/expenses', () => ({ createSettlementAction: vi.fn() }))
+vi.mock('@/lib/supabase/server', () => ({
+  getAuthUser: async () => ({ id: 'me' }),
+  createClient: async () => ({
+    from(table: string) {
+      const result = { data: db.tables[table], error: null }
+      const query = { select: () => query, eq: () => query, single: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve(result).then(ok) }
+      return query
+    },
+    rpc: async () => ({ data: [], error: null }),
+  }),
+}))
+
+import BalancePage from '@/app/(app)/trips/[id]/balance/page'
+
+let seq = 0
+const row = (kind: string, paid_by: string, shares: Record<string, number>, approval_status: ApprovalStatus = 'approved', currency: Currency = 'TWD') => {
+  const id = `x${++seq}`
+  return {
+    id, kind, paid_by, currency, title: `費用${seq}`, paid_at: '2026-07-01T04:00:00Z',
+    amount: Object.values(shares).reduce((a, b) => a + b, 0),
+    expense_splits: Object.entries(shares).map(([user_id, amount]) => ({ expense_id: id, user_id, amount, approval_status })),
+  }
+}
+const spend = (paidBy: string, shares: Record<string, number>, status?: ApprovalStatus, currency?: Currency) => row('expense', paidBy, shares, status, currency)
+const repay = (from: string, to: string, amount: number, status?: ApprovalStatus) => row('settlement', from, { [to]: amount }, status)
+
+async function html(expenses: unknown[], fx?: { foreign_currency: Currency; exchange_rate: number }) {
+  db.tables.expenses = expenses
+  db.tables.trips = { id: 't1', name: '家庭旅行', type: 'travel', foreign_currency: null, exchange_rate: null, ...fx }
+  return renderToStaticMarkup(await BalancePage({ params: Promise.resolve({ id: 't1' }) }))
+}
+/** Readable text: avatars (aria-hidden) and whitespace removed, so layout does not matter. */
+const text = (markup: string) => markup
+  .replace(/<span aria-hidden="true"[^>]*><span[^>]*>.<\/span><\/span>/gu, '')
+  .replace(/<[^>]+>/g, '').replace(/\s+/g, '')
+
+beforeEach(() => {
+  db.tables.trip_members = [['me', '林小華'], ['mei', '張小美'], ['fen', '王淑芬'], ['guest', '周子晴']]
+    .map(([id, display_name]) => ({ user_id: id, profiles: { id, display_name, offline_trip_id: id === 'guest' ? 't1' : null } }))
+})
+
+describe('balance page', () => {
+  it('says who gives whom, mine first, others without fading, no transfer count', async () => {
+    const page = await html([spend('mei', { me: 2000 }), spend('fen', { guest: 850 })])
+    const t = text(page)
+    expect(t).toContain('你要給張小美NT$2,000記錄我已付款')
+    expect(t.indexOf('你要給張小美')).toBeLessThan(t.indexOf('其他人的款項'))
+    expect(t).toMatch(/其他人的款項.*周子晴要給.*王淑芬NT\$850/)
+    expect(t).not.toMatch(/最少|筆結清|淡化/)
+    expect(page).not.toContain('opacity-55')
+  })
+
+  it('never claims everyone is settled without a counted expense', async () => {
+    for (const rows of [[], [spend('mei', { me: 500 }, 'rejected')]]) {
+      const t = text(await html(rows))
+      expect(t).not.toContain('結清了')
+      expect(t).toMatch(/還沒有費用|沒有算進結算的費用/)
+    }
+  })
+
+  it('everyone settled / only me settled', async () => {
+    expect(text(await html([spend('mei', { me: 80 }), repay('me', 'mei', 80)]))).toContain('大家都結清了')
+    const mine = text(await html([spend('mei', { fen: 650 })]))
+    expect(mine).toContain('你已經結清了')
+    expect(mine).not.toContain('大家都結清了')
+  })
+
+  it('payer: a fully pending payment is not asked for again', async () => {
+    const t = text(await html([spend('mei', { me: 2837 }), repay('me', 'mei', 2837, 'pending')]))
+    expect(t).toContain('等張小美確認收款')
+    expect(t).not.toContain('記錄我已付款')
+    expect(t).not.toContain('結清了')
+  })
+
+  it('payer: a partial payment shows pending and remaining apart', async () => {
+    const t = text(await html([spend('mei', { me: 2837 }), repay('me', 'mei', 1000, 'pending')]))
+    expect(t).toMatch(/剩餘NT\$1,837/)
+    expect(t).toMatch(/待確認NT\$1,000/)
+    expect(t).toContain('記錄我已付款')
+  })
+
+  it('receiver: the confirm link appears only when something is pending', async () => {
+    const waiting = await html([spend('me', { mei: 837 })])
+    expect(text(waiting)).toContain('等對方登記付款')
+    expect(waiting).not.toContain('href="/review"')
+
+    const pending = await html([spend('me', { mei: 837 }), repay('mei', 'me', 837, 'pending')])
+    expect(text(pending)).toContain('查看並確認收款')
+    expect(pending).toContain('href="/review"')
+  })
+
+  it('receiver: a guest has no account, so I record it myself', async () => {
+    const t = text(await html([spend('me', { guest: 100 })]))
+    expect(t).toContain('周子晴要給你NT$100記錄收款')
+    expect(t).not.toContain('等對方登記付款')
+  })
+
+  it('hides the overview with one transfer or none, collapses it with more', async () => {
+    const title = '大家要給誰多少錢'
+    expect(text(await html([spend('mei', { me: 80 })]))).not.toContain(title)
+    const page = await html([spend('mei', { me: 80 }), spend('fen', { me: 70 })])
+    expect(text(page)).toContain(title)
+    // Only my own breakdown starts open; every other section starts closed
+    expect(page.match(/<details[^>]* open=""/g)).toHaveLength(1)
+  })
+
+  it('cents show the same on the card and in the details', async () => {
+    const page = text(await html([spend('mei', { me: 333.33 })]))
+    // card, 該分攤, 還要付, 你要給張小美, the listed expense, and 張小美's own block
+    expect(page.match(/NT\$333\.33/g)!.length).toBeGreaterThanOrEqual(5)
+    expect(page).not.toMatch(/NT\$333(?!\.33)/)
+  })
+
+  it('marks the foreign estimate as 約', async () => {
+    const t = text(await html([spend('mei', { me: 14185 }, 'approved', 'JPY')], { foreign_currency: 'JPY', exchange_rate: 0.2 }))
+    expect(t).toContain('NT$2,837約14,185日圓')
+    expect(t).toContain('1日圓換NT$0.2')
+  })
+})

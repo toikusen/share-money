@@ -1,6 +1,6 @@
 /**
  * 成員頭像/圖表用色:由 id(穩定)推導一個 oklch 色相,
- * 同一人於頭像、圖表長條、流向圖中顏色一致。
+ * 同一人在各頁的頭像顏色一致。
  * 彩度刻意壓低 — 紅綠保留給金錢語意。
  */
 export function avatarHue(seed: string): number {
