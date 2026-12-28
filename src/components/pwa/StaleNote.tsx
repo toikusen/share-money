@@ -2,9 +2,9 @@
 
 import { useState, useSyncExternalStore } from 'react'
 import { appUpdate } from '@/lib/app-update'
-import { pageRefresh } from '@/lib/utils/refresh'
+import { pageRefresh, type DataState } from '@/lib/utils/refresh'
 
-export const useStale = () => useSyncExternalStore(pageRefresh.subscribe, pageRefresh.isStale, () => false)
+export const useDataState = () => useSyncExternalStore<DataState>(pageRefresh.subscribe, pageRefresh.getState, () => 'fresh')
 
 /** 「資料可能不是最新」 and the button that tries again; it leaves once the data is fresh. */
 export function StaleText() {
@@ -30,12 +30,13 @@ export function StaleText() {
 
 /** For forms that show amounts: they cover the note at the bottom of the page. */
 export function StaleNoteInForm() {
-  const stale = useStale()
+  const data = useDataState()
   // Out of the layout while empty, but always there: screen readers only
   // announce changes inside a region they already know.
   return (
     <div role="status" className="flex items-center gap-1 rounded-xl bg-fill py-1 pl-3.5 pr-1 empty:absolute">
-      {stale && <StaleText />}
+      {data === 'stale' && <StaleText />}
+      {data === 'outdated' && <p className="py-2.5 pr-2.5 text-sm font-medium text-ink text-pretty">有新版本，金額可能不是最新，關閉後按更新</p>}
     </div>
   )
 }

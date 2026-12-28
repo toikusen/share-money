@@ -59,7 +59,7 @@ describe('an owed refresh', () => {
     await vi.advanceTimersByTimeAsync(60 * MINUTE)
     expect(at).toEqual([2, 7, 22, 52, 112])
     expect(vi.getTimerCount()).toBe(0)
-    expect(pageRefresh.isStale()).toBe(true)
+    expect(pageRefresh.getState()).toBe('stale')
     // Another event still asks once, without starting the retries over.
     await pageRefresh.request(refresh)
     expect(at).toHaveLength(6)
@@ -68,19 +68,51 @@ describe('an owed refresh', () => {
     window.dispatchEvent(new Event('online'))
     await vi.advanceTimersByTimeAsync(0)
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(pageRefresh.isStale()).toBe(false)
+    expect(pageRefresh.getState()).toBe('fresh')
   })
 
-  it('gives way to the offer when a new version is out', async () => {
+  it('stays owed when the answer then is a new version, without more retries', async () => {
     const { pageRefresh } = setUp()
     await pageRefresh.request(refresh)
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(pageRefresh.isStale()).toBe(true)
     answer = 'new'
+    // At once, not after the four seconds: the amounts are known to be missing something.
     expect(await pageRefresh.retry()).toBe('new')
-    expect(pageRefresh.isStale()).toBe(false)
-    expect(refresh).not.toHaveBeenCalled()
+    expect(pageRefresh.getState()).toBe('outdated')
     expect(vi.getTimerCount()).toBe(0)
+    for (const later of ['unknown', 'new'] as const) {
+      answer = later
+      await pageRefresh.request(refresh)
+      expect(pageRefresh.getState()).toBe('outdated')
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    expect(refresh).not.toHaveBeenCalled()
+    // Rolled back: the page can catch up after all.
+    answer = 'same'
+    await pageRefresh.retry()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(pageRefresh.getState()).toBe('fresh')
+  })
+
+  it('stays owed when a slow first answer is a new version', async () => {
+    const { pageRefresh } = setUp()
+    let finish = (result: VersionCheck) => void result
+    check.mockImplementationOnce(() => new Promise<VersionCheck>(resolve => { finish = resolve as typeof finish }))
+    const asked = pageRefresh.request(refresh)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(pageRefresh.getState()).toBe('stale')
+    finish('new')
+    await asked
+    expect(pageRefresh.getState()).toBe('outdated')
+  })
+
+  it('leaves a new version alone to the offer when nothing was missed', async () => {
+    const { pageRefresh } = setUp()
+    answer = 'new'
+    await pageRefresh.request(refresh)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(pageRefresh.getState()).toBe('fresh')
+    expect(refresh).not.toHaveBeenCalled()
+    expect(check).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -90,9 +122,9 @@ describe('saying that the data may be old', () => {
     check.mockImplementationOnce(() => new Promise(() => {}))
     void pageRefresh.request(refresh)
     await vi.advanceTimersByTimeAsync(3_999)
-    expect(pageRefresh.isStale()).toBe(false)
+    expect(pageRefresh.getState()).toBe('fresh')
     await vi.advanceTimersByTimeAsync(1)
-    expect(pageRefresh.isStale()).toBe(true)
+    expect(pageRefresh.getState()).toBe('stale')
   })
 
   it('never happens without an owed refresh', async () => {
@@ -102,7 +134,7 @@ describe('saying that the data may be old', () => {
     answer = 'unknown'
     expect(await pageRefresh.retry()).toBeNull()
     await vi.advanceTimersByTimeAsync(MINUTE)
-    expect(pageRefresh.isStale()).toBe(false)
+    expect(pageRefresh.getState()).toBe('fresh')
     expect(check).toHaveBeenCalledTimes(1)
   })
 })

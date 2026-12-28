@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { X } from 'lucide-react'
 import { APP_VERSION, appUpdate } from '@/lib/app-update'
 import { pageRefresh } from '@/lib/utils/refresh'
-import { StaleText, useStale } from './StaleNote'
+import { StaleText, useDataState } from './StaleNote'
 
 const CHECK_WHILE_OPEN_MS = 30 * 60_000
 
@@ -24,8 +24,15 @@ export function UpdateNotice() {
   /** Fields changed since the last submit */
   const edited = useRef(new Set<Element>())
   const [editingOn, setEditingOn] = useState<string | null>(null)
-  const offered = available && editingOn !== pathname
-  const stale = useStale() && !offered
+  const editing = editingOn === pathname
+  const offered = available && !editing
+  const data = useDataState()
+  // Without the offer, old amounts still need a word: 更新 only where it cannot
+  // throw input away.
+  const text = offered ? '有新版本'
+    : data === 'stale' ? '資料可能不是最新'
+    : data === 'outdated' ? (editing ? '有新版本，資料可能不是最新，填完再更新' : '有新版本，資料可能不是最新')
+    : null
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
 
@@ -89,33 +96,39 @@ export function UpdateNotice() {
     if (result === 'new') { window.location.reload(); return }
     setBusy(false)
     setFailed(result === 'unknown')
+    // Rolled back to this version: the page can catch up by itself again.
+    void pageRefresh.retry()
   }
 
   return (
-    <div data-app-update={offered || stale || undefined}>
-      <p role="status" className="sr-only">{offered ? '有新版本' : stale && '資料可能不是最新'}</p>
-      {(offered || stale) && (
+    <div data-app-update={text !== null || undefined}>
+      <p role="status" className="sr-only">{text}</p>
+      {text && (
         <>
           {/* Room to scroll the end of the page clear of the notice */}
           <div aria-hidden="true" className="h-[calc(5rem+env(safe-area-inset-bottom))]" />
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-            <section aria-label={offered ? '版本更新' : '資料狀態'} className="anim-rise pointer-events-auto mx-auto flex max-w-lg items-center gap-1 rounded-2xl bg-white py-2.5 pl-4 pr-1.5 shadow-card-hover">
-              {offered ? (
+            <section aria-label={offered ? '版本更新' : '資料狀態'} className="anim-rise pointer-events-auto mx-auto flex max-w-lg items-center gap-1 rounded-2xl bg-white min-h-16 py-2.5 pl-4 pr-1.5 shadow-card-hover">
+              {!offered && data === 'stale' ? <StaleText /> : (
                 <>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-ink">有新版本</p>
+                    <p className="text-sm font-medium text-ink text-pretty">{text}</p>
                     {failed && <p role="alert" className="mt-0.5 text-xs text-ink-4">現在連不上，請稍後再試</p>}
                   </div>
-                  <button type="button" onClick={update} disabled={busy}
-                    className="min-h-11 shrink-0 rounded-lg bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
-                    {busy ? '更新中…' : '更新'}
-                  </button>
-                  <button type="button" onClick={appUpdate.dismiss} aria-label="先不更新"
-                    className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-4 transition-colors hover:bg-fill">
-                    <X size={18} aria-hidden="true" />
-                  </button>
+                  {!editing && (
+                    <button type="button" onClick={update} disabled={busy}
+                      className="min-h-11 shrink-0 rounded-lg bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
+                      {busy ? '更新中…' : '更新'}
+                    </button>
+                  )}
+                  {offered && (
+                    <button type="button" onClick={appUpdate.dismiss} aria-label="先不更新"
+                      className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-4 transition-colors hover:bg-fill">
+                      <X size={18} aria-hidden="true" />
+                    </button>
+                  )}
                 </>
-              ) : <StaleText />}
+              )}
             </section>
           </div>
         </>

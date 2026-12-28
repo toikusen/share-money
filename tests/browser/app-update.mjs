@@ -182,6 +182,7 @@ const notice = page => page.getByRole('region', { name: '版本更新' })
 const updateButton = page => notice(page).getByRole('button', { name: '更新', exact: true })
 const serviceWorker = page => page.waitForFunction(() => navigator.serviceWorker.controller !== null)
 const staleNote = page => page.getByRole('button', { name: '再試一次' })
+const OLD_AMOUNTS = '有新版本，金額可能不是最新，關閉後按更新'
 const settle = page => page.waitForTimeout(700)
 
 /** Opens `url` on build A as a phone would, signed in unless told otherwise. */
@@ -321,6 +322,7 @@ const FLOWS = {
     await checkUntouched(world, page, 'while a payment was being filled in')
     check(await page.inputValue('#settle-amount') === '777', 'the typed amount is gone')
     check(await notice(page).count() === 0, 'the offer shows over an open form')
+    check(await page.getByText(/可能不是最新/).count() === 0, 'a new version alone puts a line in the form')
     await shot(page, `${world.name}-form`)
     await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
     await notice(page).waitFor()
@@ -529,6 +531,118 @@ const FLOWS = {
     world.spoil = null
     await form.getByRole('button', { name: '再試一次' }).click()
     await checkCaughtUp(world, page)
+    return page
+  },
+
+  /** First no answer, then a new version: the amounts are still old, and the form must say so. */
+  async paymentThenNew(world, browser) {
+    const page = await returnToTrouble(world, browser, () => { world.spoil = 'serverError' })
+    const form = page.getByRole('dialog')
+    await form.getByText('資料可能不是最新').waitFor()
+    world.spoil = null
+    world.deploy('b')
+    await form.getByText(OLD_AMOUNTS).waitFor()
+    check(await staleNote(page).count() === 0, '再試一次 cannot help any more')
+    check(await page.inputValue('#settle-amount') === '777', 'the typed amount is gone')
+    await shot(page, `${world.name}-form`)
+    // Coming back, or losing the connection again, does not take the words away.
+    world.down = true
+    await comeBack(page)
+    await checkUntouched(world, page, 'with old amounts in the form')
+    check(await form.getByText(OLD_AMOUNTS).isVisible(), 'the explanation is gone')
+    world.down = false
+    await form.getByRole('button', { name: '取消' }).click()
+    await notice(page).waitFor()
+    check(await page.getByText(/可能不是最新/).count() === 0, 'more than the offer at the bottom')
+    await pressUpdate(world, page, 'b')
+    check(await page.getByText(/可能不是最新/).count() === 0, 'still says so after updating')
+    return page
+  },
+
+  /** The same, found by 再試一次 after the retries have ended. */
+  async retryThenNew(world, browser) {
+    const page = await returnToTrouble(world, browser, () => { world.spoil = 'serverError' })
+    const form = page.getByRole('dialog')
+    await form.getByText('資料可能不是最新').waitFor()
+    for (let i = 0; i < 8; i++) { await page.clock.fastForward(MINUTE); await page.waitForTimeout(150) }
+    const asked = world.versionAsked
+    world.spoil = null
+    world.deploy('b')
+    await form.getByRole('button', { name: '再試一次' }).click()
+    await form.getByText(OLD_AMOUNTS).waitFor()
+    check(world.versionAsked === asked + 1, 'the button did not find it')
+    await checkUntouched(world, page, 'after 再試一次')
+    check(await form.getByText(OLD_AMOUNTS).isVisible(), 'the explanation is gone')
+    check(await page.inputValue('#settle-amount') === '777', 'the typed amount is gone')
+    return page
+  },
+
+  /** The first answer after a short gap is already the new version. */
+  async blipThenNew(world, browser) {
+    const page = await returnToTrouble(world, browser, () => { world.down = true })
+    await page.waitForTimeout(500)
+    check(await page.getByText(/可能不是最新/).count() === 0, 'a short gap already shows the note')
+    world.deploy('b')
+    world.down = false
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await page.getByRole('dialog').getByText(OLD_AMOUNTS).waitFor()
+    check(await page.inputValue('#settle-amount') === '777', 'the typed amount is gone')
+    await checkUntouched(world, page, 'when the first answer was a new version')
+    return page
+  },
+
+  /** The new version answers before the page had said anything. */
+  async expenseThenNew(world, browser) {
+    const page = await open(world, browser, TRIP)
+    await page.getByRole('button', { name: '記一筆' }).first().click()
+    await page.fill('#ef-title', '打到一半')
+    world.spoil = 'serverError'
+    await comeBack(page)
+    await page.waitForTimeout(500)
+    world.spoil = null
+    world.deploy('b')
+    await page.getByRole('dialog').getByText(OLD_AMOUNTS).waitFor()
+    check(await page.inputValue('#ef-title') === '打到一半', 'the typed title is gone')
+    await checkUntouched(world, page, 'with old amounts behind the form')
+    return page
+  },
+
+  /** The offer stays away from unsent input on the page itself; the explanation does not. */
+  async inlineThenNew(world, browser) {
+    const page = await open(world, browser, '/settings')
+    await page.locator('#display_name').fill('打到一半')
+    world.spoil = 'serverError'
+    await comeBack(page)
+    await staleNote(page).waitFor()
+    world.spoil = null
+    world.deploy('b')
+    await page.getByText('有新版本，資料可能不是最新，填完再更新').last().waitFor()
+    check(await notice(page).count() === 0, 'the offer lies over unsent input')
+    check(await page.getByRole('button', { name: '更新', exact: true }).count() === 0, '更新 would throw the input away')
+    check(await page.inputValue('#display_name') === '打到一半', 'the typed name is gone')
+    await checkUntouched(world, page, 'with unsent input')
+    return page
+  },
+
+  async dismissedThenNew(world, browser) {
+    const page = await open(world, browser, `${TRIP}/balance`)
+    world.spoil = 'serverError'
+    await comeBack(page)
+    await staleNote(page).waitFor()
+    world.spoil = null
+    world.deploy('b')
+    await notice(page).getByRole('button', { name: '先不更新' }).click()
+    const status = page.getByRole('region', { name: '資料狀態' })
+    await status.getByText('有新版本，資料可能不是最新').waitFor()
+    await page.getByRole('button', { name: '記錄我已付款' }).click()
+    await page.getByRole('dialog').getByText(OLD_AMOUNTS).waitFor()
+    await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
+    await settle(page)
+    await shot(page, `${world.name}-page`)
+    await checkUntouched(world, page, 'after it was put off')
+    await status.getByRole('button', { name: '更新', exact: true }).click()
+    await page.waitForFunction(() => window.notReloaded === undefined && document.readyState === 'complete')
+    check(world.documents.join() === 'a,b', `loaded ${world.documents}`)
     return page
   },
 

@@ -5,6 +5,13 @@ const RETRY_AFTER_MS = [2_000, 5_000, 15_000, 30_000, 60_000]
 /** A phone often needs a second to reconnect; only say something when it takes longer. */
 const SAY_SO_AFTER_MS = 4_000
 
+/**
+ * How old the data on the page is: `stale` may be refreshed any moment;
+ * `outdated` missed a refresh and then a new version came out, so only loading
+ * the page again helps.
+ */
+export type DataState = 'fresh' | 'stale' | 'outdated'
+
 type Timer = ReturnType<typeof setTimeout>
 
 /**
@@ -12,12 +19,15 @@ type Timer = ReturnType<typeof setTimeout>
  * connection, or once a new version is deployed, router.refresh() falls back to
  * loading the whole page. When the version cannot be read the refresh is owed:
  * it is retried, and after a few seconds the page says it may be out of date.
+ * It stays owed when the answer then is a new version.
  */
 export function createPageRefresh(check: () => Promise<VersionCheck>) {
   const listeners = new Set<() => void>()
   /** Any number of requests is paid with one refresh. */
   let owed: (() => void) | null = null
-  let stale = false
+  /** An owed refresh was put off at least once */
+  let missed = false
+  let state: DataState = 'fresh'
   let watching = false
   let retries = 0
   let retryTimer: Timer | null = null
@@ -25,9 +35,9 @@ export function createPageRefresh(check: () => Promise<VersionCheck>) {
 
   const mayWait = () => watching && document.visibilityState !== 'hidden'
 
-  function setStale(next: boolean) {
-    if (stale === next) return
-    stale = next
+  function setState(next: DataState) {
+    if (state === next) return
+    state = next
     listeners.forEach(listener => listener())
   }
 
@@ -40,23 +50,29 @@ export function createPageRefresh(check: () => Promise<VersionCheck>) {
   async function pay(): Promise<VersionCheck> {
     if (retryTimer) clearTimeout(retryTimer)
     retryTimer = null
-    if (!sayTimer && !stale && mayWait()) {
-      sayTimer = setTimeout(() => { sayTimer = null; setStale(true) }, SAY_SO_AFTER_MS)
+    if (!sayTimer && state === 'fresh' && mayWait()) {
+      sayTimer = setTimeout(() => { sayTimer = null; setState('stale') }, SAY_SO_AFTER_MS)
     }
     const result = await check()
     if (!owed) return result // paid by another check meanwhile
     if (result === 'unknown') {
-      if (!retryTimer && mayWait() && retries < RETRY_AFTER_MS.length) {
+      missed = true
+      if (state !== 'outdated' && !retryTimer && mayWait() && retries < RETRY_AFTER_MS.length) {
         retryTimer = setTimeout(() => void pay(), RETRY_AFTER_MS[retries++])
       }
       return result
     }
-    // A new version is offered instead: this page can no longer refresh.
-    const refresh = owed
-    owed = null
     retries = 0
     stopTimers()
-    setStale(false)
+    if (result === 'new' && (missed || state !== 'fresh')) {
+      setState('outdated')
+      return result
+    }
+    // With nothing missed before, the offer of the new version is enough.
+    const refresh = owed
+    owed = null
+    missed = false
+    setState('fresh')
     if (result === 'same') refresh()
     return result
   }
@@ -96,8 +112,7 @@ export function createPageRefresh(check: () => Promise<VersionCheck>) {
         window.removeEventListener('pagehide', stopTimers)
       }
     },
-    /** Whether to say that the data may be out of date */
-    isStale: () => stale,
+    getState: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
