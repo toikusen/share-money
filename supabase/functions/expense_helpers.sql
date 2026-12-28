@@ -739,13 +739,17 @@ BEGIN
   PERFORM 1 FROM trips
   WHERE id = (SELECT offline_trip_id FROM profiles WHERE id = p_offline_id) FOR SHARE;
 
+  -- Then the caller's profile (0032): deleting their account waits for this
+  -- link and removes it, or is seen by the check below.
+  PERFORM 1 FROM profiles WHERE id = auth.uid() FOR SHARE;
+
   SELECT offline_trip_id INTO v_trip_id FROM profiles WHERE id = p_offline_id;
   -- Same answer for "no such member" and "not your trip": don't leak existence.
   IF v_trip_id IS NULL
      OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM trips WHERE id = v_trip_id AND created_by = auth.uid()) THEN
+  IF NOT can_manage_members(v_trip_id) THEN
     RAISE EXCEPTION 'NOT_OWNER';
   END IF;
 
@@ -1037,7 +1041,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM trips t WHERE t.id = p_trip_id AND t.created_by = auth.uid()) THEN
+  IF NOT can_manage_members(p_trip_id) THEN
     RAISE EXCEPTION 'NOT_OWNER';
   END IF;
   RETURN QUERY SELECT b.user_id, b.offline_name, b.merged_existing,
@@ -1081,7 +1085,7 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
   END IF;
-  IF v_owner <> auth.uid() THEN RAISE EXCEPTION 'NOT_OWNER'; END IF;
+  IF NOT can_manage_members(p_trip_id) THEN RAISE EXCEPTION 'NOT_OWNER'; END IF;
 
   SELECT * INTO v_b FROM member_bindings b
   WHERE b.trip_id = p_trip_id AND b.user_id = p_user_id FOR UPDATE;
@@ -1146,6 +1150,27 @@ BEGIN
     RETURN jsonb_build_object('merged', true) || v_undo;
   END IF;
 
+  -- Releasing an account removes it from the trip. A manager (0032) may not use
+  -- that to get around what only the creator or the account itself decides.
+  -- The trip lock above keeps all three answers true until we are done: new
+  -- repayments and set_trip_manager wait for it, and the creator's profile is
+  -- locked here against an account deletion.
+  IF v_owner <> auth.uid() THEN
+    PERFORM 1 FROM profiles p WHERE p.id = v_owner AND p.deleted_at IS NULL FOR SHARE;
+    -- the account's expenses would go to someone who can never edit them
+    IF NOT FOUND THEN RAISE EXCEPTION 'OWNER_GONE'; END IF;
+    IF p_user_id <> auth.uid() AND EXISTS (SELECT 1 FROM trip_members tm
+         WHERE tm.trip_id = p_trip_id AND tm.user_id = p_user_id AND tm.is_manager) THEN
+      RAISE EXCEPTION 'TARGET_IS_MANAGER';
+    END IF;
+    -- the approval below would confirm repayments the account never confirmed
+    IF EXISTS (SELECT 1 FROM expenses e JOIN expense_splits s ON s.expense_id = e.id
+               WHERE e.trip_id = p_trip_id AND e.kind = 'settlement'
+                 AND s.user_id = p_user_id AND s.approval_status = 'pending') THEN
+      RAISE EXCEPTION 'TARGET_HAS_PENDING';
+    END IF;
+  END IF;
+
   UPDATE expenses e SET paid_by = v_b.offline_id
   WHERE e.trip_id = p_trip_id AND e.paid_by = p_user_id;
   UPDATE expenses e SET created_by = v_owner
@@ -1157,7 +1182,7 @@ BEGIN
 
   UPDATE activity_logs a SET details = replace(a.details::text, p_user_id::text, v_b.offline_id::text)::jsonb
   WHERE a.trip_id = p_trip_id AND a.details::text LIKE '%' || p_user_id::text || '%'
-    AND a.action NOT IN ('member.bound', 'member.unbound');
+    AND a.action NOT IN ('member.bound', 'member.unbound', 'member.manager_added', 'member.manager_removed');
 
   -- Undo snapshots of merges in this trip follow the new id (0030): for them
   -- this is a plain rename, not an edit.
@@ -1299,7 +1324,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM trips t WHERE t.id = p_trip_id AND t.created_by = auth.uid()) THEN
+  IF NOT can_manage_members(p_trip_id) THEN
     RAISE EXCEPTION 'NOT_OWNER';
   END IF;
   -- One answer for merged, bound, deleted, unknown and another trip's member.
@@ -1454,10 +1479,9 @@ BEGIN
   -- Double click / retry after a lost response.
   SELECT b.offline_name INTO v_name
   FROM member_merges m
-  JOIN trips t ON t.id = m.trip_id AND t.created_by = auth.uid()
   JOIN member_bindings b ON b.trip_id = m.trip_id AND b.user_id = m.user_id AND b.offline_id = m.offline_id
   WHERE m.trip_id = p_trip_id AND m.offline_id = p_offline_id AND m.user_id = p_user_id
-    AND m.undone_at IS NULL AND m.version = p_version;
+    AND m.undone_at IS NULL AND m.version = p_version AND can_manage_members(m.trip_id);
   IF v_name IS NOT NULL THEN
     RETURN jsonb_build_object('offline_name', v_name, 'already_done', true);
   END IF;
@@ -1513,3 +1537,61 @@ END;
 $$;
 REVOKE EXECUTE ON FUNCTION merge_offline_member(uuid, uuid, uuid, text, jsonb) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION merge_offline_member(uuid, uuid, uuid, text, jsonb) TO authenticated;
+
+-- The one answer to "may the caller manage 臨時成員 here": a member whose
+-- account is not deleted, and the trip's creator or a manager. Never NULL.
+CREATE OR REPLACE FUNCTION can_manage_members(p_trip_id uuid)
+RETURNS boolean LANGUAGE sql STABLE
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM trip_members me
+    JOIN trips t ON t.id = me.trip_id
+    JOIN profiles p ON p.id = me.user_id AND p.deleted_at IS NULL
+    WHERE me.trip_id = p_trip_id AND me.user_id = auth.uid()
+      AND (me.is_manager OR t.created_by = me.user_id));
+$$;
+REVOKE EXECUTE ON FUNCTION can_manage_members(uuid) FROM public, anon, authenticated, service_role;
+
+-- ============================================================
+-- set_trip_manager (0032) — trip creator only: makes a member with an account a
+-- manager, or no longer one. Asking for what already is changes and logs nothing.
+-- Locks the trip like merge and unbind, so either they finish first or they
+-- see the change; then the profile, so an account being deleted is not missed.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION set_trip_manager(p_trip_id uuid, p_user_id uuid, p_manager boolean)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_owner uuid;
+BEGIN
+  SELECT t.created_by INTO v_owner FROM trips t WHERE t.id = p_trip_id FOR UPDATE;
+  PERFORM 1 FROM profiles p WHERE p.id = p_user_id FOR SHARE;
+
+  IF v_owner IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = auth.uid()) THEN
+    RAISE EXCEPTION 'NOT_MEMBER';
+  END IF;
+  IF v_owner <> auth.uid() OR NOT can_manage_members(p_trip_id) THEN RAISE EXCEPTION 'NOT_OWNER'; END IF;
+  IF p_manager IS NULL THEN RAISE EXCEPTION 'INVALID_VALUE'; END IF;
+  -- One answer for the creator, 臨時成員, deleted accounts and non-members.
+  IF p_user_id = v_owner
+     OR NOT EXISTS (SELECT 1 FROM trip_members tm JOIN profiles p ON p.id = tm.user_id
+                    WHERE tm.trip_id = p_trip_id AND tm.user_id = p_user_id
+                      AND p.offline_trip_id IS NULL AND p.deleted_at IS NULL) THEN
+    RAISE EXCEPTION 'TARGET_UNAVAILABLE';
+  END IF;
+
+  UPDATE trip_members tm SET is_manager = p_manager
+  WHERE tm.trip_id = p_trip_id AND tm.user_id = p_user_id AND tm.is_manager <> p_manager;
+  IF NOT FOUND THEN RETURN; END IF;
+
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (p_trip_id, auth.uid(), CASE WHEN p_manager THEN 'member.manager_added' ELSE 'member.manager_removed' END,
+          jsonb_build_object('user_id', p_user_id));
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION set_trip_manager(uuid, uuid, boolean) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION set_trip_manager(uuid, uuid, boolean) TO authenticated;

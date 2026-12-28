@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SHARE-MERGE-2 / 3: two real connections, binding, merging and undoing vs
+# SHARE-MERGE-2 / 3, SHARE-MANAGER-1: two real connections, binding, merging and undoing vs
 # everything that writes the same trip, in both orders. Run through run_local.sh (it commits fixtures and
 # adds a test trigger; never point it at a shared database).
 #
@@ -147,6 +147,32 @@ add "bound-unbind-then-delete"  a "$UNBIND" activity_logs c "$CDEL"  - NOT_OWNER
 add "bound-create-then-unbind"  c "$CMINE"  activity_logs a "$UNBIND" - -
 add "bound-confirm-then-unbind" c "$CCONF"  activity_logs a "$UNBIND" - -
 add "bound-confirmall-then-unbind" c 'SELECT approve_all_pending()' activity_logs a "$UNBIND" - -
+# managers (0032). mgr-*: c is a member and a manager; mom is being merged into b.
+DEMOTE='SELECT set_trip_manager(trip, who(name,$$c$$), false) FROM race WHERE name = :c'
+PROMOTEB='SELECT set_trip_manager(trip, who(name,$$b$$), true) FROM race WHERE name = :c'
+MLINK='SELECT create_member_claim(mom) FROM race WHERE name = :c'
+add "mgr-merge-then-demote"  c "$MERGE"  trip_members  a "$DEMOTE" - -
+add "mgr-demote-then-merge"  a "$DEMOTE" activity_logs c "$MERGE"  - NOT_OWNER
+add "mgr-merge-two-same"     c "$MERGE"  trip_members  a "$MERGE"  - '="already_done": true'
+add "mgr-merge-two-other"    c "$MERGE"  trip_members  a 'SELECT merge_offline_member(trip, mom, who(name,$$c$$), $$x$$, $${}$$) FROM race WHERE name = :c' - MEMBER_UNAVAILABLE
+add "mgr-link-then-demote"   c "$MLINK"  member_claims a "$DEMOTE" - -
+add "mgr-demote-then-link"   a "$DEMOTE" activity_logs c "$MLINK"  - NOT_OWNER
+# an account being deleted (one UPDATE from the service role) and made a manager
+gone() { echo 'UPDATE profiles SET deleted_at = now() WHERE id = who(:c, $$'"$1"'$$)'; }
+slowgone() { echo "BEGIN; $(gone "$1"); SELECT pg_sleep(1.5), :c; COMMIT"; }
+add "mgr-promote-then-gone"  a "$PROMOTEB" activity_logs b "$(gone b)" - -
+add "mgr-gone-then-promote"  b "$(slowgone b)" "" a "$PROMOTEB" - TARGET_UNAVAILABLE
+add "mgr-link-then-gone"     c "$MLINK"  member_claims c "$(gone c)" - -
+add "mgr-gone-then-link"     c "$(slowgone c)" "" c "$MLINK" - NOT_OWNER
+# boundm-*: c took over mom with a link and has nothing to confirm; b, a manager, releases c
+PAYC='SELECT create_settlement(trip, who(name,$$c$$), 5, $$TWD$$, now()) FROM race WHERE name = :c'
+PROMOTEC='SELECT set_trip_manager(trip, who(name,$$c$$), true) FROM race WHERE name = :c'
+add "boundm-pay-then-release"     a "$PAYC"     activity_logs b "$UNBIND"   - TARGET_HAS_PENDING
+add "boundm-release-then-pay"     b "$UNBIND"   activity_logs a "$PAYC"     - SPLIT_USER_NOT_MEMBER
+add "boundm-promote-then-release" a "$PROMOTEC" activity_logs b "$UNBIND"   - TARGET_IS_MANAGER
+add "boundm-release-then-promote" b "$UNBIND"   activity_logs a "$PROMOTEC" - TARGET_UNAVAILABLE
+add "boundm-gone-then-release"    a "$(slowgone a)" ""        b "$UNBIND"   - OWNER_GONE
+add "boundm-release-then-gone"    b "$UNBIND"   activity_logs a "$(gone a)" - -
 
 run() { # file, case, who, pause, sql
   { echo "SELECT act('$2', '$3');"; [[ -n "$4" ]] && echo "SELECT set_config('test.pause', '$4', false);"
@@ -156,12 +182,19 @@ run() { # file, case, who, pause, sql
 one() {
   IFS='~' read -r name w1 q1 pause w2 q2 e1 e2 <<<"$1"
   psql -q -v ON_ERROR_STOP=1 -c "SELECT fixture('$name')" >/dev/null
-  if [[ $name == bound-* ]]; then
+  if [[ $name == bound-* || $name == boundm-* ]]; then
     psql -q -v ON_ERROR_STOP=1 >/dev/null <<SQL
 SELECT act('$name', 'c'); SELECT claim_offline_member(tok) FROM race WHERE name = '$name';
 SELECT create_expense_with_splits(trip, 'by-c' || name, 10, 'TWD', who(name, 'c'), now(), sp(who(name, 'a'))) FROM race WHERE name = '$name';
 SELECT act('$name', 'a'); SELECT create_settlement(trip, who(name, 'c'), 3, 'TWD', now()) FROM race WHERE name = '$name';
 SQL
+  fi
+  if [[ $name == mgr-* ]]; then
+    psql -q -v ON_ERROR_STOP=1 -c "INSERT INTO trip_members (trip_id, user_id, is_manager) SELECT trip, who(name, 'c'), true FROM race WHERE name = '$name'" >/dev/null
+  fi
+  if [[ $name == boundm-* ]]; then
+    psql -q -v ON_ERROR_STOP=1 -c "UPDATE trip_members SET is_manager = true WHERE user_id = who('$name', 'b')" \
+      -c "SELECT act('$name', 'c')" -c "${CCONF//:c/'$name'}" >/dev/null
   fi
   if [[ $name == undo-* || $name == deadlock-undo ]]; then
     psql -q -v ON_ERROR_STOP=1 -c "SELECT act('$name', 'a')" -c "${MERGE//:c/'$name'}" >/dev/null
@@ -189,9 +222,14 @@ SQL
       (SELECT 'splits do not add up' FROM expenses e, t WHERE e.trip_id = trip AND amount <> (SELECT sum(amount) FROM expense_splits WHERE expense_id = e.id) LIMIT 1),
       (SELECT 'log names a vanished member' FROM activity_logs a, t, race r WHERE r.name = '$name' AND r.name NOT LIKE 'remove-%' AND a.trip_id = t.trip
          AND a.details::text LIKE '%' || r.mom || '%' AND a.action <> 'member.unbound' AND r.mom NOT IN (SELECT * FROM m) LIMIT 1),
+      (SELECT 'manager without an account' FROM trip_members tm JOIN profiles p ON p.id = tm.user_id, t WHERE trip_id = trip AND is_manager AND deleted_at IS NOT NULL LIMIT 1),
+      (SELECT 'link of someone who may not' FROM member_claims c, race r, trip_members tm WHERE r.name = '$name' AND c.offline_id = r.mom
+         AND tm.trip_id = r.trip AND tm.user_id = c.created_by AND NOT tm.is_manager AND c.created_by <> who(r.name, 'a') LIMIT 1),
       (SELECT 'member count ' || count(*) FROM m HAVING count(*) <> 3))")"
   [[ "$name" == join-self-then-* && "$left" == "member count 4" ]] && left=""   # plain join won: nobody bound
   [[ ( "$name" == merge-* || "$name" == remove-* || "$name" == deadlock-undo ) && "$left" == "member count 2" ]] && left=""                 # one person fewer, as asked
+  # c is an extra member there, and mom is still one unless the merge went through
+  [[ "$name" == mgr-* && "$name" != mgr-merge-* && "$left" == "member count 4" ]] && left=""
   [[ -n "$left" ]] && bad+=" data: $left"
   if [[ -n "$bad" ]]; then echo "FAIL  $name:$bad"; else echo "ok    $name"; fi
 }

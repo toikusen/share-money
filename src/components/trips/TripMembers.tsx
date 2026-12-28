@@ -6,9 +6,12 @@ import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAct
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
 import { BoundMember, type Binding } from './BoundMember'
+import { ManagerSettings } from './ManagerSettings'
 import { MergeMember, type MergeCandidate } from './MergeMember'
+import { AskToMerge, PickOffline, whoCanMerge } from './MergeStart'
+import { releaseBlock } from '@/lib/utils/member-merge'
 
-type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null }
+type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean }
 
 type Props = {
   tripId: string
@@ -17,9 +20,12 @@ type Props = {
   /** null = 純 TWD 帳本 */
   exchangeRate: number | null
   inviteUrl: string
-  /** 建立者才能產生專屬綁定連結(後端也會擋);任何成員都能新增、改名、刪除臨時成員 */
-  isOwner: boolean
-  /** 建立者才拿得到(trip_member_bindings) */
+  creatorId: string
+  /** 建立者或管理者:合併、解除綁定、專屬連結、臨時成員的照片(後端也會擋);任何成員都能新增、改名、刪除臨時成員 */
+  canManage: boolean
+  /** 還有還款要確認的人 */
+  pendingReceivers: string[]
+  /** 建立者和管理者才拿得到(trip_member_bindings) */
   bindings: Binding[]
   /** 成員 id → 照片網址;沒有照片的人不在裡面 */
   photos: Record<string, string>
@@ -30,6 +36,9 @@ const inputClass =
 
 type Dialog =
   | { kind: 'add' }
+  | { kind: 'managers' }
+  | { kind: 'merge-pick' }
+  | { kind: 'merge-ask' }
   | { kind: 'member'; member: Member }
   | { kind: 'bound'; member: Member; binding: Binding }
   // `members` as they were on opening: the result still names someone who is gone after the refresh
@@ -37,7 +46,7 @@ type Dialog =
   | null
 
 /** 成員頭像列 + 「＋ 成員」選單(複製邀請連結 / 新增臨時成員)+ 臨時成員小卡 */
-export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, isOwner, bindings, photos }: Props) {
+export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos }: Props) {
   const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
@@ -63,7 +72,11 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
   const candidates: MergeCandidate[] = members
     .filter(m => !m.offline_trip_id && !m.deleted_at)
     .map(m => ({ id: m.id, name: m.display_name, boundTo: bindings.find(b => b.user_id === m.id)?.offline_name ?? null }))
-  const canMerge = isOwner && candidates.some(c => c.boundTo === null)
+  const isCreator = currentUserId === creatorId
+  const guests = members.filter(m => m.offline_trip_id)
+  const creator = members.find(m => m.id === creatorId && !m.deleted_at)
+  const managers = members.filter(m => m.is_manager)
+  const canMerge = canManage && candidates.some(c => c.boundTo === null)
 
   function copyInvite() {
     setMenuOpen(false)
@@ -159,7 +172,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
         {menuOpen && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
-            <div role="menu" className="absolute right-0 mt-1.5 z-50 w-56 bg-white rounded-xl shadow-card-hover py-1.5">
+            <div role="menu" className="absolute right-0 mt-1.5 z-50 w-56 max-w-[calc(100vw-2.5rem)] bg-white rounded-xl shadow-card-hover py-1.5">
               <button role="menuitem" type="button" onClick={copyInvite}
                 className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
                 <span className="block text-[13.5px] text-ink">複製邀請連結</span>
@@ -170,6 +183,20 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
                 <span className="block text-[13.5px] text-ink">新增臨時成員</span>
                 <span className="block text-[11.5px] text-ink-4">沒有帳號或還沒加入的人，例如長輩</span>
               </button>
+              {guests.length > 0 && (
+                <button role="menuitem" type="button" onClick={() => open({ kind: canManage ? 'merge-pick' : 'merge-ask' })}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
+                  <span className="block text-[13.5px] text-ink">合併重複成員</span>
+                  <span className="block text-[11.5px] text-ink-4">臨時成員已經用自己的帳號加入了</span>
+                </button>
+              )}
+              {isCreator && (
+                <button role="menuitem" type="button" onClick={() => open({ kind: 'managers' })}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
+                  <span className="block text-[13.5px] text-ink">設定管理者</span>
+                  <span className="block text-[11.5px] text-ink-4">請別人幫忙處理臨時成員</span>
+                </button>
+              )}
             </div>
           </>
         )}
@@ -181,6 +208,37 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
           member={{ id: dialog.member.id, name: dialog.member.display_name }}
           binding={dialog.binding}
           self={dialog.member.id === currentUserId}
+          isCreator={isCreator}
+          blocked={releaseBlock({
+            creatorGone: !creator,
+            targetIsManager: dialog.member.is_manager === true,
+            self: dialog.member.id === currentUserId,
+            hasPending: pendingReceivers.includes(dialog.member.id),
+          })}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog?.kind === 'merge-pick' && (
+        <PickOffline
+          guests={guests.map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id] }))}
+          onPick={id => {
+            const picked = guests.find(m => m.id === id)
+            if (picked) open({ kind: 'merge', member: picked, members, candidates })
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog?.kind === 'merge-ask' && (
+        <AskToMerge creatorName={creator?.display_name ?? null} managerNames={managers.map(m => m.display_name)} onClose={() => setDialog(null)} />
+      )}
+
+      {dialog?.kind === 'managers' && (
+        <ManagerSettings
+          tripId={tripId}
+          members={members.filter(m => m.id !== creatorId && !m.offline_trip_id && !m.deleted_at)
+            .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager === true }))}
           onClose={() => setDialog(null)}
         />
       )}
@@ -230,7 +288,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
               臨時成員不用帳號、不用登入，可以當付款人和分攤人。分攤給他的費用會直接計入結算，由記帳的人負責，紀錄頁會留下是誰記的。
             </p>
 
-            {member && isOwner && (
+            {member && canManage && (
               <AvatarEditor id={member.id} name={member.display_name} photo={photos[member.id] ?? null} guest />
             )}
 
@@ -269,7 +327,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
               </button>
             )}
 
-            {member && isOwner && (
+            {member && canManage && (
               <div className="border-t border-edge pt-4 flex flex-col gap-2">
                 <button
                   type="button"
@@ -287,13 +345,13 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
                     <span>7 天內有效，只能用一次；重新產生後舊連結會失效。</span>
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。已經加入這個帳本的人不能用，請按上面的「這位已經用自己的帳號加入了」。還沒加入的人也可以用一般邀請連結，加入時選自己的名字。</p>
+                  <p className="text-xs text-ink-4">對方打開連結、登入後，「{member.display_name}」的帳目就會接到他的帳號上。已經加入這個帳本的人不能用，請按上面的「這位已經用自己的帳號加入了」。還沒加入的人也可以用一般邀請連結，加入時選自己的名字。如果建立者或其他管理者已經給過他連結，產生新的會讓舊的失效。</p>
                 )}
               </div>
             )}
-            {member && !isOwner && (
+            {member && !canManage && (
               <p className="border-t border-edge pt-4 text-xs text-ink-4">
-                {member.display_name}用邀請連結加入時，選自己的名字，原本的帳目就會接到他的帳號上。如果他已經加入了，請帳本建立者處理。
+                {member.display_name}用邀請連結加入時，選自己的名字，原本的帳目就會接到他的帳號上。如果他已經加入了，{whoCanMerge(creator?.display_name ?? null, managers.length > 0)}。
               </p>
             )}
             {member && !confirmRemove && (

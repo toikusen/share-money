@@ -24,7 +24,7 @@ async function setAvatar(memberId: string | null, mode: 'google' | 'text' | 'upl
   return { success: true }
 }
 
-/** Saves an uploaded photo. memberId: a 臨時成員 of a trip you created, or null for yourself. */
+/** Saves an uploaded photo. memberId: a 臨時成員 of a trip you created or manage, or null for yourself. */
 export async function uploadAvatarAction(memberId: string | null, formData: FormData): Promise<Result> {
   const image = formData.get('image')
   if (!(image instanceof File) || image.size === 0) return { error: avatarErrorMessage('INVALID_IMAGE') }

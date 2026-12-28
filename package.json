@@ -11,7 +11,7 @@
     "preview": "opennextjs-cloudflare build && wrangler dev",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:browser": "node tests/browser/settlement-refresh.mjs",
+    "test:browser": "node tests/browser/trip-managers.mjs && SKIP_BUILD=1 node tests/browser/settlement-refresh.mjs",
     "postinstall": "node scripts/patch-next-react.mjs"
   },
   "dependencies": {

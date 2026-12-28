@@ -1,5 +1,7 @@
 # SHARE-AVATAR-1：成員大頭貼
 
+> 0032 起，帳本管理者也可以替臨時成員換照片，見 [SHARE-MANAGER-1](SHARE-MANAGER-1-trip-managers.md)。
+
 2026-12-28，migration 0031。owner 已同意：預設用 Google 帳號的照片，可以換成自己上傳的，也可以改回文字頭像；建立者可以替臨時成員放照片；只有同一本帳的人看得到。
 
 ## 三種狀態

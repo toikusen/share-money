@@ -34,6 +34,8 @@ export type TripMember = {
   trip_id: string
   user_id: string
   joined_at: string
+  /** 0032+: may manage 臨時成員 like the creator */
+  is_manager: boolean
 }
 
 export type Expense = {
@@ -104,7 +106,9 @@ export type ActivityEvent =
   | { action: 'member.renamed_offline'; details: { offline_id: string; old_name: string; name: string } }
   // actor = the account that bound, or the trip creator for a merge (0030+); merged = it was already a member
   | { action: 'member.bound'; details: { offline_name: string; user_id: string; merged: boolean } }
-  // actor = trip creator; user_id = the account that was removed (0026+); offline_id since 0029.
+  // user_id = who became, or no longer is, a manager; actor = trip creator (0032+)
+  | { action: 'member.manager_added' | 'member.manager_removed'; details: { user_id: string } }
+  // actor = trip creator or manager (0032+); user_id = the account that was removed (0026+); offline_id since 0029.
   // merged (0030+) = a merge was undone: the account stays, `changed` was edited since and left alone
   | { action: 'member.unbound'; details: { offline_name: string; user_id: string; offline_id?: string; merged?: true; restored?: number; deleted?: number; changed?: { expense_id: string; title: string }[] } }
 

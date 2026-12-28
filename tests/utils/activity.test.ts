@@ -199,6 +199,10 @@ describe('formatActivityText', () => {
       )).toBe('王小明 合併了「媽媽」的帳目')
     })
 
+    it('names who became a manager and who no longer is', () => {
+      expect(fmt({ action: 'member.manager_added', details: { user_id: 'u2' } })).toBe('小明 把 小華 設為管理者')
+      expect(fmt({ action: 'member.manager_removed', details: { user_id: 'u2' } })).toBe('小明 取消了 小華 的管理者身分')
+    })
     it('formats member.unbound from the name snapshot', () => {
       expect(formatActivityText(
         { action: 'member.unbound', details: { offline_name: '媽媽', user_id: 'u1' } }, '王小美', nameOf,

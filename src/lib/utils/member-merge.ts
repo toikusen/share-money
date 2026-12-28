@@ -29,7 +29,10 @@ export type MergePreview = {
   version: string
   choices: MergeChoices
   expenses: MergeExpense[]
-  settlements: { expense_id: string; becomes_self: boolean; becomes_locked: boolean }[]
+  settlements: {
+    expense_id: string; amount: number; currency: Currency; from_user: string; to_user: string
+    becomes_self: boolean; becomes_locked: boolean
+  }[]
   nets: MergeNet[]
   expense_count: number
 }
@@ -47,7 +50,7 @@ export const LEDGER_CHANGED = '帳目剛剛有人改過，下面是最新的金�
 
 const MESSAGES: Record<string, string> = {
   NOT_MEMBER: '你已經不在這個帳本裡，不能處理成員。',
-  NOT_OWNER: '只有帳本建立者可以合併或復原成員。',
+  NOT_OWNER: '只有帳本建立者或管理者可以處理成員，你現在沒有這個權限。',
   MEMBER_UNAVAILABLE: '這位臨時成員已經不在了，可能剛剛已經合併、被本人接手或刪除。請關閉後看最新的成員。',
   TARGET_UNAVAILABLE: '你選的人已經不在這個帳本裡。請關閉後重新選。',
   ALREADY_BOUND_ANOTHER: '你選的人已經接過另一位臨時成員的帳，一個帳號只能接一位。請選別人。',
@@ -56,11 +59,28 @@ const MESSAGES: Record<string, string> = {
   TRY_AGAIN: '剛好有人同時在改帳，這次沒有完成，帳目都沒有動。請再按一次。',
   NOT_BOUND: '這位已經復原過了。請關閉後看最新的成員。',
   MERGED_BINDING: '這次合併比較早，當時沒有留下紀錄，所以不能復原。',
+  TARGET_IS_MANAGER: '這位也是管理者，只有帳本建立者可以解除他的綁定。請找建立者處理。',
+  TARGET_HAS_PENDING: '這位還有還款沒確認，現在解除會變成沒問過他就算數。請等他確認，或請帳本建立者解除。',
+  OWNER_GONE: '不能解除。帳本建立者已經刪除帳號，解除後這位記的帳會沒有人能修改。',
 }
 
 /** Trying the same thing again cannot help: what is on screen no longer exists. */
-const FINAL = new Set(['NOT_MEMBER', 'NOT_OWNER', 'MEMBER_UNAVAILABLE', 'TARGET_UNAVAILABLE', 'ALREADY_BOUND_ANOTHER', 'NOT_BOUND', 'MERGED_BINDING'])
+const FINAL = new Set(['NOT_MEMBER', 'NOT_OWNER', 'MEMBER_UNAVAILABLE', 'TARGET_UNAVAILABLE', 'ALREADY_BOUND_ANOTHER', 'NOT_BOUND', 'MERGED_BINDING', 'TARGET_IS_MANAGER', 'TARGET_HAS_PENDING', 'OWNER_GONE'])
 export const isFinalError = (code: string) => FINAL.has(code)
+/**
+ * Why a manager can't release (解除綁定) an account, before they try; null = go
+ * ahead. unbind_member decides, in the same order. Never applies to the creator,
+ * nor to undoing a merge.
+ */
+export function releaseBlock({ creatorGone, targetIsManager, self, hasPending }: {
+  creatorGone: boolean; targetIsManager: boolean; self: boolean; hasPending: boolean
+}): string | null {
+  if (creatorGone) return MESSAGES.OWNER_GONE
+  if (targetIsManager && !self) return MESSAGES.TARGET_IS_MANAGER
+  if (!hasPending) return null
+  return self ? '你還有還款沒確認。請先確認，再解除自己的綁定。' : MESSAGES.TARGET_HAS_PENDING
+}
+
 /** After a request that may have changed something: the page behind may be old. */
 export const isStaleAfter = (code: string) => isFinalError(code) || code === 'UNKNOWN'
 

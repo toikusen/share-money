@@ -44,6 +44,14 @@ describe('MergeReview', () => {
     expect(t).toContain('其他成員原本要付NT$10')
     expect(t).not.toContain('已離開')
   })
+  it('names each repayment that counts as confirmed by the account from then on', () => {
+    const repay = { expense_id: 's1', amount: 1000, currency: 'TWD' as const, from_user: 'me', to_user: 'dad', becomes_self: false, becomes_locked: true }
+    const t = view({ settlements: [repay, { ...repay, expense_id: 's2', amount: 7, becomes_locked: false }] })
+    expect(t).toContain('有關的1筆還款，合併後會算成王大明的，直接當作已確認')
+    expect(t).toContain('你還給王大明NT$1,000')
+    expect(t).not.toContain('NT$7')
+    expect(view()).not.toContain('還款')
+  })
   it('warns about someone who was settled', () => {
     expect(view({ nets: [{ user_id: 'mei', currency: 'TWD', before: 0, after: -50 }] })).toContain('張小美原本已經結清，合併後會再出現差額')
     expect(view({ nets: [{ user_id: 'wang', currency: 'TWD', before: 0, after: -50 }] })).toContain('王大明自己原本不用付也不用收，接了「爸爸」的帳以後會有差額')
@@ -52,8 +60,8 @@ describe('MergeReview', () => {
 })
 
 describe('BoundMember', () => {
-  const card = (binding: { merged: boolean; can_undo?: boolean }) => text(
-    <BoundMember tripId="t1" member={{ id: 'wang', name: '王大明' }} self={false} onClose={() => {}} binding={{ user_id: 'wang', offline_name: '爸爸', ...binding }} />)
+  const card = (binding: { merged: boolean; can_undo?: boolean }, props: { isCreator?: boolean; blocked?: string | null } = {}) => text(
+    <BoundMember tripId="t1" member={{ id: 'wang', name: '王大明' }} self={false} isCreator blocked={null} onClose={() => {}} {...props} binding={{ user_id: 'wang', offline_name: '爸爸', ...binding }} />)
   it('offers to undo a merge that can be undone', () => {
     const t = card({ merged: true, can_undo: true })
     expect(t).toContain('復原合併')
@@ -67,6 +75,16 @@ describe('BoundMember', () => {
   })
   it('still releases a member bound on joining', () => {
     expect(card({ merged: false, can_undo: true })).toContain('解除綁定')
+  })
+  it('tells a manager why not, and only a manager, and only when releasing', () => {
+    const release = { merged: false, can_undo: true }
+    const t = card(release, { isCreator: false, blocked: '原因' })
+    expect(t).toContain('原因')
+    expect(t).not.toContain('解除綁定')
+    expect(t).not.toContain('無法自動解除')
+    expect(card(release, { isCreator: false, blocked: null })).toContain('解除綁定')
+    expect(card(release, { isCreator: true, blocked: '原因' })).toContain('解除綁定')
+    expect(card({ merged: true, can_undo: true }, { isCreator: false, blocked: '原因' })).toContain('復原合併')
   })
 })
 

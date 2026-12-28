@@ -107,7 +107,7 @@ export async function removeOfflineMemberAction(tripId: string, offlineId: strin
   return { success: true }
 }
 
-/** Trip creator only (RPC enforces). Re-issuing invalidates the previous link. */
+/** Trip creator or a manager (RPC enforces). Re-issuing invalidates the previous link. */
 export async function createMemberClaimAction(offlineId: string) {
   const supabase = await createClient()
   const { data, error } = await supabase.rpc('create_member_claim', { p_offline_id: offlineId })
@@ -135,7 +135,7 @@ export async function claimOfflineMemberAction(token: string) {
   redirect(`/trips/${row.trip_id}`)
 }
 
-/** Trip creator only (RPC enforces). Changes nothing; `picked` may name only some of the expenses. */
+/** Trip creator or a manager (RPC enforces). Changes nothing; `picked` may name only some of the expenses. */
 export async function previewMemberMergeAction(
   tripId: string, offlineId: string, userId: string, picked: MergeChoices,
 ): Promise<{ preview: MergePreview } | MergeError> {
@@ -147,7 +147,7 @@ export async function previewMemberMergeAction(
   return { preview: data as MergePreview }
 }
 
-/** Trip creator only (RPC enforces). `version` and `choices` come unchanged from the preview on screen. */
+/** Trip creator or a manager (RPC enforces). `version` and `choices` come unchanged from the preview on screen. */
 export async function mergeOfflineMemberAction(
   tripId: string, offlineId: string, userId: string, version: string, choices: MergeChoices,
 ): Promise<{ offlineName: string } | MergeError> {
@@ -159,13 +159,13 @@ export async function mergeOfflineMemberAction(
   if (error || !result) return reportMergeError('Failed to merge an offline member', error, true)
 
   // already_done = double click or retry: everyone was told the first time.
-  if (!result.already_done) await notifyByCreator(supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId))
+  if (!result.already_done) await notifyByCaller(supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId))
   revalidateLedger(tripId)
   return { offlineName: result.offline_name }
 }
 
 /**
- * Trip creator only (RPC enforces). Undoes a merge (the account stays), or
+ * Trip creator or a manager (RPC enforces). Undoes a merge (the account stays), or
  * releases a member bound on joining (the account leaves the trip).
  */
 export async function unbindMemberAction(tripId: string, userId: string): Promise<{ result: UndoResult } | MergeError> {
@@ -174,9 +174,27 @@ export async function unbindMemberAction(tripId: string, userId: string): Promis
   const result = data as UndoResult | null
   if (error || !result) return reportMergeError('Failed to unbind a member', error, true)
 
-  if (result.merged) await notifyByCreator(supabase, tripId, userId, name => memberUndonePayload(name, tripId))
+  if (result.merged) await notifyByCaller(supabase, tripId, userId, name => memberUndonePayload(name, tripId))
   revalidateLedger(tripId)
   return { result }
+}
+
+/** Trip creator only (RPC enforces). */
+export async function setTripManagerAction(tripId: string, userId: string, manager: boolean): Promise<{ success: true } | { error: string }> {
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('set_trip_manager', { p_trip_id: tripId, p_user_id: userId, p_manager: manager })
+  if (error) {
+    const known: Record<string, string> = {
+      NOT_MEMBER: '你已經不在這個帳本裡。',
+      NOT_OWNER: '只有帳本建立者可以設定管理者。',
+      TARGET_UNAVAILABLE: '這位已經不在帳本裡，或已經刪除帳號。',
+    }
+    if (Object.hasOwn(known, error.message)) return { error: known[error.message] }
+    console.error('Failed to set a trip manager', error)
+    return { error: '沒有設定成功，請再試一次。' }
+  }
+  revalidatePath(`/trips/${tripId}`)
+  return { success: true }
 }
 
 function reportMergeError(what: string, error: { message: string; code?: string } | null, sent: boolean): MergeError {
@@ -185,8 +203,7 @@ function reportMergeError(what: string, error: { message: string; code?: string 
   return mapped
 }
 
-/** The caller is the trip creator: the RPC before this refused anyone else. */
-async function notifyByCreator(
+async function notifyByCaller(
   supabase: SupabaseClient, tripId: string, userId: string, payloadFor: (userName: string) => NotificationPayload,
 ) {
   try {
