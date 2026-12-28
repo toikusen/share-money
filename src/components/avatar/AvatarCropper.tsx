@@ -1,8 +1,11 @@
 'use client'
 
-import { useEffect, useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { uploadAvatarAction } from '@/lib/actions/avatars'
+import { TroubleNote } from '@/components/TroubleNote'
+import { markUnsent, sendsFrom } from '@/lib/unsent'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { AVATAR_SIZE } from '@/lib/utils/avatar'
 import { cropRect, INITIAL_CROP, MAX_ZOOM, moveCrop } from '@/lib/utils/crop'
 
@@ -27,8 +30,7 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
   const [view, setView] = useState(INITIAL_CROP)
-  const [error, setError] = useState<string | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
   const { naturalWidth: width, naturalHeight: height } = image
 
   const move = (by: Parameters<typeof moveCrop>[3]) => setView(current => moveCrop(width, height, current, by))
@@ -46,20 +48,14 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
   }, [image, width, height, view])
 
   function save() {
-    setError(null)
-    startTransition(async () => {
-      try {
-        const blob = await new Promise<Blob | null>(resolve => canvas.current!.toBlob(resolve, 'image/jpeg', 0.85))
-        if (!blob) { setError('照片處理失敗，請換一張試試'); return }
-        const data = new FormData()
-        data.set('image', blob, 'avatar.jpg')
-        const result = await uploadAvatarAction(memberId, data)
-        if ('error' in result) { setError(result.error); return }
-        onClose()
-      } catch {
-        setError('儲存失敗，請檢查網路後再試')
-      }
-    })
+    sendsFrom(dialog.current)
+    void run(async () => {
+      const blob = await new Promise<Blob | null>(resolve => canvas.current!.toBlob(resolve, 'image/jpeg', 0.85)).catch(() => null)
+      if (!blob) return { error: '照片處理失敗，請換一張試試' }
+      const data = new FormData()
+      data.set('image', blob, 'avatar.jpg')
+      return write('uploadAvatar', memberId, data)
+    }, onClose)
   }
 
   // Portal: this opens from inside another dialog's form, which it must not submit.
@@ -84,6 +80,7 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
           onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY } }}
           onPointerMove={e => {
             if (!drag.current) return
+            markUnsent(e.currentTarget)
             const side = e.currentTarget.clientWidth
             move({ dx: (drag.current.x - e.clientX) / side, dy: (drag.current.y - e.clientY) / side })
             drag.current = { x: e.clientX, y: e.clientY }
@@ -93,6 +90,7 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
           onKeyDown={e => {
             if (!ARROWS[e.key]) return
             e.preventDefault()
+            markUnsent(e.currentTarget)
             move(ARROWS[e.key])
           }}
         />
@@ -109,7 +107,7 @@ export function AvatarCropper({ image, memberId, onClose }: Props) {
             className="h-11 min-w-0 flex-1 accent-accent"
           />
         </label>
-        {error && <p role="alert" className="rounded-lg bg-owe/5 px-3 py-2 text-sm text-owe">{error}</p>}
+        <TroubleNote trouble={trouble} onChange={setTrouble} />
         <div className="flex gap-2">
           <button
             type="button"

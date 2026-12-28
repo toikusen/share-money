@@ -1,17 +1,18 @@
 // src/lib/actions/profile.ts
 'use server'
 
+import { getCaller } from '@/lib/supabase/caller'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { validateDisplayName } from '@/lib/utils/profile'
 import { validatePaymentAccount } from '@/lib/utils/payment-account'
+import { writeError } from '@/lib/utils/rpc-outcome'
 import { revalidatePath } from 'next/cache'
-import { redirect } from 'next/navigation'
 
 export async function updateDisplayNameAction(formData: FormData) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
 
   const validation = validateDisplayName(formData.get('display_name'))
   if (!validation.ok) return { error: validation.error }
@@ -23,7 +24,7 @@ export async function updateDisplayNameAction(formData: FormData) {
 
   if (error) {
     console.error('Failed to update display name', error)
-    return { error: '更新失敗，請稍後再試' }
+    return writeError(error, '更新失敗，請稍後再試')
   }
 
   // Display name appears across trips, expenses, and balance pages
@@ -33,8 +34,8 @@ export async function updateDisplayNameAction(formData: FormData) {
 
 export async function upsertPaymentAccountAction(formData: FormData) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
 
   const validation = validatePaymentAccount({
     bankCode: formData.get('bank_code'),
@@ -50,7 +51,7 @@ export async function upsertPaymentAccountAction(formData: FormData) {
   if (error) {
     // never log account details — error object alone is enough
     console.error('Failed to upsert payment account', error.code)
-    return { error: '儲存失敗，請稍後再試' }
+    return writeError(error, '儲存失敗，請稍後再試')
   }
 
   revalidatePath('/settings')
@@ -59,8 +60,8 @@ export async function upsertPaymentAccountAction(formData: FormData) {
 
 export async function deletePaymentAccountAction() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
 
   const { error } = await supabase
     .from('payment_accounts')
@@ -69,7 +70,7 @@ export async function deletePaymentAccountAction() {
 
   if (error) {
     console.error('Failed to delete payment account', error.code)
-    return { error: '刪除失敗，請稍後再試' }
+    return writeError(error, '刪除失敗，請稍後再試')
   }
 
   revalidatePath('/settings')
@@ -79,7 +80,7 @@ export async function deletePaymentAccountAction() {
 export async function signOutAction() {
   const supabase = await createClient()
   await supabase.auth.signOut()
-  redirect('/login')
+  return { success: true }
 }
 
 /**
@@ -89,8 +90,8 @@ export async function signOutAction() {
  */
 export async function deleteAccountAction() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: '請先登入' }
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
 
   const admin = createAdminClient()
 
@@ -100,7 +101,7 @@ export async function deleteAccountAction() {
     .eq('user_id', user.id)
   if (pushError) {
     console.error('Failed to delete push subscriptions', pushError)
-    return { error: '刪除失敗，請稍後再試' }
+    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
   }
 
   // The profiles row survives as a tombstone, so the payment_accounts FK
@@ -111,7 +112,7 @@ export async function deleteAccountAction() {
     .eq('user_id', user.id)
   if (paymentError) {
     console.error('Failed to delete payment account', paymentError.code)
-    return { error: '刪除失敗，請稍後再試' }
+    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
   }
 
   const { error: profileError } = await admin
@@ -124,16 +125,16 @@ export async function deleteAccountAction() {
     .eq('id', user.id)
   if (profileError) {
     console.error('Failed to anonymize profile', profileError)
-    return { error: '刪除失敗，請稍後再試' }
+    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
   }
 
   const { error: authError } = await admin.auth.admin.deleteUser(user.id)
   if (authError) {
     console.error('Failed to delete auth user', authError)
-    return { error: '刪除失敗，請稍後再試' }
+    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
   }
 
   // Auth user is gone — only clear local session cookies.
   await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
-  redirect('/login')
+  return { success: true }
 }

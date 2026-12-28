@@ -15,6 +15,8 @@ export type MergeState = {
   error: string | null
   /** Nothing to retry: these two can no longer be merged */
   final: boolean
+  /** The merge may have happened all the same */
+  unsure: boolean
 }
 
 type Calls = {
@@ -36,7 +38,7 @@ export type MergeSession = ReturnType<typeof createMergeSession>
  * request again would merge again.
  */
 export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Calls) {
-  let state: MergeState = { preview: null, picked: {}, loading: false, merging: false, outdated: null, error: null, final: false }
+  let state: MergeState = { preview: null, picked: {}, loading: false, merging: false, outdated: null, error: null, final: false, unsure: false }
   /** Choices the preview on screen was made with */
   let settled: MergeChoices = {}
   let latest = 0
@@ -53,7 +55,7 @@ export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Cal
   async function load(): Promise<void> {
     if (finished) return
     const mine = ++latest
-    set({ loading: true, error: null })
+    set({ loading: true, error: null, unsure: false })
     let picked = state.picked
     let reply = await request(picked)
 
@@ -101,7 +103,7 @@ export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Cal
     async confirm(): Promise<string | null> {
       const { preview, loading, merging, final } = state
       if (finished || !preview || loading || merging || final) return null
-      set({ merging: true, error: null, outdated: null })
+      set({ merging: true, error: null, unsure: false, outdated: null })
       const reply = await merge(preview).catch(() => thrown(true))
       if ('offlineName' in reply) {
         finished = true
@@ -114,7 +116,7 @@ export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Cal
         return null
       }
       const over = isFinalError(reply.code)
-      set({ merging: false, error: reply.error, final: over, ...(over && { preview: null }) })
+      set({ merging: false, error: reply.error, unsure: reply.code === 'UNKNOWN', final: over, ...(over && { preview: null }) })
       if (isStaleAfter(reply.code)) onStale()
       return null
     },

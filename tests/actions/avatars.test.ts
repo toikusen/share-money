@@ -34,7 +34,7 @@ describe('uploadAvatarAction', () => {
   it('passes a 臨時成員 on; the database decides whether I may', async () => {
     await uploadAvatarAction('mom', form(file(3)))
     expect(rpc.mock.calls[0][1].p_user_id).toBe('mom')
-    rpc.mockResolvedValue({ error: { message: 'NOT_ALLOWED' } })
+    rpc.mockResolvedValue({ error: { message: 'NOT_ALLOWED', code: 'P0001' } })
     expect(await uploadAvatarAction('mom', form(file(3)))).toEqual({ error: expect.stringContaining('不能更換') })
   })
   it('refuses missing, empty, non-file and oversized input before the database', async () => {
@@ -48,14 +48,14 @@ describe('uploadAvatarAction', () => {
   })
   it('does nothing when signed out', async () => {
     session.user = null
-    expect(await uploadAvatarAction(null, form(file(3)))).toEqual({ error: '請先登入' })
+    expect(await uploadAvatarAction(null, form(file(3)))).toEqual({ error: expect.stringContaining('請重新登入') })
     expect(rpc).not.toHaveBeenCalled()
   })
   it('does not claim success, or refresh, when saving fails', async () => {
-    rpc.mockResolvedValue({ error: { message: 'INVALID_IMAGE' } })
+    rpc.mockResolvedValue({ error: { message: 'INVALID_IMAGE', code: 'P0001' } })
     expect(await uploadAvatarAction(null, form(file(3)))).toEqual({ error: expect.stringContaining('JPG') })
     rpc.mockResolvedValue({ error: { message: 'fetch failed' } })
-    expect(await uploadAvatarAction(null, form(file(3)))).toEqual({ error: '儲存失敗，請稍後再試' })
+    expect(await uploadAvatarAction(null, form(file(3)))).toEqual({ error: expect.stringContaining('不確定'), unsure: true })
     expect(revalidatePath).not.toHaveBeenCalled()
   })
 })

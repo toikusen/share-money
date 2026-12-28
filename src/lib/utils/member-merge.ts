@@ -1,4 +1,5 @@
 import { convertToTWD, formatAmount, formatTWD } from '@/lib/utils/currency'
+import { accessError, type AccessError } from '@/lib/utils/access'
 import type { Currency } from '@/types/database'
 
 // Merging a 臨時成員 (offline member) into the account of the same person:
@@ -42,7 +43,7 @@ export type UndoResult =
   | { merged: false }
   | { merged: true; restored: number; changed: { expense_id: string; title: string }[]; deleted: number }
 
-export type MergeError = { code: string; error: string }
+export type MergeError = { code: string; error: string; access?: AccessError['access'] }
 
 const AMOUNTS_FAILED = '現在算不出合併後的金額，可能是網路不穩。請再試一次。'
 const OUTCOME_UNKNOWN = '出了點問題，不確定有沒有完成。請檢查網路後再按一次，不會重複處理。'
@@ -95,6 +96,8 @@ export function mergeError(error: { message?: string; code?: string } | null, se
   if (later) {
     return { code: 'UNDO_LATER_MERGE_FIRST', error: `要先復原比較晚合併的「${later[1]}」，再回來復原這一位。` }
   }
+  const access = error && accessError(error)
+  if (access) return { code: 'ACCESS', ...access }
   const code = error?.code === '40P01' ? 'TRY_AGAIN' : message
   if (Object.hasOwn(MESSAGES, code)) return { code, error: MESSAGES[code] }
   return { code: 'UNKNOWN', error: sent ? OUTCOME_UNKNOWN : AMOUNTS_FAILED }

@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { addOfflineMemberAction, createMemberClaimAction, removeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
 import { BoundMember, type Binding } from './BoundMember'
@@ -53,16 +54,14 @@ type Dialog =
 
 /** 一列三個入口:成員名單(點臨時或綁定過的人看小卡)、「＋ 成員」選單、操作紀錄 */
 export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos }: Props) {
-  const router = useRouter()
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [name, setName] = useState('')
-  const [error, setError] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [claim, setClaim] = useState<{ url: string; copied: boolean } | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const { run: send, busy: isPending, trouble, setTrouble } = useWrite()
   const addButton = useRef<HTMLButtonElement>(null)
   /** What opened the dialog. A merge or undo may remove it, then 「＋ 成員」 takes the focus. */
   const opener = useRef<HTMLElement | null>(null)
@@ -102,31 +101,27 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
       opener.current = !menuOpen && active instanceof HTMLElement && active !== document.body ? active : addButton.current
     }
     setMenuOpen(false)
-    setError(null)
+    setTrouble(null)
     setConfirmRemove(false)
     setClaim(null)
     setName(next?.kind === 'member' ? next.member.display_name : '')
     setDialog(next)
   }
 
-  function run(action: () => Promise<{ error?: string; success?: boolean }>) {
-    setError(null)
-    startTransition(async () => {
-      const res = await action()
-      if (res.error) { setError(res.error); return }
-      setDialog(null)
-      router.refresh()
-    })
+  /** An answer only concerns the dialog it was asked from, which may be closed by then. */
+  const [askedFrom, setAskedFrom] = useState<Dialog>(null)
+  const run = (action: () => Promise<object>) => {
+    const mine = dialog
+    setAskedFrom(mine)
+    void send(action, () => setDialog(current => current === mine ? null : current))
   }
 
   function issueClaim(offlineId: string) {
-    setError(null)
-    startTransition(async () => {
-      const res = await createMemberClaimAction(offlineId)
-      if ('error' in res) { setError(res.error ?? null); return }
-      const copied = await navigator.clipboard.writeText(res.url).then(() => true, () => false)
-      setClaim({ url: res.url, copied })
-    })
+    setAskedFrom(dialog)
+    void send(() => write('createMemberClaim', offlineId), async ({ url }) => {
+      const copied = await navigator.clipboard.writeText(url).then(() => true, () => false)
+      setClaim({ url, copied })
+    }, false)
   }
 
   const member = dialog?.kind === 'member' ? dialog.member : null
@@ -288,8 +283,8 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
             onSubmit={e => {
               e.preventDefault()
               run(() => member
-                ? renameOfflineMemberAction(tripId, member.id, name)
-                : addOfflineMemberAction(tripId, name))
+                ? write('renameOfflineMember', tripId, member.id, name)
+                : write('addOfflineMember', tripId, name))
             }}
           >
             <div className="flex items-center justify-between">
@@ -325,7 +320,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
               />
             </div>
 
-            {error && <p role="alert" className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>}
+            <TroubleNote trouble={askedFrom === dialog ? trouble : null} onChange={setTrouble} />
 
             <button
               type="submit"
@@ -356,7 +351,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
                 >
                   {claim ? '重新產生專屬綁定連結' : '產生專屬綁定連結'}
                 </button>
-                {claim ? (
+                {claim && askedFrom === dialog ? (
                   <div className="text-xs text-ink-3 bg-fill rounded-xl px-3.5 py-2.5 flex flex-col gap-1">
                     <span className="font-medium text-ink-2">{claim.copied ? '✓ 已複製，傳給本人或幫他操作的家人' : '請手動複製這條連結'}</span>
                     <input readOnly value={claim.url} aria-label="專屬綁定連結" onFocus={e => e.currentTarget.select()}
@@ -377,7 +372,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
               <button
                 type="button"
                 disabled={isPending}
-                onClick={() => { setError(null); setConfirmRemove(true) }}
+                onClick={() => { setTrouble(null); setConfirmRemove(true) }}
                 className="w-full rounded-xl text-sm font-semibold py-2.5 text-owe hover:bg-owe/5 transition-colors disabled:opacity-50"
               >
                 刪除這位成員
@@ -398,7 +393,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
                   <button
                     type="button"
                     disabled={isPending}
-                    onClick={() => run(() => removeOfflineMemberAction(tripId, member.id, member.display_name))}
+                    onClick={() => run(() => write('removeOfflineMember', tripId, member.id, member.display_name))}
                     className="flex-1 rounded-lg text-sm font-semibold py-2 text-white bg-owe hover:opacity-90 transition-opacity disabled:opacity-50"
                   >
                     {isPending ? '刪除中…' : '確定刪除'}

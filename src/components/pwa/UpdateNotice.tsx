@@ -5,8 +5,11 @@ import { usePathname } from 'next/navigation'
 import { X } from 'lucide-react'
 import { APP_VERSION, appUpdate } from '@/lib/app-update'
 import { pageRefresh } from '@/lib/utils/refresh'
-import { noticeWords, StaleText, useDataState } from './StaleNote'
+import { takeSaved } from '@/lib/saved-notice'
+import { watchUnsent } from '@/lib/unsent'
+import { noticeWords, SAVED, SAVED_NOT_SHOWN, StaleText, useDataState, useSavedUnseen } from './StaleNote'
 
+const SAY_SAVED_FOR_MS = 10_000
 const CHECK_WHILE_OPEN_MS = 30 * 60_000
 
 /** Keeps the space in front of the notice as high as the notice, which grows with the text size. */
@@ -38,7 +41,14 @@ export function UpdateNotice() {
   const data = useDataState()
   // Without the offer, old amounts still need a word: 更新 only where it cannot
   // throw input away.
-  const text = offered ? '有新版本'
+  // First of all that something was saved: whoever does not see it records it again.
+  const saved = useSavedUnseen()
+  const [savedBefore, setSavedBefore] = useState(false)
+  const outdatedAfterSaving = saved && data === 'outdated'
+  const text = outdatedAfterSaving ? (editing ? `${SAVED}。有新版本，填完後請更新` : `${SAVED}，請更新`)
+    : saved && data === 'stale' ? SAVED_NOT_SHOWN
+    : savedBefore ? SAVED
+    : offered ? '有新版本'
     : data === 'stale' ? '資料可能不是最新'
     : data === 'outdated' ? (editing ? '有新版本，資料可能不是最新，填完再更新' : '有新版本，資料可能不是最新')
     : null
@@ -46,6 +56,14 @@ export function UpdateNotice() {
   const [failed, setFailed] = useState(false)
 
   useEffect(() => pageRefresh.watch(), [])
+  useEffect(() => watchUnsent(), [])
+  useEffect(() => {
+    if (!takeSaved()) return
+    // After the first render, like everything that only this browser knows
+    const show = setTimeout(() => setSavedBefore(true))
+    const hide = setTimeout(() => setSavedBefore(false), SAY_SAVED_FOR_MS)
+    return () => { clearTimeout(show); clearTimeout(hide) }
+  }, [])
   // Going to another page worked, so an owed refresh may work now too.
   useEffect(() => { void pageRefresh.retry() }, [pathname])
 
@@ -118,19 +136,19 @@ export function UpdateNotice() {
           <div aria-hidden="true" />
           <div ref={makeRoom} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
             <section aria-label={offered ? '版本更新' : '資料狀態'} className="anim-rise pointer-events-auto mx-auto flex max-w-lg flex-wrap items-center justify-end gap-1 rounded-2xl bg-white min-h-16 py-2.5 pl-4 pr-1.5 shadow-card-hover">
-              {!offered && data === 'stale' ? <StaleText /> : (
+              {data === 'stale' && (saved || !offered) ? <StaleText /> : (
                 <>
                   <div className={noticeWords}>
                     <p className="text-sm font-medium text-ink text-pretty">{text}</p>
                     {failed && <p role="alert" className="mt-0.5 text-xs text-ink-4">現在連不上，請稍後再試</p>}
                   </div>
-                  {!editing && (
+                  {!editing && text !== SAVED && (
                     <button type="button" onClick={update} disabled={busy}
                       className="min-h-11 shrink-0 rounded-lg bg-accent px-3.5 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:opacity-50">
                       {busy ? '更新中…' : '更新'}
                     </button>
                   )}
-                  {offered && (
+                  {offered && !outdatedAfterSaving && text !== SAVED && (
                     <button type="button" onClick={appUpdate.dismiss} aria-label="先不更新"
                       className="flex size-11 shrink-0 items-center justify-center rounded-lg text-ink-4 transition-colors hover:bg-fill">
                       <X size={18} aria-hidden="true" />

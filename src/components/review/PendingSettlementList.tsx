@@ -1,33 +1,18 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { confirmSettlementAction, rejectSettlementAction } from '@/lib/actions/expenses'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { formatAmount } from '@/lib/utils/currency'
 import type { PendingSettlement } from '@/lib/reviews'
 
 export function PendingSettlementList({ settlements }: { settlements: PendingSettlement[] }) {
-  const router = useRouter()
-  const [pending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
-
-  function run(action: () => Promise<{ error?: string; success?: boolean }>) {
-    setError(null)
-    startTransition(async () => {
-      const res = await action()
-      if (res?.error) { setError(res.error); return }
-      // Wrapped again after the await, so `pending` keeps every button disabled
-      // until the handled row is gone.
-      startTransition(() => router.refresh())
-    })
-  }
+  const { run, busy: pending, trouble, setTrouble } = useWrite()
 
   return (
     <div className="flex flex-col gap-4">
-      {error && (
-        <p className="text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{error}</p>
-      )}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
 
       <div className="flex flex-col gap-2.5">
         {settlements.map(s => {
@@ -55,7 +40,7 @@ export function PendingSettlementList({ settlements }: { settlements: PendingSet
                 <button
                   type="button"
                   disabled={pending}
-                  onClick={() => run(() => rejectSettlementAction(s.id, s.tripId))}
+                  onClick={() => run(() => write('rejectSettlement', s.id, s.tripId))}
                   className="flex-1 rounded-lg border border-line text-[13px] font-medium text-ink-2 py-2 hover:bg-fill transition-colors disabled:opacity-50"
                 >
                   拒絕
@@ -63,7 +48,7 @@ export function PendingSettlementList({ settlements }: { settlements: PendingSet
                 <button
                   type="button"
                   disabled={pending}
-                  onClick={() => run(() => confirmSettlementAction(s.id, s.tripId))}
+                  onClick={() => run(() => write('confirmSettlement', s.id, s.tripId))}
                   className="flex-1 rounded-lg bg-gain/10 text-[13px] font-semibold text-gain py-2 hover:bg-gain/15 transition-colors disabled:opacity-50"
                 >
                   確認收款

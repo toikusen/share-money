@@ -1,9 +1,11 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
+import { useRef, useState } from 'react'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarCropper } from '@/components/avatar/AvatarCropper'
-import { switchAvatarAction } from '@/lib/actions/avatars'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 
 type Props = {
   id: string
@@ -34,7 +36,7 @@ export function AvatarEditor({ id, name, photo, guest = false, offerGoogle = fal
   const input = useRef<HTMLInputElement>(null)
   const [image, setImage] = useState<HTMLImageElement | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [isPending, startTransition] = useTransition()
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
   const memberId = guest ? id : null
 
   async function pick(file: File | undefined) {
@@ -49,14 +51,7 @@ export function AvatarEditor({ id, name, photo, guest = false, offerGoogle = fal
 
   function switchTo(mode: 'google' | 'text') {
     setError(null)
-    startTransition(async () => {
-      try {
-        const result = await switchAvatarAction(memberId, mode)
-        if ('error' in result) setError(result.error)
-      } catch {
-        setError('儲存失敗，請檢查網路後再試')
-      }
-    })
+    void run(() => write('switchAvatar', memberId, mode))
   }
 
   return (
@@ -87,6 +82,7 @@ export function AvatarEditor({ id, name, photo, guest = false, offerGoogle = fal
         }}
       />
       {error && <p role="alert" className="rounded-lg bg-owe/5 px-3 py-2 text-sm text-owe">{error}</p>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
       <p className="text-xs text-ink-4">只有同一本帳的成員看得到。改用別的之後，原本上傳的照片會刪除。</p>
       {image && <AvatarCropper image={image} memberId={memberId} onClose={() => setImage(null)} />}
     </div>

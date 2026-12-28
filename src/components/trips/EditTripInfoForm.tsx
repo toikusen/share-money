@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { updateTripInfoAction } from '@/lib/actions/trips'
+import { useState } from 'react'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { LedgerTypeGrid } from '@/components/trips/LedgerTypeGrid'
-import { SheetAlert } from '@/components/trips/MemberSheet'
 import type { DateMode } from '@/lib/utils/ledger-type'
 import type { LedgerType } from '@/types/database'
 
@@ -33,19 +34,12 @@ function deriveDateMode(start: string, end: string): DateMode {
 
 /** Name, type and dates of a ledger; its creator only. */
 export function EditTripInfoForm({ tripId, name, type: initialType, startDate, endDate, onSaved }: Props) {
-  const [isPending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
   const [type, setType] = useState<LedgerType>(initialType)
   const [dateMode, setDateMode] = useState<DateMode>(deriveDateMode(startDate ?? '', endDate ?? ''))
 
   const handleSubmit = (formData: FormData) => {
-    setError(null)
-    startTransition(async () => {
-      const result = await updateTripInfoAction(tripId, formData)
-        .catch(() => ({ error: '不確定有沒有儲存。請檢查網路，再看一次帳本。' }))
-      if (result && 'error' in result && result.error) { startTransition(() => setError(result.error ?? null)); return }
-      onSaved()
-    })
+    void run(() => write('updateTripInfo', tripId, formData), onSaved)
   }
 
   return (
@@ -107,7 +101,7 @@ export function EditTripInfoForm({ tripId, name, type: initialType, startDate, e
           </div>
         )}
       </div>
-      {error && <SheetAlert>{error}</SheetAlert>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
       <button
         type="submit"
         disabled={isPending}

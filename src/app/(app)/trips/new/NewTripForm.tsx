@@ -2,11 +2,15 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { CURRENCIES, FOREIGN_CURRENCIES } from '@/lib/utils/currency'
 import { ledgerTypeMeta, type DateMode } from '@/lib/utils/ledger-type'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
 import { LedgerTypeGrid } from '@/components/trips/LedgerTypeGrid'
-import { createTripAction } from '@/lib/actions/trips'
+import { TroubleNote } from '@/components/TroubleNote'
+import { appUpdate } from '@/lib/app-update'
+import { NO_CONNECTION, useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
 
 const inputClass =
@@ -18,6 +22,8 @@ const DATE_MODES: ReadonlyArray<[DateMode, string]> = [
   ['none', '不指定'],
 ]
 
+const MAYBE_CREATED = '不確定有沒有建立，請先到帳本清單看看，免得多建一本。'
+
 type Props = { rates: Record<ForeignCurrency, number | null> }
 
 export function NewTripForm({ rates }: Props) {
@@ -28,6 +34,16 @@ export function NewTripForm({ rates }: Props) {
   const [fxTouched, setFxTouched] = useState(false)
   const [currency, setCurrency] = useState<ForeignCurrency>('JPY')
   const [rate, setRate] = useState<string>(rates['JPY'] != null ? String(rates['JPY']) : '')
+
+  const router = useRouter()
+  const { run, busy, trouble, setTrouble } = useWrite()
+
+  /** Refreshing this page would not tell: the ledger would be in the list. */
+  async function toList() {
+    if (await appUpdate.check() === 'unknown') return { error: NO_CONNECTION, unsure: true }
+    window.location.assign('/trips')
+    return null
+  }
 
   const meta = ledgerTypeMeta(type)
 
@@ -48,8 +64,8 @@ export function NewTripForm({ rates }: Props) {
   const liveRate = rates[currency]
   const today = toDateTimeLocalValue().slice(0, 10)
 
-  async function handleSubmit(formData: FormData) {
-    await createTripAction(formData)
+  function handleSubmit(formData: FormData) {
+    void run(() => write('createTrip', formData), ({ tripId }) => router.push(`/trips/${tripId}`), false)
   }
 
   return (
@@ -63,7 +79,7 @@ export function NewTripForm({ rates }: Props) {
         <h1 className="text-base font-bold text-ink">新帳本</h1>
       </div>
 
-      <form action={handleSubmit} className="bg-white rounded-2xl shadow-card p-5 flex flex-col gap-4">
+      <form onSubmit={e => { e.preventDefault(); handleSubmit(new FormData(e.currentTarget)) }} className="bg-white rounded-2xl shadow-card p-5 flex flex-col gap-4">
         <input type="hidden" name="type" value={type} />
         <input type="hidden" name="date_mode" value={dateMode} />
 
@@ -169,8 +185,12 @@ export function NewTripForm({ rates }: Props) {
           </>
         )}
 
-        <button type="submit" className="w-full bg-accent text-white py-3 rounded-xl text-sm font-semibold hover:bg-accent-deep transition-colors">
-          建立
+        <TroubleNote
+          trouble={trouble?.unsure ? { error: trouble.error === NO_CONNECTION ? NO_CONNECTION : MAYBE_CREATED, unsure: true } : trouble}
+          onChange={setTrouble} refresh={toList} label="到帳本清單看"
+        />
+        <button type="submit" disabled={busy} className="w-full bg-accent text-white py-3 rounded-xl text-sm font-semibold hover:bg-accent-deep transition-colors disabled:opacity-50">
+          {busy ? '建立中…' : '建立'}
         </button>
       </form>
     </main>

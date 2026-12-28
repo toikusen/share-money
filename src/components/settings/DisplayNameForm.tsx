@@ -1,29 +1,22 @@
 'use client'
 
-import { useState, useTransition } from 'react'
-import { updateDisplayNameAction } from '@/lib/actions/profile'
+import { useState } from 'react'
+import { TroubleNote } from '@/components/TroubleNote'
+import { useWrite } from '@/lib/use-write'
+import { write } from '@/lib/write'
 import { DISPLAY_NAME_MAX_LENGTH } from '@/lib/utils/profile'
 
 export function DisplayNameForm({ initialName }: { initialName: string }) {
-  const [isPending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
+  const { run, busy: isPending, trouble, setTrouble } = useWrite()
   const [saved, setSaved] = useState(false)
 
   function handleSubmit(formData: FormData) {
-    setError(null)
     setSaved(false)
-    startTransition(async () => {
-      const result = await updateDisplayNameAction(formData)
-      if (result?.error) {
-        setError(result.error)
-        return
-      }
-      setSaved(true)
-    })
+    void run(() => write('updateDisplayName', formData), () => setSaved(true))
   }
 
   return (
-    <form action={handleSubmit} className="flex flex-col gap-3">
+    <form onSubmit={e => { e.preventDefault(); handleSubmit(new FormData(e.currentTarget)) }} className="flex flex-col gap-3">
       <div>
         <label htmlFor="display_name" className="sr-only">顯示名稱</label>
         <input
@@ -38,7 +31,7 @@ export function DisplayNameForm({ initialName }: { initialName: string }) {
         <p className="text-xs text-ink-4 mt-1.5">其他成員會在帳本與分帳中看到這個名稱</p>
       </div>
 
-      {error && <p className="text-sm text-owe">{error}</p>}
+      <TroubleNote trouble={trouble} onChange={setTrouble} />
       {saved && <p className="text-sm text-gain">已更新</p>}
 
       <button

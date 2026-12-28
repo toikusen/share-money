@@ -178,3 +178,64 @@ describe('timers', () => {
     expect(check).toHaveBeenCalledTimes(asked)
   })
 })
+
+describe('after a write failed', () => {
+  it('waits until the page itself answers, not only /version', async () => {
+    const pageAnswers = vi.fn(async () => false)
+    const pageRefresh = createPageRefresh(check, pageAnswers)
+    const unmount = pageRefresh.watch()
+    answer = 'same'
+    await pageRefresh.request(refresh, true)
+    expect(refresh).not.toHaveBeenCalled()
+    pageAnswers.mockResolvedValue(true)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    pageAnswers.mockClear()
+    await pageRefresh.request(refresh)
+    expect(pageAnswers).not.toHaveBeenCalled()
+    unmount()
+  })
+})
+
+describe('after saving something', () => {
+  it('is quiet once the page shows it', async () => {
+    const { pageRefresh } = setUp()
+    answer = 'same'
+    expect(await pageRefresh.saved(refresh)).toBe('same')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['fresh', false])
+  })
+
+  it('says so when a new version is out, even if nothing was missed before', async () => {
+    const { pageRefresh } = setUp()
+    answer = 'new'
+    expect(await pageRefresh.saved(refresh)).toBe('new')
+    expect(refresh).not.toHaveBeenCalled()
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['outdated', true])
+  })
+
+  it('says so at once without a connection, and stops when a retry works', async () => {
+    const { pageRefresh } = setUp()
+    await pageRefresh.saved(refresh)
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['stale', true])
+    answer = 'same'
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(pageRefresh.isSavedUnseen()).toBe(false)
+  })
+
+  it('a refresh for another reason does not hide that a new version keeps it from showing', async () => {
+    const { pageRefresh } = setUp()
+    answer = 'new'
+    await Promise.all([pageRefresh.request(refresh), pageRefresh.saved(refresh)])
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual(['outdated', true])
+  })
+
+  it.each(['new', 'unknown'] as const)('something recorded earlier (%s version): the page is old, but nothing is said to be saved now', async version => {
+    const { pageRefresh } = setUp()
+    answer = version
+    expect(await pageRefresh.changedBefore(refresh)).toBe(version)
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect([pageRefresh.getState(), pageRefresh.isSavedUnseen()]).toEqual([version === 'new' ? 'outdated' : 'stale', false])
+  })
+})

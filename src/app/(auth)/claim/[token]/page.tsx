@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { claimOfflineMemberAction } from '@/lib/actions/members'
+import { SafeForm } from '@/components/SafeForm'
 import { createClient } from '@/lib/supabase/server'
 import { claimErrorMessage } from '@/lib/utils/offline-member'
 
@@ -60,14 +61,14 @@ export default async function ClaimPage({
             {errorCode && (
               <p role="alert" className="w-full text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{claimErrorMessage(errorCode)}</p>
             )}
-            <form action={claim} className="w-full">
+            <SafeForm action={claim} className="w-full">
               <button
                 type="submit"
                 className="w-full bg-accent text-white py-3 rounded-xl text-sm font-semibold hover:bg-accent-deep transition-colors"
               >
                 確認
               </button>
-            </form>
+            </SafeForm>
             <Link href="/trips" className="text-ink-3 text-sm hover:text-ink-2 transition-colors">取消</Link>
           </>
         )}

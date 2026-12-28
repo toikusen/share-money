@@ -1,10 +1,11 @@
 // src/lib/actions/trips.ts
 'use server'
 
+import { getCaller } from '@/lib/supabase/caller'
 import { createClient } from '@/lib/supabase/server'
-import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { foreignToTwdRate, FOREIGN_CURRENCIES } from '@/lib/utils/currency'
+import { UNSURE, writeError } from '@/lib/utils/rpc-outcome'
 import { LEDGER_TYPE_VALUES } from '@/lib/utils/ledger-type'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
 
@@ -41,8 +42,9 @@ export async function createTripAction(formData: FormData) {
     p_end_date: endDate,
   })
 
-  if (error) return { error: error.message }
-  redirect(`/trips/${data}`)
+  if (error) return writeError(error, error.message)
+  if (typeof data !== 'string') return { error: UNSURE, unsure: true }
+  return { tripId: data }
 }
 
 export async function updateTripInfoAction(tripId: string, formData: FormData) {
@@ -68,7 +70,7 @@ export async function updateTripInfoAction(tripId: string, formData: FormData) {
     p_type: type as LedgerType | null,
   })
 
-  if (error) return { error: error.message }
+  if (error) return writeError(error, error.message)
   revalidatePath(`/trips/${tripId}`)
   revalidatePath('/trips')
   return { success: true }
@@ -102,7 +104,7 @@ export async function updateExchangeRateAction(tripId: string, rate: number) {
   })
   if (error) {
     if (error.message.includes('NO_FOREIGN_CURRENCY')) return { error: '此帳本未使用外幣' }
-    return { error: error.message }
+    return writeError(error, error.message)
   }
   revalidatePath(`/trips/${tripId}`)
   revalidatePath(`/trips/${tripId}/balance`)
@@ -122,7 +124,7 @@ export async function updateTripCurrencyAction(tripId: string, currency: string,
   })
   if (error) {
     if (error.message.includes('HAS_EXPENSES')) return { error: '已有費用，無法變更幣別' }
-    return { error: error.message }
+    return writeError(error, error.message)
   }
   revalidatePath(`/trips/${tripId}`)
   revalidatePath(`/trips/${tripId}/balance`)
@@ -130,10 +132,11 @@ export async function updateTripCurrencyAction(tripId: string, currency: string,
   return { success: true }
 }
 
-export async function deleteTripAction(tripId: string): Promise<void> {
+/** Trip creator only. Deleting one that is already gone counts as done. */
+export async function deleteTripAction(tripId: string) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) redirect('/login')
+  const { user, error: refused } = await getCaller(supabase)
+  if (!user) return { error: refused }
 
   const { error, count } = await supabase
     .from('trips')
@@ -141,9 +144,13 @@ export async function deleteTripAction(tripId: string): Promise<void> {
     .eq('id', tripId)
     .eq('created_by', user.id)
 
-  if (error) throw new Error(error.message)
-  if (count === 0) throw new Error('只有帳本建立者可以刪除帳本')
+  if (error) return writeError(error, '沒有刪除，請再試一次。')
+  if (count === 0) {
+    const { data, error: readError } = await supabase.from('trips').select('id').eq('id', tripId)
+    if (readError) return { error: UNSURE, unsure: true }
+    if (data.length > 0) return { error: '只有帳本建立者可以刪除帳本' }
+  }
 
   revalidatePath('/trips')
-  redirect('/trips')
+  return { success: true }
 }

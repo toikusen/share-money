@@ -9,6 +9,7 @@
 #   supabase/tests/run_local.sh bind_race       # the two-connection tests
 #   supabase/tests/run_local.sh avatar_migration # 0031 on existing data, and its rollback
 #   supabase/tests/run_local.sh manager_migration # 0032 on existing data, its rollback, the operator script
+#   supabase/tests/run_local.sh write_requests  # 0033: one form, one row, also with two connections
 #   KEEP=1 supabase/tests/run_local.sh          # leave the cluster running
 #
 # Needs initdb/pg_ctl/psql on PATH (e.g. brew install postgresql@17).
@@ -61,11 +62,11 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l | tr -d ' ')"
 
-race=0 avatars=0 managers=0
+race=0 avatars=0 managers=0 writes=0
 if [[ $# -gt 0 ]]; then
   files=()
-  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
-else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1; fi
+  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
+else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1; fi
 
 fail=0
 for f in ${files[@]+"${files[@]}"}; do
@@ -94,5 +95,11 @@ if [[ $managers == 1 ]]; then
   if out="$("$ROOT/supabase/tests/manager_migration.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
     echo "PASS  manager_migration ($(grep -c '^ok' <<<"$out") checks)"
   else echo "FAIL  manager_migration"; echo "$out"; fail=1; fi
+fi
+if [[ $writes == 1 ]]; then
+  psql -q -d template1 -c "CREATE DATABASE write_requests TEMPLATE postgres"
+  if out="$("$ROOT/supabase/tests/write_requests.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
+    echo "PASS  write_requests ($(grep -c '^ok' <<<"$out") checks)"
+  else echo "FAIL  write_requests"; echo "$out"; fail=1; fi
 fi
 exit $fail

@@ -88,6 +88,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     return (
       <RecordSettlementButton
         tripId={id}
+        currentUserId={user!.id}
         toUserId={to.id}
         toName={to.name}
         {...(from.self ? {} : { fromUserId: from.id, fromName: from.name })}
