@@ -31,7 +31,9 @@ cleanup() {
 trap cleanup EXIT
 
 initdb -D "$DATA/db" -U postgres --auth=trust -E UTF8 >/dev/null
-pg_ctl -D "$DATA/db" -o "-p $PORT -k $DATA -c fsync=off" -l "$LOG" -w start >/dev/null
+# autovacuum off: the smoke tests work in one open transaction, so it would find the
+# tables empty and every later query plan would be made for no rows (minutes, not seconds).
+pg_ctl -D "$DATA/db" -o "-p $PORT -k $DATA -c fsync=off -c autovacuum=off" -l "$LOG" -w start >/dev/null
 
 psql -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE anon NOLOGIN;
