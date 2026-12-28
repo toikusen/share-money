@@ -11,7 +11,6 @@ export type LedgerType = 'travel' | 'club' | 'company' | 'dining' | 'household' 
 export type Profile = {
   id: string
   display_name: string
-  avatar_url: string | null
   created_at: string
   /** Non-null = offline member (name only, no account) of this trip. */
   offline_trip_id?: string | null

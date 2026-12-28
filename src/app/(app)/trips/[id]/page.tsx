@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { DailySpendChart } from '@/components/expenses/DailySpendChart'
+import { loadTripPhotos } from '@/lib/avatars'
 import { TripMembers } from '@/components/trips/TripMembers'
 import { deleteTripAction, updateExchangeRateAction, fetchForeignRates } from '@/lib/actions/trips'
 import { TripCurrencyEditor } from '@/components/trips/TripCurrencyEditor'
@@ -16,7 +17,7 @@ import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
 
-type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id: string | null }
+type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id: string | null }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -29,20 +30,22 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     { data: trip, error: tripError },
     { data: memberships, error: membershipsError },
     { data: expenses, error: expensesError },
+    photos,
   ] = await Promise.all([
     getAuthUser(),
     getRequestSiteUrl(),
     supabase.from('trips').select('*').eq('id', id).single(),
     supabase
       .from('trip_members')
-      .select('user_id, profiles(id, display_name, avatar_url, created_at, offline_trip_id)')
+      .select('user_id, profiles(id, display_name, created_at, offline_trip_id)')
       .eq('trip_id', id),
     supabase
       .from('expenses')
-      .select('*, expense_splits(*), payer:profiles!paid_by(id, display_name, avatar_url, created_at)')
+      .select('*, expense_splits(*), payer:profiles!paid_by(id, display_name, created_at)')
       .eq('trip_id', id)
       .order('paid_at', { ascending: false })
       .order('created_at', { ascending: false }),
+    loadTripPhotos(supabase, id),
   ])
 
   if (tripError && tripError.code !== 'PGRST116') {
@@ -175,7 +178,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       )}
 
       {/* 成員 + 邀請 / 新增臨時成員 */}
-      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} isOwner={canDeleteTrip} bindings={bindings ?? []} />
+      <TripMembers tripId={id} members={members} inviteUrl={inviteUrl} isOwner={canDeleteTrip} photos={photos} bindings={bindings ?? []} />
 
       {/* 匯率(安靜的工具列)。純 TWD 帳本收成一行「開啟外幣記帳」;外幣帳本無費用時可連幣別一起改，
           有費用後幣別鎖定，只改匯率。 */}

@@ -9,7 +9,7 @@ import { formatExpenseDate, formatExpenseDateTime, formatExpenseTime, groupByPai
 import { countsTowardBalance, isRejected, isSettlementConfirmed, myInvolvement } from '@/lib/utils/expenses'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
-type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string; offline_trip_id?: string | null }
+type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id?: string | null }
 
 export type ExpenseDisplayRow = {
   id: string

@@ -5,7 +5,7 @@ import { formatAmount } from '@/lib/utils/currency'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
 import type { Currency, ExpenseKind } from '@/types/database'
 
-type MemberProfile = { id: string; display_name: string; avatar_url: string | null; created_at: string }
+type MemberProfile = { id: string; display_name: string; created_at: string }
 
 type Props = {
   expense: {

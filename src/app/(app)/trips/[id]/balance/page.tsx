@@ -1,6 +1,7 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
+import { loadTripPhotos } from '@/lib/avatars'
 import { approxForeign } from '@/lib/utils/currency'
 import { buildSettlementView, type LedgerRecord, type SettlementRow } from '@/lib/utils/settlement-view'
 import { actionClass, MyTransfer, OtherTransfers, StatusCard, type Person } from '@/components/balance/SettlementCards'
@@ -14,7 +15,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
   const { id } = await params
   const supabase = await createClient()
 
-  const [user, { data: trip, error: tripError }, { data: memberships, error: membershipsError }, { data: expenseRecords, error: expensesError }, { data: paymentAccounts }] =
+  const [user, { data: trip, error: tripError }, { data: memberships, error: membershipsError }, { data: expenseRecords, error: expensesError }, { data: paymentAccounts }, photos] =
     await Promise.all([
       getAuthUser(),
       supabase.from('trips').select('*').eq('id', id).single(),
@@ -24,6 +25,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
         .select('id, title, amount, currency, paid_by, paid_at, kind, expense_splits(expense_id, user_id, amount, approval_status)')
         .eq('trip_id', id),
       supabase.rpc('get_trip_payment_accounts', { p_trip_id: id }),
+      loadTripPhotos(supabase, id),
     ])
   const meId = user!.id
 
@@ -57,6 +59,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     name: profiles.get(userId)?.display_name ?? '未知成員',
     guest: !!profiles.get(userId)?.offline_trip_id,
     self: userId === meId,
+    photo: photos[userId] ?? null,
   })
 
   // 純 TWD 帳本沒有匯率;傳 1 數學上等價(金額本來就是 TWD)
