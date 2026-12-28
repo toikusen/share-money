@@ -1,7 +1,7 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
-import { approxForeign } from '@/lib/utils/currency'
+import { approxForeign, usableRate } from '@/lib/utils/currency'
 import { buildSettlementView, type LedgerRecord, type SettlementRow } from '@/lib/utils/settlement-view'
 import { actionClass, MyTransfer, OtherTransfers, StatusCard, type Person } from '@/components/balance/SettlementCards'
 import { CalculationSection, OverviewSection, PaymentHistorySection } from '@/components/balance/SettlementDetails'
@@ -21,7 +21,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
       supabase.from('trip_members').select('user_id, profiles(id, display_name, offline_trip_id)').eq('trip_id', id),
       supabase
         .from('expenses')
-        .select('id, title, amount, currency, paid_by, paid_at, kind, expense_splits(expense_id, user_id, amount, approval_status)')
+        .select('id, title, amount, currency, paid_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)')
         .eq('trip_id', id),
       supabase.rpc('get_trip_payment_accounts', { p_trip_id: id }),
     ])
@@ -59,13 +59,14 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     self: userId === meId,
   })
 
-  // 純 TWD 帳本沒有匯率;傳 1 數學上等價(金額本來就是 TWD)
-  const exchangeRate = trip.exchange_rate ?? 1
+  // 純 TWD 帳本沒有匯率;用 1 數學上等價(金額本來就是 TWD)
+  const exchangeRate = usableRate(trip.exchange_rate)
   const view = buildSettlementView({
     records: (expenseRecords ?? []) as LedgerRecord[],
     memberIds: [...profiles.keys()],
     meId,
-    exchangeRate,
+    foreignCurrency: trip.foreign_currency,
+    exchangeRate: trip.exchange_rate,
   })
 
   const estimate = (amountTWD: number) =>
@@ -97,8 +98,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
   const iAmAskedToPay = view.mine.some(r => r.from === meId && canRecord(r))
   // Sent someone more than the current pairing asks for (it changed since): once
   // they confirm, I owe the others less, so paying now could mean paying twice.
-  // Both sides are already rounded to cents, so equal amounts compare equal.
-  const overSent = view.mine.filter(r => r.from === meId && r.pendingTWD > r.amountTWD)
+  const overSent = view.mine.filter(r => r.from === meId && r.overTWD > 0)
   const waitFirst = iAmAskedToPay && overSent.length > 0
 
   return (
@@ -141,6 +141,9 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
           <StatusCard people={null} title="目前沒有算進結算的費用">曾被拒絕的費用不會算進來，請記這筆帳的人修改後再存一次。</StatusCard>
         ) : (
           <StatusCard people={null} title="還沒有費用">記下第一筆費用後，這裡會列出誰要給誰多少錢。</StatusCard>
+        )}
+        {view.leftoverText && (
+          <p className="border-t border-edge py-4 text-center text-[1.0625rem] text-ink-2 text-pretty">{view.leftoverText}</p>
         )}
       </div>
 

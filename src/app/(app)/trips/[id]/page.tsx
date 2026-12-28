@@ -12,6 +12,8 @@ import { DeleteTripButton } from '@/components/trips/DeleteTripButton'
 import { EditTripInfoButton } from '@/components/trips/EditTripInfoButton'
 import { calculateMemberStats } from '@/lib/utils/balance'
 import { countsTowardBalance } from '@/lib/utils/expenses'
+import { formatTWD, usableRate } from '@/lib/utils/currency'
+import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
@@ -81,13 +83,24 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const splitRows = countedRows.flatMap(e =>
     e.expense_splits.map(s => ({ expense_id: e.id, user_id: s.user_id, amount: s.amount }))
   )
-  // 純 TWD 帳本沒有匯率,傳 1 數學上等價(金額本來就是 TWD)
-  const stats = calculateMemberStats(statRows, splitRows, trip.exchange_rate ?? 1)
+  // 純 TWD 帳本沒有匯率,用 1 數學上等價(金額本來就是 TWD)
+  const stats = calculateMemberStats(statRows, splitRows, usableRate(trip.exchange_rate))
   const myNet = stats.find(s => s.userId === user!.id)?.netTWD ?? 0
-  const settled = Math.abs(myNet) < 0.005
-  const netWord = settled ? '已結清' : myNet > 0 ? '你應收' : '你應付'
-  const netClass = settled ? 'text-ink-3' : myNet > 0 ? 'text-gain' : 'text-owe'
-  const netAmount = settled ? '—' : `NT$${Math.round(Math.abs(myNet)).toLocaleString('zh-TW')}`
+  // Settled or not is decided by the same view the balance page shows
+  const { mine, leftoverText } = buildSettlementView({
+    records: (expenses ?? []) as unknown as LedgerRecord[],
+    memberIds: members.map(m => m.id),
+    meId: user!.id,
+    foreignCurrency: trip.foreign_currency,
+    exchangeRate: trip.exchange_rate,
+  })
+  const settled = mine.length === 0
+  const waiting = !settled && mine.every(r => r.remainingTWD === 0)
+  const netWord = settled ? '已結清' : waiting ? '待確認' : myNet > 0 ? '你應收' : '你應付'
+  const netClass = settled || waiting ? 'text-ink-3' : myNet > 0 ? 'text-gain' : 'text-owe'
+  const shownTWD = waiting ? mine.reduce((sum, r) => sum + r.pendingTWD, 0) : Math.abs(myNet)
+  // Whole dollars, except below NT$1 where rounding would show 0 or double it
+  const netAmount = settled ? '—' : shownTWD < 1 ? formatTWD(shownTWD) : `NT$${Math.round(shownTWD).toLocaleString('zh-TW')}`
 
   // 副標:有值才顯示,用 · 串接(匯率僅外幣帳本)
   const metaSuffix = [
@@ -153,6 +166,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
         <div className="flex flex-col gap-0.5">
           <span className="text-[11.5px] text-ink-3">目前結算 · {netWord}</span>
           <span className={`text-xl font-bold font-mono tabular-nums ${netClass}`}>{netAmount}</span>
+          {leftoverText && <span className="text-[11.5px] text-ink-3">{leftoverText}</span>}
         </div>
         <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-accent">
           結算帳目

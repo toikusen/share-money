@@ -24,7 +24,7 @@ let seq = 0
 const row = (kind: string, paid_by: string, shares: Record<string, number>, approval_status: ApprovalStatus = 'approved', currency: Currency = 'TWD') => {
   const id = `x${++seq}`
   return {
-    id, kind, paid_by, currency, title: `費用${seq}`, paid_at: '2026-07-01T04:00:00Z',
+    id, kind, paid_by, currency, title: `費用${seq}`, paid_at: '2026-07-01T04:00:00Z', created_at: '2026-07-01T04:00:00Z',
     amount: Object.values(shares).reduce((a, b) => a + b, 0),
     expense_splits: Object.entries(shares).map(([user_id, amount]) => ({ expense_id: id, user_id, amount, approval_status })),
   }
