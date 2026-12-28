@@ -7,7 +7,7 @@ import { mergeOfflineMemberAction, previewMemberMergeAction } from '@/lib/action
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
 import { balanceText, choiceText, mergeError, moneyText, summarizeNets, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview } from '@/lib/utils/member-merge'
 import { createMergeSession, type MergeSession, type MergeState } from '@/lib/utils/merge-session'
-import { refreshIfReachable } from '@/lib/utils/refresh'
+import { refreshInPlace } from '@/lib/utils/refresh'
 import { MemberSheet, MoneyText, primaryClass, quietClass, SheetAlert } from './MemberSheet'
 
 export type MergeCandidate = {
@@ -43,7 +43,7 @@ export function MergeMember({ tripId, offline, candidates, members, currentUserI
       fetchPreview: picked => previewMemberMergeAction(tripId, offline.id, target.id, picked),
       merge: async preview => mergeOfflineMemberAction(tripId, offline.id, target.id, preview.version, preview.choices),
       thrown: sent => mergeError(null, sent),
-      onStale: () => void refreshIfReachable(() => router.refresh()),
+      onStale: () => void refreshInPlace(() => router.refresh()),
     })
     setSession(next)
     void next.load()

@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { refreshInPlace } from '@/lib/utils/refresh'
 import { createThrottleGate } from '@/lib/utils/timing'
 
 /**
@@ -20,7 +21,7 @@ export function RefreshOnFocus() {
       // hydration. The server payload is already fresh, so do not fetch it a
       // second time during the startup window.
       if (Date.now() - mountedAt < 15_000) return
-      if (gate()) router.refresh()
+      if (gate()) void refreshInPlace(() => router.refresh())
     }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)

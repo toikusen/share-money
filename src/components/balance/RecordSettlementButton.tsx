@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { StaleNoteInForm } from '@/components/pwa/StaleNote'
 import { createSettlementAction } from '@/lib/actions/expenses'
 import { CURRENCIES, formatTWD } from '@/lib/utils/currency'
 import { toDateTimeLocalValue } from '@/lib/utils/datetime'
@@ -141,6 +142,8 @@ export function RecordSettlementButton({ tripId, toUserId, toName, suggestedTWD,
             取消
           </button>
         </div>
+
+        <StaleNoteInForm />
 
         {autoApproved ? null : recipientAccount ? (
           <div className="bg-fill rounded-xl p-3.5 flex flex-col gap-2">
