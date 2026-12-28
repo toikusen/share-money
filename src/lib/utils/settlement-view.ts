@@ -72,8 +72,8 @@ const involves = (userId: string) => (t: Transfer) => t.from === userId || t.to 
  * pays whom (minimizeTransfers) are decided there; this arranges their result
  * and leaves out transfers that are only a conversion leftover. Nets stay exact.
  *
- * Equal balances are paired in the order of the records. A foreign-currency
- * ledger sorts them so both pages pair alike; a TWD ledger keeps the query's order.
+ * Equal balances are paired in the order of the records and their splits, so
+ * both are sorted here: the pages load them differently but must pair alike.
  */
 export function buildSettlementView({ records: queried, memberIds, meId, foreignCurrency, exchangeRate: storedRate }: {
   records: LedgerRecord[]
@@ -85,9 +85,9 @@ export function buildSettlementView({ records: queried, memberIds, meId, foreign
 }): SettlementView {
   const exchangeRate = usableRate(storedRate)
   const limit = leftoverLimit(foreignCurrency, storedRate)
-  const records = foreignCurrency
-    ? [...queried].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-    : queried
+  const records = queried
+    .map(r => ({ ...r, expense_splits: [...r.expense_splits].sort((a, b) => a.user_id.localeCompare(b.user_id)) }))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
   const twd = (amount: number, currency: Currency) => convertToTWD(amount, currency, exchangeRate)
 
   const counted = records.filter(countsTowardBalance)
@@ -188,14 +188,19 @@ export function buildSettlementView({ records: queried, memberIds, meId, foreign
     payments,
     totalSpendTWD: round2(spend.reduce((s, r) => s + twd(r.amount, r.currency), 0)),
     hasExcludedExpenses: records.some(r => r.kind === 'expense' && isRejected(r.expense_splits)),
-    leftoverText: mentionLeftover ? leftoverText(breakdowns[0]) : null,
+    leftoverText: mentionLeftover ? leftoverText(breakdowns[0], breakdowns.length) : null,
   }
 }
 
-/** Worded for whoever is reading: the one short of money is told so, not "nothing to pay". */
-function leftoverText({ netTWD, tailTWD, sentTWD, receivedTWD }: MemberBreakdown): string | null {
+/**
+ * Worded for whoever is reading: the one short of money is told so, not "nothing
+ * to pay". Which repayment left it is only certain between two people who repaid
+ * in one direction; otherwise the text names no direction.
+ */
+function leftoverText({ netTWD, tailTWD, sentTWD, receivedTWD }: MemberBreakdown, people: number): string | null {
   if (tailTWD <= 0) return null
   const amount = formatTWD(tailTWD)
+  if (people !== 2 || (sentTWD > 0) === (receivedTWD > 0)) return `剩下 ${amount}，是換算零頭，不用處理`
   if (netTWD > 0) return `${sentTWD > receivedTWD ? '多付' : '少收'} ${amount}，是換算零頭`
   return receivedTWD > sentTWD ? `多收 ${amount}，是換算零頭` : `零頭 ${amount}，不用再付`
 }

@@ -98,9 +98,16 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const waiting = !settled && mine.every(r => r.remainingTWD === 0)
   const netWord = settled ? '已結清' : waiting ? '待確認' : myNet > 0 ? '你應收' : '你應付'
   const netClass = settled || waiting ? 'text-ink-3' : myNet > 0 ? 'text-gain' : 'text-owe'
-  const shownTWD = waiting ? mine.reduce((sum, r) => sum + r.pendingTWD, 0) : Math.abs(myNet)
   // Whole dollars, except below NT$1 where rounding would show 0 or double it
-  const netAmount = settled ? '—' : shownTWD < 1 ? formatTWD(shownTWD) : `NT$${Math.round(shownTWD).toLocaleString('zh-TW')}`
+  const money = (twd: number) => twd < 1 ? formatTWD(twd) : `NT$${Math.round(twd).toLocaleString('zh-TW')}`
+  const pendingSum = (rows: typeof mine) => rows.reduce((sum, r) => sum + r.pendingTWD, 0)
+  const sentTWD = pendingSum(mine.filter(r => r.from === user!.id))
+  const receivedTWD = pendingSum(mine.filter(r => r.from !== user!.id))
+  // Money going out and coming in is never added together
+  const netAmounts = settled ? ['—']
+    : !waiting ? [money(Math.abs(myNet))]
+    : sentTWD > 0 && receivedTWD > 0 ? [`付出 ${money(sentTWD)}`, `收到 ${money(receivedTWD)}`]
+    : [money(sentTWD + receivedTWD)]
 
   // 副標:有值才顯示,用 · 串接(匯率僅外幣帳本)
   const metaSuffix = [
@@ -165,7 +172,9 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       >
         <div className="flex flex-col gap-0.5">
           <span className="text-[11.5px] text-ink-3">目前結算 · {netWord}</span>
-          <span className={`text-xl font-bold font-mono tabular-nums ${netClass}`}>{netAmount}</span>
+          {netAmounts.map(amount => (
+            <span key={amount} className={`text-xl font-bold font-mono tabular-nums ${netClass}`}>{amount}</span>
+          ))}
           {leftoverText && <span className="text-[11.5px] text-ink-3">{leftoverText}</span>}
         </div>
         <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-accent">

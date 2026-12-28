@@ -38,12 +38,12 @@ const isRate = (rate: number | null): rate is number => Number.isFinite(rate) &&
 /**
  * In TWD, how much less than this is a leftover of converting a repayment: one
  * smallest unit of the ledger's foreign currency, at least NT$0.10 because each
- * record is itself rounded to a cent. 0 (nothing is a leftover) without a
- * foreign currency or a usable rate.
+ * record is itself rounded to a cent, and at most NT$1 so a mistyped rate cannot
+ * hide a debt. 0 (nothing is a leftover) without a foreign currency or a usable rate.
  */
 export function leftoverLimit(currency: Currency | null, rate: number | null): number {
   if (!currency || currency === 'TWD' || !CURRENCIES[currency] || !isRate(rate)) return 0
-  return Math.max(0.1, convertToTWD(10 ** -CURRENCIES[currency].decimals, currency, rate))
+  return Math.min(1, Math.max(0.1, convertToTWD(10 ** -CURRENCIES[currency].decimals, currency, rate)))
 }
 
 export function formatAmount(amount: number, currency: Currency): string {

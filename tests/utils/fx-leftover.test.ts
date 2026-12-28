@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 import { calculateNetBalances, minimizeTransfers } from '@/lib/utils/balance'
 import { countsTowardBalance } from '@/lib/utils/expenses'
-import { CURRENCIES, splitEqually } from '@/lib/utils/currency'
-import type { ApprovalStatus, Currency } from '@/types/database'
+import { CURRENCIES, FOREIGN_CURRENCIES, leftoverLimit, splitEqually } from '@/lib/utils/currency'
+import type { ApprovalStatus, Currency, ForeignCurrency } from '@/types/database'
 
 const cents = (n: number) => Math.round(n * 100)
 let seq = 0
@@ -17,8 +17,8 @@ const record = (kind: 'expense' | 'settlement', paid_by: string, shares: Record<
 }
 const spend = (paidBy: string, shares: Record<string, number>, currency: Currency = 'TWD') => record('expense', paidBy, shares, currency, 'approved')
 const repay = (from: string, to: string, amount: number, currency: Currency = 'TWD', status: ApprovalStatus = 'approved') => record('settlement', from, { [to]: amount }, currency, status)
-const view = (records: LedgerRecord[], foreignCurrency: Currency | null, exchangeRate: number | null, meId = 'a') =>
-  buildSettlementView({ records, memberIds: ['a', 'b', 'c', 'd'], meId, foreignCurrency, exchangeRate })
+const view = (records: LedgerRecord[], foreignCurrency: Currency | null, exchangeRate: number | null, meId = 'a', memberIds = ['a', 'b', 'c', 'd']) =>
+  buildSettlementView({ records, memberIds, meId, foreignCurrency, exchangeRate })
 
 /** What the repayment form suggests for an amount in this currency. */
 const suggested = (amountTWD: number, currency: Currency, rate: number) =>
@@ -66,14 +66,14 @@ describe('what counts as a conversion leftover', () => {
     }
   })
 
-  it('says who is short, and by how much, when several leftovers land on one person', () => {
+  it('writes out how much is left when several leftovers land on one person', () => {
     const people = Array.from({ length: 9 }, (_, i) => `p${i}`)
     const records = [spend('a', Object.fromEntries(people.map(p => [p, 193]))), ...people.map(p => repay(p, 'a', 882, 'JPY'))]
     const v = view(records, 'JPY', 0.2187)
     expect(v.status).toBe('allSettled')
     expect(v.breakdowns[0].netTWD).toBe(0.99)
-    expect(v.leftoverText).toBe('少收 NT$0.99，是換算零頭')
-    expect(view(records, 'JPY', 0.2187, 'p0').leftoverText).toBe('零頭 NT$0.11，不用再付')
+    expect(v.leftoverText).toBe('剩下 NT$0.99，是換算零頭，不用處理')
+    expect(view(records, 'JPY', 0.2187, 'p0').leftoverText).toBe('剩下 NT$0.11，是換算零頭，不用處理')
   })
 
   it('pairs equal balances alike whatever order the page loaded the records in', () => {
@@ -83,10 +83,46 @@ describe('what counts as a conversion leftover', () => {
     expect(loaded.transfers.length).toBeGreaterThan(0)
   })
 
-  it('names the direction when too much was paid', () => {
-    const records = [spend('b', { a: 99.9 }), repay('a', 'b', 457, 'JPY')]
-    expect(view(records, 'JPY', 0.2187).leftoverText).toBe('多付 NT$0.05，是換算零頭')
-    expect(view(records, 'JPY', 0.2187, 'b').leftoverText).toBe('多收 NT$0.05，是換算零頭')
+  describe('names a direction only between two people who repaid one way', () => {
+    const text = (records: LedgerRecord[], meId: string, members = ['a', 'b']) => view(records, 'JPY', 0.2187, meId, members).leftoverText
+    const neutral = (amount: string) => `剩下 NT$${amount}，是換算零頭，不用處理`
+
+    it('two people: short, or too much', () => {
+      const short = [spend('b', { a: 100.27 }), repay('a', 'b', 458, 'JPY')]
+      expect([text(short, 'a'), text(short, 'b')]).toEqual(['零頭 NT$0.11，不用再付', '少收 NT$0.11，是換算零頭'])
+      const over = [spend('b', { a: 99.9 }), repay('a', 'b', 457, 'JPY')]
+      expect([text(over, 'a'), text(over, 'b')]).toEqual(['多付 NT$0.05，是換算零頭', '多收 NT$0.05，是換算零頭'])
+      // The same ledger with one more member
+      for (const who of ['a', 'b']) {
+        expect(text(short, who, ['a', 'b', 'c'])).toBe(neutral('0.11'))
+        expect(text(over, who, ['a', 'b', 'c'])).toBe(neutral('0.05'))
+      }
+    })
+
+    it('two people who repaid each other', () => {
+      // a repaid 100 long ago; now b repays a 50 with ¥228 = 49.86, so a is short, not over
+      const records = [spend('b', { a: 100 }), repay('a', 'b', 100), spend('a', { b: 50 }), repay('b', 'a', 228, 'JPY')]
+      for (const who of ['a', 'b']) expect(text(records, who)).toBe(neutral('0.14'))
+    })
+
+    it('someone no longer a member still counts as a third person', () => {
+      const records = [spend('b', { a: 100.27 }), repay('a', 'b', 458, 'JPY'), spend('gone', { a: 10 }), repay('a', 'gone', 10)]
+      expect(text(records, 'a')).toBe(neutral('0.11'))
+    })
+  })
+
+  it('never exceeds NT$1, so a mistyped rate cannot hide a debt', () => {
+    const records = [spend('b', { a: 20 }), spend('b', { a: 100 }, 'JPY'), repay('a', 'b', 100, 'JPY')]
+    expect(view(records, 'JPY', 21.87).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: 20 }])
+    const one = (owed: number) => view([spend('b', { a: owed }), spend('b', { a: 100 }, 'JPY'), repay('a', 'b', 100, 'JPY')], 'JPY', 21.87).status
+    expect([one(0.99), one(1)]).toEqual(['allSettled', 'open'])
+  })
+
+  it('the NT$1 cap does not reach any supported currency at a normal rate', () => {
+    // Market rates of 2026-12-28, tw.rter.info
+    const market: Record<ForeignCurrency, number> = { JPY: 0.2039, KRW: 0.0248, VND: 0.0013, USD: 33.075, HKD: 4.2197, CNY: 4.9487, EUR: 35.3479, THB: 0.9711, GBP: 42.2301 }
+    expect(Object.keys(market).sort()).toEqual([...FOREIGN_CURRENCIES].sort())
+    for (const c of FOREIGN_CURRENCIES) expect(leftoverLimit(c, market[c]), c).toBeLessThan(0.5)
   })
 })
 
@@ -158,6 +194,17 @@ describe('a pending repayment against the transfer it pays', () => {
   })
 })
 
+describe('order of the loaded records', () => {
+  it.each([['TWD', null, null], ['foreign', 'JPY', 0.2187]] as const)('%s ledger: equal amounts pair the same way', (_, currency, rate) => {
+    const records = [spend('b', { a: 50, d: 50 }), spend('c', { a: 50, d: 50 })]
+    const shuffled = [...records].reverse().map(r => ({ ...r, expense_splits: [...r.expense_splits].reverse() }))
+    const [one, other] = [records, shuffled].map(r => view(r, currency, rate))
+    expect(one.transfers).toHaveLength(2)
+    expect(other.transfers).toEqual(one.transfers)
+    expect(other.breakdowns.map(b => b.netTWD)).toEqual(one.breakdowns.map(b => b.netTWD))
+  })
+})
+
 describe('random ledgers', () => {
   const prng = (seed: number) => () => {
     seed = (seed + 0x6d2b79f5) | 0
@@ -193,6 +240,11 @@ describe('random ledgers', () => {
       const before = legacy()
       const v = buildSettlementView({ records, memberIds: ids, meId: ids[0], foreignCurrency: currency, exchangeRate: rate })
       for (const { userId, netTWD } of before.net) expect(cents(v.breakdowns.find(b => b.userId === userId)!.netTWD) + 0).toBe(cents(netTWD) + 0)
+      const reloaded = [...records].reverse().map(r => ({ ...r, expense_splits: [...r.expense_splits].reverse() }))
+      expect(buildSettlementView({ records: reloaded, memberIds: ids, meId: ids[0], foreignCurrency: currency, exchangeRate: rate })).toMatchObject({
+        transfers: v.transfers, mine: v.mine, leftoverText: v.leftoverText,
+        breakdowns: v.breakdowns.map(b => ({ userId: b.userId, netTWD: b.netTWD })),
+      })
       if (!currency) {
         expect(v.transfers).toEqual(before.transfers)
         expect(v.leftoverText).toBeNull()

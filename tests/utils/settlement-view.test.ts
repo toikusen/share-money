@@ -98,7 +98,9 @@ function expectConsistent(records: LedgerRecord[], v: SettlementView, rate = 1, 
   const total = v.breakdowns.reduce((sum, b) => sum + cents(b.netTWD), 0)
   expect(Math.abs(total)).toBeLessThanOrEqual(tailCents)
 
-  expect(v.transfers).toEqual(legacyTransfers(records, rate))
+  // Same algorithm as before; only equal amounts now pair in a fixed order (splits by member)
+  const ordered = records.map(r => ({ ...r, expense_splits: [...r.expense_splits].sort((x, y) => x.user_id.localeCompare(y.user_id)) }))
+  expect(v.transfers).toEqual(legacyTransfers(ordered, rate))
 }
 
 describe('settlement view: who gives whom', () => {
