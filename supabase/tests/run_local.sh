@@ -6,6 +6,7 @@
 #
 #   supabase/tests/run_local.sh                 # all *_smoke.sql
 #   supabase/tests/run_local.sh guest_rls_smoke # one file (name without .sql)
+#   supabase/tests/run_local.sh bind_race       # the two-connection tests
 #   KEEP=1 supabase/tests/run_local.sh          # leave the cluster running
 #
 # Needs initdb/pg_ctl/psql on PATH (e.g. brew install postgresql@17).
@@ -54,11 +55,14 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l | tr -d ' ')"
 
-if [[ $# -gt 0 ]]; then files=("${@/#/$ROOT/supabase/tests/}"); files=("${files[@]/%/.sql}")
-else files=("$ROOT"/supabase/tests/*_smoke.sql); fi
+race=0
+if [[ $# -gt 0 ]]; then
+  files=()
+  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
+else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1; fi
 
 fail=0
-for f in "${files[@]}"; do
+for f in ${files[@]+"${files[@]}"}; do
   name="$(basename "$f" .sql)"
   if out="$(psql -q -v ON_ERROR_STOP=1 -f "$f" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
     echo "PASS  $name"
@@ -67,4 +71,12 @@ for f in "${files[@]}"; do
     fail=1
   fi
 done
+
+# Commits its fixtures, so it gets a copy of the database.
+if [[ $race == 1 ]]; then
+  psql -q -d template1 -c "CREATE DATABASE bind_race TEMPLATE postgres"
+  if out="$(PGDATABASE=bind_race "$ROOT/supabase/tests/bind_race.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
+    echo "PASS  bind_race ($(grep -c '^ok' <<<"$out") cases)"
+  else echo "FAIL  bind_race"; echo "$out"; fail=1; fi
+fi
 exit $fail

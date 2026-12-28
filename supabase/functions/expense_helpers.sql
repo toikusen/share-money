@@ -38,7 +38,9 @@ DECLARE
   v_trip_id uuid;
   v_count   integer;
 BEGIN
-  SELECT id INTO v_trip_id FROM trips WHERE invite_token = p_invite_token;
+  -- Lock the trip before inserting (0029): the FK check would lock it after
+  -- the insert, the reverse of a bind for the same account in another tab.
+  SELECT id INTO v_trip_id FROM trips WHERE invite_token = p_invite_token FOR SHARE;
   IF v_trip_id IS NULL THEN RAISE EXCEPTION 'INVALID_TOKEN'; END IF;
 
   INSERT INTO trip_members (trip_id, user_id) VALUES (v_trip_id, auth.uid())
@@ -82,6 +84,9 @@ BEGIN
   IF p_paid_at IS NULL THEN
     RAISE EXCEPTION 'PAID_AT_REQUIRED';
   END IF;
+
+  -- Trip row first (0029): a bind waits for this, or this sees its result.
+  PERFORM 1 FROM trips WHERE id = p_trip_id FOR SHARE;
 
   IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
@@ -159,6 +164,11 @@ BEGIN
   IF p_paid_at IS NULL THEN
     RAISE EXCEPTION 'PAID_AT_REQUIRED';
   END IF;
+
+  -- Trip row first (0029); the expense is read after the lock, because a bind
+  -- or unbind that just finished may have changed its payer or owner.
+  PERFORM 1 FROM trips
+  WHERE id = (SELECT trip_id FROM expenses WHERE id = p_expense_id) FOR SHARE;
 
   -- Only the expense creator may edit (mirrors expenses_delete RLS policy)
   SELECT * INTO v_old FROM expenses
@@ -288,6 +298,11 @@ DECLARE
   v_expense expenses%ROWTYPE;
   v_to_user uuid;
 BEGIN
+  -- Trip row first (0029); the expense is read after the lock, because a bind
+  -- or unbind that just finished may have changed its payer or owner.
+  PERFORM 1 FROM trips
+  WHERE id = (SELECT trip_id FROM expenses WHERE id = p_expense_id) FOR SHARE;
+
   SELECT * INTO v_expense FROM expenses WHERE id = p_expense_id;
   -- Already gone (double-click, stale tab): deleting is idempotent.
   IF v_expense.id IS NULL THEN RETURN; END IF;
@@ -334,6 +349,11 @@ DECLARE
   v_all_approved boolean;
   v_expense expenses%ROWTYPE;
 BEGIN
+  -- Trip row first (0029); the expense is read after the lock, because a bind
+  -- or unbind that just finished may have changed its payer or owner.
+  PERFORM 1 FROM trips
+  WHERE id = (SELECT trip_id FROM expenses WHERE id = p_expense_id) FOR SHARE;
+
   -- Only settlements are confirmed (0028). A stale tab approving an expense
   -- has nothing left to do.
   SELECT * INTO v_expense FROM expenses WHERE id = p_expense_id;
@@ -376,6 +396,11 @@ DECLARE
   v_changed int;
   v_expense expenses%ROWTYPE;
 BEGIN
+  -- Trip row first (0029); the expense is read after the lock, because a bind
+  -- or unbind that just finished may have changed its payer or owner.
+  PERFORM 1 FROM trips
+  WHERE id = (SELECT trip_id FROM expenses WHERE id = p_expense_id) FOR SHARE;
+
   -- Only settlements can be rejected (0028). Refuse loudly: a stale tab must
   -- not take an expense out of the balance, nor believe that it did.
   SELECT * INTO v_expense FROM expenses WHERE id = p_expense_id;
@@ -410,12 +435,23 @@ SET search_path = public
 AS $$
 DECLARE
   v_changed uuid[];
+  v_trips   uuid[];
 BEGIN
+  -- Trip rows first (0029). Only settlements in the locked trips are touched;
+  -- one recorded in another trip meanwhile stays pending for the next call.
+  SELECT array_agg(l.id) INTO v_trips FROM (
+    SELECT t.id FROM trips t
+    WHERE t.id IN (SELECT e.trip_id FROM expenses e JOIN expense_splits s ON s.expense_id = e.id
+                   WHERE e.kind = 'settlement' AND s.user_id = auth.uid() AND s.approval_status = 'pending')
+    ORDER BY t.id FOR SHARE
+  ) l;
+
   WITH changed AS (
     UPDATE expense_splits es SET approval_status = 'approved'
     WHERE es.user_id = auth.uid()
       AND es.approval_status = 'pending'
-      AND EXISTS (SELECT 1 FROM expenses e WHERE e.id = es.expense_id AND e.kind = 'settlement')
+      AND EXISTS (SELECT 1 FROM expenses e WHERE e.id = es.expense_id AND e.kind = 'settlement'
+                    AND e.trip_id = ANY(v_trips))
       AND NOT EXISTS (
         SELECT 1 FROM expense_splits s2
         WHERE s2.expense_id = es.expense_id AND s2.approval_status = 'rejected'
@@ -471,6 +507,9 @@ BEGIN
   IF p_to_user = v_from THEN
     RAISE EXCEPTION 'SETTLE_SELF';
   END IF;
+
+  -- Trip row first (0029): a bind waits for this, or this sees its result.
+  PERFORM 1 FROM trips WHERE id = p_trip_id FOR SHARE;
 
   IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
@@ -572,12 +611,12 @@ DECLARE
   v_name text;
   v_id   uuid := gen_random_uuid();
 BEGIN
+  -- Serialize adds/renames per trip so the duplicate and cap checks can't race.
+  PERFORM 1 FROM trips WHERE id = p_trip_id FOR UPDATE;
+
   IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
   END IF;
-
-  -- Serialize adds/renames per trip so the duplicate and cap checks can't race.
-  PERFORM 1 FROM trips WHERE id = p_trip_id FOR UPDATE;
 
   v_name := offline_member_name(p_trip_id, p_name, NULL);
 
@@ -611,6 +650,10 @@ DECLARE
   v_old_name text;
   v_name     text;
 BEGIN
+  -- Trip row first, then read (0029): the member may just have been bound.
+  PERFORM 1 FROM trips
+  WHERE id = (SELECT offline_trip_id FROM profiles WHERE id = p_offline_id) FOR UPDATE;
+
   SELECT offline_trip_id, display_name INTO v_trip_id, v_old_name
   FROM profiles WHERE id = p_offline_id;
   -- Same answer for "no such member" and "not your trip": don't leak existence.
@@ -618,8 +661,6 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = v_trip_id AND user_id = auth.uid()) THEN
     RAISE EXCEPTION 'NOT_MEMBER';
   END IF;
-
-  PERFORM 1 FROM trips WHERE id = v_trip_id FOR UPDATE;
 
   v_name := offline_member_name(v_trip_id, p_name, p_offline_id);
   IF v_name = v_old_name THEN RETURN; END IF;
@@ -649,6 +690,11 @@ DECLARE
   v_name    text;
   v_count   int;
 BEGIN
+  -- Trip row first (0029), the same order as a bind; it also makes a
+  -- concurrent expense naming this member finish before the count below.
+  PERFORM 1 FROM trips
+  WHERE id = (SELECT offline_trip_id FROM profiles WHERE id = p_offline_id) FOR UPDATE;
+
   SELECT offline_trip_id, display_name INTO v_trip_id, v_name
   FROM profiles WHERE id = p_offline_id FOR UPDATE;
   IF v_trip_id IS NULL
@@ -656,8 +702,6 @@ BEGIN
     RAISE EXCEPTION 'NOT_MEMBER';
   END IF;
 
-  -- A concurrent expense naming this member holds KEY SHARE on the profile
-  -- (FK check), which FOR UPDATE above waits for; later ones fail the FK.
   SELECT count(*) INTO v_count FROM expenses e
   WHERE e.trip_id = v_trip_id
     AND (e.paid_by = p_offline_id
@@ -691,6 +735,10 @@ DECLARE
   v_trip_id uuid;
   v_token   uuid := gen_random_uuid();
 BEGIN
+  -- Trip row first (0029), the same order as a bind.
+  PERFORM 1 FROM trips
+  WHERE id = (SELECT offline_trip_id FROM profiles WHERE id = p_offline_id) FOR SHARE;
+
   SELECT offline_trip_id INTO v_trip_id FROM profiles WHERE id = p_offline_id;
   -- Same answer for "no such member" and "not your trip": don't leak existence.
   IF v_trip_id IS NULL
@@ -749,15 +797,98 @@ REVOKE EXECUTE ON FUNCTION peek_member_claim(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION peek_member_claim(uuid) TO authenticated;
 
 -- ============================================================
--- claim_offline_member — design 4.3, one transaction.
+-- bind_offline_member — design 4.3, internal: the one place that turns an
+-- offline member into an account. Callers decide who may do it
+-- (claim_offline_member, join_trip_as); no client role can execute it.
 -- Rewrites every reference to the placeholder id inside its trip to the
--- caller. Approval states are kept (owner decision 8-5). Merged self-
+-- account. Approval states are kept (owner decision 8-5). Merged self-
 -- settlements are left as-is (8-8): they net to 0.
--- ponytail: an expense created concurrently with a bind could still land on
--- the placeholder id after the rewrite (create_expense_with_splits doesn't
--- lock the trip); lock trips in those RPCs if that ever shows up.
--- unbind_member has the same race in reverse (a row landing on the account
--- id after it left); if it happens, re-saving the expense via 「編輯費用」 fixes it.
+-- Lock order: trip, placeholder profile, expenses by id, splits.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION bind_offline_member(
+  p_trip_id    uuid,
+  p_offline_id uuid,
+  p_user_id    uuid,
+  OUT o_name   text,
+  OUT o_merged boolean
+) LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  -- 1. trip first; every ledger write takes it FOR SHARE, so none is in flight
+  PERFORM 1 FROM trips t WHERE t.id = p_trip_id FOR UPDATE;
+
+  -- 2. placeholder still offline and still in this trip
+  SELECT p.display_name INTO o_name
+  FROM profiles p WHERE p.id = p_offline_id AND p.offline_trip_id = p_trip_id FOR UPDATE;
+  IF o_name IS NULL
+     OR NOT EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = p_offline_id) THEN
+    RAISE EXCEPTION 'ALREADY_BOUND';
+  END IF;
+
+  -- 3. a live account (placeholders can't sign in, but don't rely on it)
+  IF NOT EXISTS (SELECT 1 FROM profiles p
+                 WHERE p.id = p_user_id AND p.deleted_at IS NULL AND p.offline_trip_id IS NULL) THEN
+    RAISE EXCEPTION 'INVALID_ACCOUNT';
+  END IF;
+
+  -- 4. one account binds at most one member per trip
+  IF EXISTS (SELECT 1 FROM member_bindings b WHERE b.trip_id = p_trip_id AND b.user_id = p_user_id) THEN
+    RAISE EXCEPTION 'ALREADY_BOUND_ANOTHER';
+  END IF;
+
+  -- 5.
+  o_merged := EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = p_user_id);
+
+  -- 6. rewrite references, this trip only. Expenses are locked up front: a
+  --    direct DELETE (expenses_delete policy) locks the expense, then its splits.
+  PERFORM 1 FROM expenses e WHERE e.trip_id = p_trip_id ORDER BY e.id FOR UPDATE;
+  UPDATE expenses e SET paid_by = p_user_id WHERE e.trip_id = p_trip_id AND e.paid_by = p_offline_id;
+
+  -- merge: fold the placeholder's share into the account's row on the same
+  -- expense (the account's approval state wins), then drop the placeholder row
+  UPDATE expense_splits u SET amount = u.amount + o.amount
+  FROM expense_splits o JOIN expenses e ON e.id = o.expense_id
+  WHERE e.trip_id = p_trip_id AND o.user_id = p_offline_id
+    AND u.expense_id = o.expense_id AND u.user_id = p_user_id;
+  DELETE FROM expense_splits o USING expenses e
+  WHERE e.id = o.expense_id AND e.trip_id = p_trip_id AND o.user_id = p_offline_id
+    AND EXISTS (SELECT 1 FROM expense_splits u WHERE u.expense_id = o.expense_id AND u.user_id = p_user_id);
+  UPDATE expense_splits o SET user_id = p_user_id FROM expenses e
+  WHERE e.id = o.expense_id AND e.trip_id = p_trip_id AND o.user_id = p_offline_id;
+
+  -- ponytail: uuids can't collide with other text, so a plain text replace
+  -- covers every details key (to_user, from_user, paid_by, splits[].user_id…)
+  UPDATE activity_logs a SET details = replace(a.details::text, p_offline_id::text, p_user_id::text)::jsonb
+  WHERE a.trip_id = p_trip_id AND a.details::text LIKE '%' || p_offline_id::text || '%'
+    AND a.action NOT IN ('member.bound', 'member.unbound');
+
+  IF NOT o_merged THEN
+    INSERT INTO trip_members (trip_id, user_id) VALUES (p_trip_id, p_user_id);
+  END IF;
+  DELETE FROM trip_members tm WHERE tm.trip_id = p_trip_id AND tm.user_id = p_offline_id;
+
+  -- 7.
+  INSERT INTO member_bindings (trip_id, offline_id, user_id, offline_name, merged_existing)
+  VALUES (p_trip_id, p_offline_id, p_user_id, o_name, o_merged);
+  DELETE FROM member_claims c WHERE c.offline_id = p_offline_id;
+
+  -- 8. keep the row (unbind restores the same id); clearing the flag also
+  --    ends offline auto-approval for it
+  UPDATE profiles p SET offline_trip_id = NULL WHERE p.id = p_offline_id;
+
+  -- 9.
+  INSERT INTO activity_logs (trip_id, actor_id, action, details)
+  VALUES (p_trip_id, auth.uid(), 'member.bound',
+          jsonb_build_object('offline_name', o_name, 'user_id', p_user_id, 'merged', o_merged));
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION bind_offline_member(uuid, uuid, uuid) FROM public, anon, authenticated, service_role;
+
+-- ============================================================
+-- claim_offline_member — the exclusive link: whoever holds the token binds,
+-- or merges when already a member.
 -- ============================================================
 
 CREATE OR REPLACE FUNCTION claim_offline_member(p_token uuid)
@@ -769,84 +900,118 @@ DECLARE
   v_user    uuid := auth.uid();
   v_offline uuid;
   v_trip_id uuid;
-  v_name    text;
-  v_merged  boolean;
 BEGIN
   IF v_user IS NULL THEN RAISE EXCEPTION 'NOT_AUTHENTICATED'; END IF;
 
-  -- 1. token: one-time, unexpired; FOR UPDATE makes a second concurrent
-  --    claimer wait, then find the row gone → INVALID_CLAIM.
+  -- Trip row first (0029), then the token.
+  SELECT p.offline_trip_id INTO v_trip_id
+  FROM member_claims c JOIN profiles p ON p.id = c.offline_id
+  WHERE c.token = p_token AND c.expires_at > now();
+  PERFORM 1 FROM trips t WHERE t.id = v_trip_id FOR UPDATE;
+
+  -- token: one-time, unexpired. A second concurrent claimer waited for the
+  -- trip above and finds the row gone → INVALID_CLAIM.
   SELECT c.offline_id INTO v_offline FROM member_claims c
   WHERE c.token = p_token AND c.expires_at > now() FOR UPDATE;
   IF v_offline IS NULL THEN RAISE EXCEPTION 'INVALID_CLAIM'; END IF;
 
-  -- 2. placeholder still offline and still in its trip
-  SELECT p.offline_trip_id, p.display_name INTO v_trip_id, v_name
-  FROM profiles p WHERE p.id = v_offline FOR UPDATE;
-  IF v_trip_id IS NULL
-     OR NOT EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = v_trip_id AND tm.user_id = v_offline) THEN
-    RAISE EXCEPTION 'ALREADY_BOUND';
-  END IF;
-
-  -- 3. caller is a live account (placeholders can't sign in, but don't rely on it)
-  IF NOT EXISTS (SELECT 1 FROM profiles p
-                 WHERE p.id = v_user AND p.deleted_at IS NULL AND p.offline_trip_id IS NULL) THEN
-    RAISE EXCEPTION 'INVALID_ACCOUNT';
-  END IF;
-
-  -- 4. one account binds at most one member per trip
-  IF EXISTS (SELECT 1 FROM member_bindings b WHERE b.trip_id = v_trip_id AND b.user_id = v_user) THEN
-    RAISE EXCEPTION 'ALREADY_BOUND_ANOTHER';
-  END IF;
-
-  -- 5.
-  v_merged := EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = v_trip_id AND tm.user_id = v_user);
-
-  -- 6. rewrite references, this trip only
-  UPDATE expenses e SET paid_by = v_user WHERE e.trip_id = v_trip_id AND e.paid_by = v_offline;
-
-  -- merge: fold the placeholder's share into the caller's row on the same
-  -- expense (caller's approval state wins), then drop the placeholder row
-  UPDATE expense_splits u SET amount = u.amount + o.amount
-  FROM expense_splits o JOIN expenses e ON e.id = o.expense_id
-  WHERE e.trip_id = v_trip_id AND o.user_id = v_offline
-    AND u.expense_id = o.expense_id AND u.user_id = v_user;
-  DELETE FROM expense_splits o USING expenses e
-  WHERE e.id = o.expense_id AND e.trip_id = v_trip_id AND o.user_id = v_offline
-    AND EXISTS (SELECT 1 FROM expense_splits u WHERE u.expense_id = o.expense_id AND u.user_id = v_user);
-  UPDATE expense_splits o SET user_id = v_user FROM expenses e
-  WHERE e.id = o.expense_id AND e.trip_id = v_trip_id AND o.user_id = v_offline;
-
-  -- ponytail: uuids can't collide with other text, so a plain text replace
-  -- covers every details key (to_user, from_user, paid_by, splits[].user_id…)
-  UPDATE activity_logs a SET details = replace(a.details::text, v_offline::text, v_user::text)::jsonb
-  WHERE a.trip_id = v_trip_id AND a.details::text LIKE '%' || v_offline::text || '%'
-    AND a.action NOT IN ('member.bound', 'member.unbound');
-
-  IF NOT v_merged THEN
-    INSERT INTO trip_members (trip_id, user_id) VALUES (v_trip_id, v_user);
-  END IF;
-  DELETE FROM trip_members tm WHERE tm.trip_id = v_trip_id AND tm.user_id = v_offline;
-
-  -- 7.
-  INSERT INTO member_bindings (trip_id, offline_id, user_id, offline_name, merged_existing)
-  VALUES (v_trip_id, v_offline, v_user, v_name, v_merged);
-  DELETE FROM member_claims c WHERE c.offline_id = v_offline;
-
-  -- 8. keep the row (unbind restores the same id); clearing the flag also
-  --    ends offline auto-approval for it
-  UPDATE profiles p SET offline_trip_id = NULL WHERE p.id = v_offline;
-
-  -- 9.
-  INSERT INTO activity_logs (trip_id, actor_id, action, details)
-  VALUES (v_trip_id, v_user, 'member.bound',
-          jsonb_build_object('offline_name', v_name, 'user_id', v_user, 'merged', v_merged));
-
-  RETURN QUERY SELECT v_trip_id, v_name, v_merged;
+  RETURN QUERY SELECT v_trip_id, b.o_name, b.o_merged
+  FROM bind_offline_member(v_trip_id, v_offline, v_user) b;
 END;
 $$;
 REVOKE EXECUTE ON FUNCTION claim_offline_member(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION claim_offline_member(uuid) TO authenticated;
+
+-- ============================================================
+-- peek_trip_invite (0029) — 「你是裡面的哪一位？」 for /join/[token].
+-- Only for holders of the invite token. Names and record counts, never
+-- amounts or the trip id. No rows = nothing to ask: the trip has no offline
+-- members, or the caller is already a member.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION peek_trip_invite(p_invite_token uuid)
+RETURNS TABLE (offline_id uuid, member_name text, expense_count int)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE v_trip_id uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN RAISE EXCEPTION 'NOT_AUTHENTICATED'; END IF;
+  SELECT t.id INTO v_trip_id FROM trips t WHERE t.invite_token = p_invite_token;
+  IF v_trip_id IS NULL THEN RAISE EXCEPTION 'INVALID_TOKEN'; END IF;
+
+  RETURN QUERY
+  SELECT p.id, p.display_name,
+         (SELECT count(*)::int FROM expenses e
+          WHERE e.trip_id = v_trip_id
+            AND (e.paid_by = p.id
+                 OR EXISTS (SELECT 1 FROM expense_splits s WHERE s.expense_id = e.id AND s.user_id = p.id)))
+  FROM trip_members tm JOIN profiles p ON p.id = tm.user_id
+  WHERE tm.trip_id = v_trip_id AND p.offline_trip_id = v_trip_id
+    AND NOT EXISTS (SELECT 1 FROM trip_members me WHERE me.trip_id = v_trip_id AND me.user_id = auth.uid())
+  ORDER BY tm.joined_at, p.display_name;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION peek_trip_invite(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION peek_trip_invite(uuid) TO authenticated;
+
+-- ============================================================
+-- join_trip_as (0029) — join with the invite link AND take over one offline
+-- member, in one transaction. Only for people who are not members yet, so
+-- nobody else's balance can move and unbind_member can undo it; merging an
+-- existing member stays with the trip creator.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION join_trip_as(p_invite_token uuid, p_offline_id uuid)
+RETURNS TABLE (trip_id uuid, offline_name text, already_done boolean)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_user    uuid := auth.uid();
+  v_trip_id uuid;
+  v_name    text;
+BEGIN
+  IF v_user IS NULL THEN RAISE EXCEPTION 'NOT_AUTHENTICATED'; END IF;
+
+  SELECT t.id INTO v_trip_id FROM trips t WHERE t.invite_token = p_invite_token FOR UPDATE;
+  IF v_trip_id IS NULL THEN RAISE EXCEPTION 'INVALID_TOKEN'; END IF;
+
+  -- Double click / retry after a lost response: same answer, nothing changes.
+  SELECT b.offline_name INTO v_name FROM member_bindings b
+  WHERE b.trip_id = v_trip_id AND b.user_id = v_user AND b.offline_id = p_offline_id;
+  IF v_name IS NOT NULL THEN
+    RETURN QUERY SELECT v_trip_id, v_name, true;
+    RETURN;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM trip_members tm WHERE tm.trip_id = v_trip_id AND tm.user_id = v_user) THEN
+    RAISE EXCEPTION 'ALREADY_MEMBER';
+  END IF;
+
+  -- One answer for taken, deleted, unknown, a real account and another trip's
+  -- member: don't leak which.
+  SELECT p.display_name INTO v_name FROM profiles p
+  WHERE p.id = p_offline_id AND p.offline_trip_id = v_trip_id;
+  IF v_name IS NULL THEN RAISE EXCEPTION 'MEMBER_UNAVAILABLE'; END IF;
+
+  -- The creator undid this very pick: only their exclusive link reopens it,
+  -- otherwise the invite link would make every undo pointless.
+  -- (Logs from before 0029 have no offline_id; match those by name.)
+  IF EXISTS (SELECT 1 FROM activity_logs a
+             WHERE a.trip_id = v_trip_id AND a.action = 'member.unbound'
+               AND a.details->>'user_id' = v_user::text
+               AND CASE WHEN a.details ? 'offline_id' THEN a.details->>'offline_id' = p_offline_id::text
+                        ELSE a.details->>'offline_name' = v_name END) THEN
+    RAISE EXCEPTION 'REBIND_BLOCKED';
+  END IF;
+
+  RETURN QUERY SELECT v_trip_id, b.o_name, false
+  FROM bind_offline_member(v_trip_id, p_offline_id, v_user) b;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION join_trip_as(uuid, uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION join_trip_as(uuid, uuid) TO authenticated;
 
 -- ---- SHARE-001f (0026): unbind ----
 CREATE OR REPLACE FUNCTION trip_member_bindings(p_trip_id uuid)
@@ -924,7 +1089,8 @@ BEGIN
 
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
   VALUES (p_trip_id, auth.uid(), 'member.unbound',
-          jsonb_build_object('offline_name', v_b.offline_name, 'user_id', p_user_id));
+          jsonb_build_object('offline_name', v_b.offline_name, 'user_id', p_user_id,
+                             'offline_id', v_b.offline_id));
 END;
 $$;
 REVOKE EXECUTE ON FUNCTION unbind_member(uuid, uuid) FROM public, anon;
