@@ -19,10 +19,12 @@ export type LedgerView = {
 
 const KEY = 'ledger-view'
 const listeners = new Set<() => void>()
-/** Used when the browser refuses storage */
+/** Used when the browser refuses storage, also when it only refuses to write */
 let memory: string | null = null
+let stored = true
 
 function read(): string | null {
+  if (!stored) return memory
   try { return sessionStorage.getItem(KEY) } catch { return memory }
 }
 
@@ -31,7 +33,8 @@ function write(value: string | null) {
   try {
     if (value === null) sessionStorage.removeItem(KEY)
     else sessionStorage.setItem(KEY, value)
-  } catch { /* memory has it */ }
+    stored = true
+  } catch { stored = false }
 }
 
 function parse(raw: string | null, tripId: string): LedgerView | null {
