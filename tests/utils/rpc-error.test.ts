@@ -10,6 +10,14 @@ describe('mapRpcError', () => {
     expect(mapRpcError({ message: 'SPLIT_SUM_MISMATCH' })).toBe('分擔金額總和不等於費用金額')
   })
 
+  // A form still open from before someone joined as that 臨時成員. Used to say
+  // 「你不是此帳本成員」, because NOT_MEMBER matched first.
+  it('tells a vanished payer or split member apart from NOT_MEMBER', () => {
+    expect(mapRpcError({ message: 'PAID_BY_NOT_MEMBER' })).toMatch(/^付款人.*請重新整理$/)
+    expect(mapRpcError({ message: 'SPLIT_USER_NOT_MEMBER' })).toMatch(/^有分擔成員.*請重新整理$/)
+    expect(mapRpcError({ message: 'NOT_MEMBER' })).toBe('你不是此帳本成員')
+  })
+
   // A 臨時成員 deleted between opening the form and saving: the RPC passed its
   // membership check, then the insert hit the foreign key on the gone profile.
   it('tells the user a member was just deleted when a split hits the FK', () => {

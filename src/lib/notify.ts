@@ -32,11 +32,14 @@ export function settlementRecordedPayload(payerName: string, amountText: string)
   return { title: '有還款等你確認', body: `${payerName} 記錄了還款 ${amountText},請確認`, url: '/review' }
 }
 
-/** To the trip creator: someone took over an offline member through a claim link. */
+/** Seconds the push service keeps it for an offline device: a wrong pick should be noticed. */
+export const MEMBER_BOUND_TTL = 3 * 24 * 60 * 60
+
+/** To the other members: someone took over an offline member (invite pick or claim link). */
 export function memberBoundPayload(userName: string, offlineName: string, merged: boolean, tripId: string): NotificationPayload {
   return {
     title: merged ? '成員帳目已合併' : '成員已綁定',
-    body: merged ? `${userName} 合併了「${offlineName}」的帳目` : `${userName} 已綁定為「${offlineName}」`,
+    body: merged ? `${userName} 合併了「${offlineName}」的帳目` : `${userName} 接手了「${offlineName}」的帳。如果不是本人，請帳本建立者解除綁定`,
     url: `/trips/${tripId}`,
   }
 }

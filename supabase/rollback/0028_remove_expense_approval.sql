@@ -11,6 +11,14 @@
 
 -- The function bodies are copied verbatim from before 0028 (0024, 0017, 0021).
 
+-- They do not lock the trip row. On a database that has 0029 they would
+-- silently bring back the bind race it fixes, so undo 0029 first.
+DO $$ BEGIN
+  IF to_regprocedure('public.bind_offline_member(uuid,uuid,uuid)') IS NOT NULL THEN
+    RAISE EXCEPTION 'run supabase/rollback/0029_join_as_offline_member.sql first';
+  END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION create_expense_with_splits(
   p_trip_id  uuid,
   p_title    text,
