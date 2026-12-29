@@ -25,7 +25,8 @@ class ShellViewController: UIViewController {
         page.view.translatesAutoresizingMaskIntoConstraints = false
         // Down to the edge of the screen (the page keeps clear of the home indicator
         // itself), and up with the keyboard, so that no field is ever behind it.
-        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        // On iOS 16 it ends above the home indicator instead.
+        if #available(iOS 17.0, *) { view.keyboardLayoutGuide.usesBottomSafeArea = false }
         NSLayoutConstraint.activate([
             page.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             page.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
