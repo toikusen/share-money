@@ -93,12 +93,12 @@ const touch = (t, ...keys) => { t.writes++; for (const key of keys) t.versions[k
 function setting(t, { p_request_id: id, p_versions, p_earlier }, now, sent, current, write, scope = '') {
   const known = t.ids.get(id), version = f => t.versions[f + scope] ?? 0
   const pick = fields => Object.fromEntries(fields.map(f => [f, version(f)]))
-  const blocked = Object.keys(sent).filter(f => JSON.stringify(now[f]) !== JSON.stringify(sent[f])
-    && (known || !(p_versions[f] === version(f) || p_earlier.some(e => t.ids.get(e)?.[f + scope] === version(f)))))
+  const own = Object.keys(sent).filter(f => !known && (p_versions[f] === version(f) || p_earlier.some(e => t.ids.get(e)?.[f + scope] === version(f))))
+  const blocked = Object.keys(sent).filter(f => !own.includes(f) && JSON.stringify(now[f]) !== JSON.stringify(sent[f]))
   if (blocked.length) return { status: 'conflict', fields: blocked, versions: pick(blocked), was_saved: !!known, current: structuredClone(current) }
   if (known) return { status: 'already_done', versions: pick(Object.keys(sent)) }
   write(); touch(t, ...Object.keys(sent).map(f => f + scope))
-  t.ids.set(id, Object.fromEntries(Object.keys(sent).map(f => [f + scope, version(f)])))
+  t.ids.set(id, Object.fromEntries(own.map(f => [f + scope, version(f)])))
   return { status: 'saved', versions: pick(Object.keys(sent)) }
 }
 const ledgerNow = t => ({ name: t.ledger.name, type: t.ledger.type, start: t.ledger.start_date, end: t.ledger.end_date, currency: t.ledger.foreign_currency, rate: t.ledger.exchange_rate, has_expenses: t.rows.length > 0 })
@@ -304,6 +304,18 @@ const TESTS = {
     // 2000 + 1000 yen at 0.25; it would be 2300 at the late rate
     await page.getByText('NT$2,250').first().waitFor()
     check(await page.getByText('NT$2,300').count() === 0, 'the late rate counts'); await shot(page, 'late-rate-balance')
+  },
+  async 'rate: sent as 0.3, 0.25 and 0.3 again; then the first two arrive'(browser) {
+    const { page, trip, id } = await open(browser, '', yen)
+    await ledgerSettings(page)
+    const first = late(page, id), second = late(page, id)
+    await sendRate(page, '0.3'); await unsure(page)
+    await sendRate(page, '0.25'); await unsure(page)
+    await sendRate(page, '0.3'); await page.getByText('已更新匯率').waitFor()
+    await first(); refused(await second())
+    same(trip.ledger.exchange_rate, 0.3, 'rate')
+    await page.goto(`${APP}/trips/${id}/balance`); await page.waitForLoadState('networkidle')
+    await page.getByText('NT$2,300').first().waitFor()
   },
   async 'rate: put back to what it was, then the change arrives'(browser) {
     const { page, trip, id } = await open(browser, '', yen)

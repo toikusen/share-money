@@ -101,7 +101,8 @@ CREATE TABLE IF NOT EXISTS setting_requests (
   request_id uuid NOT NULL,
   -- What was set, like 'trip:<id>'
   target     text NOT NULL,
-  -- The settings it wrote, with the version each one got
+  -- The settings it was free to write, with the version each one got. Not those
+  -- that only went through because they already were what it said: see judge_setting.
   versions   jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, request_id)
@@ -117,6 +118,9 @@ REVOKE ALL ON setting_requests FROM public, anon, authenticated, service_role;
 -- Returns {status}: write, already_done (this very request was saved, and it still
 -- says so) or conflict, with the {fields} that were changed since and {was_saved}.
 -- An equal value is written as well: otherwise an older request could still replace it.
+-- {own} are the settings that nobody had changed. Only for those may this request
+-- vouch as an earlier one: sent as A, B and A again, a late A finds its own value
+-- and goes through, but the B that names it must not follow.
 CREATE OR REPLACE FUNCTION judge_setting(
   p_request_id uuid, p_versions jsonb, p_earlier uuid[], p_target text, p_fields text[], p_same text[], p_now jsonb
 ) RETURNS jsonb LANGUAGE plpgsql STABLE
@@ -124,6 +128,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_request setting_requests%ROWTYPE;
+  v_own     text[];
   v_blocked text[];
 BEGIN
   IF p_request_id IS NULL OR coalesce(cardinality(p_fields), 0) = 0
@@ -132,19 +137,21 @@ BEGIN
   END IF;
 
   SELECT * INTO v_request FROM setting_requests WHERE user_id = auth.uid() AND request_id = p_request_id;
-  SELECT coalesce(array_agg(f), '{}') INTO v_blocked FROM unnest(p_fields) f
-  WHERE f <> ALL (coalesce(p_same, '{}')) AND (v_request.request_id IS NOT NULL OR NOT coalesce(
+  SELECT coalesce(array_agg(f), '{}') INTO v_own FROM unnest(p_fields) f
+  WHERE v_request.request_id IS NULL AND (
     p_versions -> f = p_now -> f
     OR EXISTS (SELECT 1 FROM setting_requests w
                WHERE w.user_id = auth.uid() AND w.request_id = ANY (p_earlier)
-                 AND w.target = p_target AND w.versions -> f = p_now -> f), false));
+                 AND w.target = p_target AND w.versions -> f = p_now -> f));
+  SELECT coalesce(array_agg(f), '{}') INTO v_blocked FROM unnest(p_fields) f
+  WHERE f <> ALL (v_own) AND f <> ALL (coalesce(p_same, '{}'));
 
   IF cardinality(v_blocked) > 0 THEN
     RETURN jsonb_build_object('status', 'conflict', 'fields', to_jsonb(v_blocked), 'versions', pick_settings(p_now, v_blocked),
                               'was_saved', coalesce(v_request.target = p_target, false));
   END IF;
   RETURN jsonb_build_object('status', CASE WHEN v_request.request_id IS NULL THEN 'write' ELSE 'already_done' END,
-                            'versions', pick_settings(p_now, p_fields));
+                            'versions', pick_settings(p_now, p_fields), 'own', to_jsonb(v_own));
 END;
 $$;
 
@@ -152,18 +159,18 @@ CREATE OR REPLACE FUNCTION pick_settings(p_versions jsonb, p_fields text[])
 RETURNS jsonb LANGUAGE sql IMMUTABLE
 AS $$ SELECT coalesce(jsonb_object_agg(f, p_versions -> f), '{}') FROM unnest(p_fields) f $$;
 
--- Remembers what was written; the answer to the caller.
-CREATE OR REPLACE FUNCTION setting_saved(p_request_id uuid, p_target text, p_fields text[], p_now jsonb)
+-- Remembers what was written, p_own of p_fields; the answer to the caller has all of them.
+CREATE OR REPLACE FUNCTION setting_saved(p_request_id uuid, p_target text, p_fields text[], p_own jsonb, p_now jsonb)
 RETURNS jsonb LANGUAGE sql
 SET search_path = public
 AS $$
   INSERT INTO setting_requests (user_id, request_id, target, versions)
-  VALUES (auth.uid(), p_request_id, p_target, pick_settings(p_now, p_fields))
-  RETURNING jsonb_build_object('status', 'saved', 'versions', versions);
+  VALUES (auth.uid(), p_request_id, p_target, pick_settings(p_now, ARRAY(SELECT jsonb_array_elements_text(p_own))))
+  RETURNING jsonb_build_object('status', 'saved', 'versions', pick_settings(p_now, p_fields));
 $$;
 REVOKE EXECUTE ON FUNCTION judge_setting(uuid, jsonb, uuid[], text, text[], text[], jsonb) FROM public, anon, authenticated, service_role;
 REVOKE EXECUTE ON FUNCTION pick_settings(jsonb, text[]) FROM public, anon, authenticated, service_role;
-REVOKE EXECUTE ON FUNCTION setting_saved(uuid, text, text[], jsonb) FROM public, anon, authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION setting_saved(uuid, text, text[], jsonb, jsonb) FROM public, anon, authenticated, service_role;
 
 -- ============================================================
 -- 3. The writes. All of them: lock, ask who may, compare, and only then write with
@@ -190,13 +197,13 @@ BEGIN
   v_answer := judge_setting(p_request_id, p_versions, p_earlier, v_target, '{rate}',
     CASE WHEN v_trip.foreign_currency = p_currency AND v_trip.exchange_rate = round(p_rate, 4) THEN '{rate}'::text[] END, v_trip.setting_versions);
   IF v_answer ->> 'status' = 'conflict' THEN RETURN v_answer || jsonb_build_object('current', trip_settings_now(p_trip_id)); END IF;
-  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer; END IF;
+  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer - 'own'; END IF;
   -- Not a late request, but one that names another currency than the ledger has
   IF v_trip.foreign_currency IS DISTINCT FROM p_currency THEN RAISE EXCEPTION 'CURRENCY_CHANGED'; END IF;
 
   PERFORM update_trip_exchange_rate(p_trip_id, round(p_rate, 4));
   UPDATE trips SET exchange_rate = exchange_rate WHERE id = p_trip_id RETURNING * INTO v_trip;
-  RETURN setting_saved(p_request_id, v_target, '{rate}', v_trip.setting_versions);
+  RETURN setting_saved(p_request_id, v_target, '{rate}', v_answer -> 'own', v_trip.setting_versions);
 END;
 $$;
 
@@ -219,7 +226,7 @@ BEGIN
   v_answer := judge_setting(p_request_id, p_versions, p_earlier, v_target, '{rate}',
     CASE WHEN v_trip.foreign_currency = p_currency AND v_trip.exchange_rate = round(p_rate, 4) THEN '{rate}'::text[] END, v_trip.setting_versions);
   IF v_answer ->> 'status' = 'conflict' THEN RETURN v_answer || jsonb_build_object('current', trip_settings_now(p_trip_id)); END IF;
-  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer; END IF;
+  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer - 'own'; END IF;
 
   -- Somebody else started this very currency meanwhile, and spent: only the rate is left to set
   IF v_trip.foreign_currency = p_currency AND EXISTS (SELECT 1 FROM expenses WHERE trip_id = p_trip_id) THEN
@@ -228,7 +235,7 @@ BEGIN
     PERFORM update_trip_currency(p_trip_id, p_currency, round(p_rate, 4));
   END IF;
   UPDATE trips SET exchange_rate = exchange_rate WHERE id = p_trip_id RETURNING * INTO v_trip;
-  RETURN setting_saved(p_request_id, v_target, '{rate}', v_trip.setting_versions);
+  RETURN setting_saved(p_request_id, v_target, '{rate}', v_answer -> 'own', v_trip.setting_versions);
 END;
 $$;
 
@@ -266,7 +273,7 @@ BEGIN
     CASE WHEN v_trip.start_date IS NOT DISTINCT FROM v_start AND v_trip.end_date IS NOT DISTINCT FROM v_end THEN 'dates' END
   ], NULL), v_trip.setting_versions);
   IF v_answer ->> 'status' = 'conflict' THEN RETURN v_answer || jsonb_build_object('current', trip_settings_now(p_trip_id)); END IF;
-  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer; END IF;
+  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer - 'own'; END IF;
 
   -- One by one, not update_trip_info: a column that is named gets a new version.
   IF 'name' = ANY (v_fields) THEN UPDATE trips SET name = v_name WHERE id = p_trip_id; END IF;
@@ -275,7 +282,7 @@ BEGIN
   SELECT * INTO v_trip FROM trips WHERE id = p_trip_id;
   INSERT INTO activity_logs (trip_id, actor_id, action, details)
   VALUES (p_trip_id, auth.uid(), 'trip.info_updated', jsonb_build_object('name', v_trip.name));
-  RETURN setting_saved(p_request_id, v_target, v_fields, v_trip.setting_versions);
+  RETURN setting_saved(p_request_id, v_target, v_fields, v_answer -> 'own', v_trip.setting_versions);
 END;
 $$;
 
@@ -314,11 +321,11 @@ BEGIN
   v_answer := judge_setting(p_request_id, p_versions, p_earlier, v_target, '{manager}',
     CASE WHEN v_member.is_manager = p_manager THEN '{manager}'::text[] END, v_member.setting_versions);
   IF v_answer ->> 'status' = 'conflict' THEN RETURN v_answer || jsonb_build_object('current', jsonb_build_object('manager', v_member.is_manager)); END IF;
-  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer; END IF;
+  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer - 'own'; END IF;
 
   PERFORM set_trip_manager(p_trip_id, p_user_id, p_manager);
   UPDATE trip_members SET is_manager = is_manager WHERE trip_id = p_trip_id AND user_id = p_user_id RETURNING * INTO v_member;
-  RETURN setting_saved(p_request_id, v_target, '{manager}', v_member.setting_versions);
+  RETURN setting_saved(p_request_id, v_target, '{manager}', v_answer -> 'own', v_member.setting_versions);
 END;
 $$;
 
@@ -346,12 +353,12 @@ BEGIN
   v_answer := judge_setting(p_request_id, p_versions, p_earlier, v_target, '{name}',
     CASE WHEN v_profile.display_name = v_name THEN '{name}'::text[] END, v_profile.setting_versions);
   IF v_answer ->> 'status' = 'conflict' THEN RETURN v_answer || jsonb_build_object('current', jsonb_build_object('name', v_profile.display_name)); END IF;
-  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer; END IF;
+  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer - 'own'; END IF;
 
   IF v_profile.offline_trip_id IS NOT NULL THEN PERFORM rename_offline_member(p_user_id, v_name);
   ELSE UPDATE profiles SET display_name = v_name WHERE id = p_user_id; END IF;
   UPDATE profiles SET display_name = display_name WHERE id = p_user_id RETURNING * INTO v_profile;
-  RETURN setting_saved(p_request_id, v_target, '{name}', v_profile.setting_versions);
+  RETURN setting_saved(p_request_id, v_target, '{name}', v_answer -> 'own', v_profile.setting_versions);
 END;
 $$;
 
@@ -383,13 +390,13 @@ BEGIN
     CASE WHEN v_now -> 'account' = jsonb_build_object('bank_code', p_account ->> 'bank_code', 'account_number', p_account ->> 'account_number',
                                                       'account_holder', p_account ->> 'account_holder') THEN '{payment}'::text[] END, v_now -> 'versions');
   IF v_answer ->> 'status' = 'conflict' THEN RETURN v_answer || jsonb_build_object('current', v_now -> 'account'); END IF;
-  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer; END IF;
+  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer - 'own'; END IF;
 
   INSERT INTO payment_accounts AS a (user_id, bank_code, account_number, account_holder, updated_at)
   VALUES (auth.uid(), p_account ->> 'bank_code', p_account ->> 'account_number', p_account ->> 'account_holder', now())
   ON CONFLICT (user_id) DO UPDATE SET bank_code = EXCLUDED.bank_code, account_number = EXCLUDED.account_number,
                                       account_holder = EXCLUDED.account_holder, updated_at = EXCLUDED.updated_at;
-  RETURN setting_saved(p_request_id, 'payment', '{payment}', my_payment_account() -> 'versions');
+  RETURN setting_saved(p_request_id, 'payment', '{payment}', v_answer -> 'own', my_payment_account() -> 'versions');
 END;
 $$;
 
@@ -405,12 +412,12 @@ BEGIN
   v_answer := judge_setting(p_request_id, p_versions, p_earlier, 'payment', '{payment}',
     CASE WHEN jsonb_typeof(v_now -> 'account') = 'null' THEN '{payment}'::text[] END, v_now -> 'versions');
   IF v_answer ->> 'status' = 'conflict' THEN RETURN v_answer || jsonb_build_object('current', v_now -> 'account'); END IF;
-  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer; END IF;
+  IF v_answer ->> 'status' <> 'write' THEN RETURN v_answer - 'own'; END IF;
 
   DELETE FROM payment_accounts WHERE user_id = auth.uid();
   -- Also when there was none to delete
   UPDATE payment_account_versions SET version = nextval('setting_version_seq') WHERE user_id = auth.uid();
-  RETURN setting_saved(p_request_id, 'payment', '{payment}', my_payment_account() -> 'versions');
+  RETURN setting_saved(p_request_id, 'payment', '{payment}', v_answer -> 'own', my_payment_account() -> 'versions');
 END;
 $$;
 

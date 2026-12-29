@@ -3,7 +3,7 @@
 # it. First shows on 0035 that it did, then applies 0036; also with two connections
 # at once, direct writes, who may call what, the rollback and applying it again.
 # Run through run_local.sh:  supabase/tests/run_local.sh late_settings
-# before_0036 = every migration up to 0035. Never points at a remote database.
+# GO_ON=1 also runs the checks after a failed one. before_0036 = every migration up to 0035. Never points at a remote database.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 UP="$ROOT/supabase/migrations/0036_late_settings.sql"
@@ -13,7 +13,7 @@ OUT="$(mktemp -d "${TMPDIR:-/tmp}/sm-settings.XXXXXX")"; trap 'rm -rf "$OUT"' EX
 
 sql() { psql -Atq -v ON_ERROR_STOP=1 "$@"; }
 n=0
-is() { if [[ "$2" == "$3" ]]; then n=$((n + 1)); echo "ok    $1"; else echo "FAIL  $1: got [$2], want [$3]"; exit 1; fi; }
+is() { if [[ "$2" == "$3" ]]; then n=$((n + 1)); echo "ok    $1"; else echo "FAIL  $1: got [$2], want [$3]"; [[ "${GO_ON:-}" == 1 ]] || exit 1; fi; }
 # as <user number> <sql>: runs as that signed-in person, prints the result or the error
 as() { psql -Atq 2>&1 -c "SET ROLE authenticated" -c "SELECT set_config('request.jwt.claims', json_build_object('sub', id($1))::text, false)" -c "$2" | tail -n +2 | sed 's/^ERROR:  //' | head -1; }
 schema() { pg_dump --schema-only --no-comments | grep -vE '^(--|\\(un)?restrict|$)'; }
@@ -140,7 +140,7 @@ is "info: and the rate is not in the way" "$(as 2 "$(rate 42 "$(sql -c "SELECT '
 is "info: an older name, with a type nobody touched: nothing is written" "$(as 1 "$(info 43 "$OPEN" '{"name": "osaka", "type": "dining"}')") $(is_info)" 'conflict false ["name"] tokyo 2026-03-01 tokyo travel 2026-03-01 2026-03-05'
 is "info: older, but what it already is" "$(as 1 "$(info 44 "$OPEN" '{"name": "tokyo", "type": "dining"}')") $(is_info)" "saved tokyo dining 2026-03-01 2026-03-05"
 is "info: sent again" "$(as 1 "$(info 44 "$OPEN" '{"name": "tokyo", "type": "dining"}')")" already_done
-is "info: an earlier number only covers what it wrote" "$(as 1 "$(info 45 "$OPEN" '{"name": "osaka", "dates": {"start": null, "end": null}}' 44)")" 'conflict false ["dates"] tokyo 2026-03-01'
+is "info: an earlier number only covers what it wrote" "$(as 1 "$(info 45 "$OPEN" '{"type": "travel", "dates": {"start": null, "end": null}}' 44)")" 'conflict false ["dates"] tokyo 2026-03-01'
 is "info: without dates" "$(as 1 "$(info 46 "$(sql -c "SELECT setting_versions FROM trips WHERE id = id(100)")" '{"dates": {"start": null, "end": null}}')") $(is_info)" "saved tokyo dining"
 as 1 "SELECT update_trip_info(id(100), 'kyoto', NULL, NULL, 'travel')" >/dev/null
 is "info: the previous website's counts as well" "$(as 1 "$(info 47 "$OPEN" '{"name": "osaka"}')")" 'conflict false ["name"] kyoto'
@@ -203,6 +203,41 @@ is "bank: refuses half an account" "$(as 1 "SELECT save_payment_account($(stamp 
 is "bank: everybody sees only their own" "$(as 2 "SELECT my_payment_account()->>'account' IS NULL") $(as 2 "SELECT count(*) FROM payment_account_versions")" "t permission denied for table payment_account_versions"
 is "bank: nothing about its content is kept" "$(sql -c "SELECT count(*) FROM setting_requests r WHERE r::text ~ '333333|555555|121212'")" 0
 
+# ---------- one form sends A, B and A again; the last one is saved, then A and B arrive ----------
+# A already is what it says, so it goes through; it must not vouch for B, which names it as an earlier one.
+V="$(v rate)"
+is "A B A, rate" "$(as 1 "$(rate 903 "$V" 0.53)"; as 1 "$(rate 901 "$V" 0.53)"; as 1 "$(rate 902 "$V" 0.55 901)"; is_rate)" "$(printf 'saved\nsaved\nconflict false ["rate"] JPY 0.5300\nJPY 0.53')"
+is "A B A, rate: A once more is done" "$(as 1 "$(rate 901 "$V" 0.53)")" already_done
+V="$(v rate)"; as 2 "$(rate 911 "$V" 0.63)" >/dev/null
+is "somebody else saved A, then my A and B arrive" "$(as 1 "$(rate 912 "$V" 0.63)"; as 1 "$(rate 913 "$V" 0.65 912)"; is_rate)" "$(printf 'saved\nconflict false ["rate"] JPY 0.6300\nJPY 0.63')"
+V="$(v rate)"; as 2 "$(rate 914 "$V" 0.64)" >/dev/null
+is "with the versions of the answer the next change is saved" "$(as 1 "SELECT save_trip_rate($(stamp 916 "$(as 1 "SELECT quote_literal(save_trip_rate($(stamp 915 "$(at rate "$V")"), id(100), 'JPY', 0.64)->>'versions')")" 915), id(100), 'JPY', 0.66)->>'status'") $(is_rate)" "saved JPY 0.66"
+sql -c "INSERT INTO trips (id, name, created_by, foreign_currency, exchange_rate) VALUES (id(102), 'free', id(1), 'JPY', 0.2)" -c "INSERT INTO trip_members (trip_id, user_id) VALUES (id(102), id(1))"
+V="$(v rate 102)"
+is "A B A, currency" "$(as 1 "$(currency 923 "$V" "'KRW'" 0.02 "" 102)"; as 1 "$(currency 921 "$V" "'KRW'" 0.02 "" 102)"; as 1 "$(currency 922 "$V" "'USD'" 32 921 102)"; is_rate 102)" "$(printf 'saved\nsaved\nconflict false ["rate"] KRW 0.0200 false\nKRW 0.02')"
+V="$(vm)"; as 1 "$(manager 930 "$V" false)" >/dev/null; V="$(vm)"
+is "A B A, manager" "$(as 1 "$(manager 933 "$V" false)"; as 1 "$(manager 931 "$V" false)"; as 1 "$(manager 932 "$V" true 931)"; is_manager)" "$(printf 'saved\nsaved\nconflict false ["manager"] false\nf')"
+V="$(vn 50)"
+is "A B A, guest" "$(as 1 "$(name 943 "$V" 50 aba)"; as 1 "$(name 941 "$V" 50 aba)"; as 1 "$(name 942 "$V" 50 bab 941)"; is_name 50)" "$(printf 'saved\nsaved\nconflict false ["name"] aba\naba')"
+V="$(vn 1)"
+is "A B A, me" "$(as 1 "$(name 953 "$V" 1 aba)"; as 1 "$(name 951 "$V" 1 aba)"; as 1 "$(name 952 "$V" 1 bab 951)"; is_name 1)" "$(printf 'saved\nsaved\nconflict false ["name"] aba\naba')"
+V="$(vp)"
+is "A B A, bank" "$(as 1 "$(bank 963 "$V" 131313)"; as 1 "$(bank 961 "$V" 131313)"; as 1 "$(bank 962 "$V" 242424 961)"; is_bank)" "$(printf 'saved\nsaved\nconflict false ["payment"] 131313\n131313')"
+V="$(vp)"
+is "A B A, bank: deleted, saved, deleted" "$(as 1 "$(nobank 966 "$V")"; as 1 "$(nobank 964 "$V")"; as 1 "$(bank 965 "$V" 242424 964)"; is_bank)" "$(printf 'saved\nsaved\nconflict false ["payment"]\nnone')"
+as 1 "$(OLD_BANK 565656)"
+
+OPEN="$(sql -c "SELECT setting_versions FROM trips WHERE id = id(100)")"
+is "A B A, info" "$(as 1 "$(info 973 "$OPEN" '{"name": "aba"}')"; as 1 "$(info 971 "$OPEN" '{"name": "aba"}')"; as 1 "$(info 972 "$OPEN" '{"name": "bab"}' 971)"; is_info)" "$(printf 'saved\nsaved\nconflict false ["name"] aba\naba travel')"
+# The name goes through because it already is that, the dates because nobody touched them: it vouches for the dates only.
+OPEN="$(sql -c "SELECT setting_versions FROM trips WHERE id = id(100)")"; as 1 "$(info 980 "$OPEN" '{"name": "mix"}')" >/dev/null
+is "mixed: one field already is that, one is new" "$(as 1 "$(info 981 "$OPEN" '{"name": "mix", "dates": {"start": "2026-05-01", "end": null}}')") $(is_info)" "saved mix travel 2026-05-01"
+is "mixed: the next one may not change the name" "$(as 1 "$(info 982 "$OPEN" '{"name": "late", "dates": {"start": "2026-05-02", "end": null}}' 981)") $(is_info)" 'conflict false ["name"] mix 2026-05-01 mix travel 2026-05-01'
+is "mixed: but the dates, and a name that is the same" "$(as 1 "$(info 983 "$OPEN" '{"name": "mix", "dates": {"start": "2026-05-03", "end": null}}' 981)") $(is_info)" "saved mix travel 2026-05-03"
+is "mixed: sent again as it was" "$(as 1 "$(info 983 "$OPEN" '{"name": "mix", "dates": {"start": "2026-05-03", "end": null}}' 981)")" already_done
+is "mixed: the answer has the versions of both" "$(OPEN="$(sql -c "SELECT setting_versions FROM trips WHERE id = id(100)")"; as 1 "$(info 984 "$OPEN" '{"name": "mix2"}')" >/dev/null; R="$(as 1 "SELECT save_trip_info($(stamp 985 "'$OPEN'"), id(100), '{\"name\": \"mix2\", \"type\": \"dining\"}')->>'versions'")"; as 1 "$(info 986 "$R" '{"name": "mix3", "type": "travel"}' 985)") $(is_info)" "saved mix3 travel 2026-05-03"
+as 1 "SELECT update_trip_info(id(100), 'kyoto', NULL, NULL, 'travel')" >/dev/null
+
 # ---------- what must not loosen anything ----------
 ROWS="$(rows)"
 for versions in NULL "'{}'" "'{\"rate\": null}'" "'{\"rate\": \"$(v rate)\"}'" "'[]'" "'{\"name\": $(v rate)}'"; do
@@ -238,4 +273,4 @@ is "the previous website still works" "$(is_rate) $(is_bank) $(is_name 1)" "JPY 
 sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up2"
 is "applied once more" "$(diff "$OUT/up" "$OUT/up2" >/dev/null && echo same)" same
 is "the versions went on, the numbers are known" "$(as 1 "$(rate 95 "$V" 0.4)")" 'conflict true ["rate"] JPY 0.4100'
-echo "ALL PASS"
+[[ "${GO_ON:-}" == 1 ]] || echo "ALL PASS"

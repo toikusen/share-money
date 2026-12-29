@@ -13,7 +13,7 @@ DROP FUNCTION IF EXISTS lock_payment_account();
 DROP FUNCTION IF EXISTS my_payment_account();
 DROP FUNCTION IF EXISTS trip_settings_now(uuid);
 DROP FUNCTION IF EXISTS judge_setting(uuid, jsonb, uuid[], text, text[], text[], jsonb);
-DROP FUNCTION IF EXISTS setting_saved(uuid, text, text[], jsonb);
+DROP FUNCTION IF EXISTS setting_saved(uuid, text, text[], jsonb, jsonb);
 DROP FUNCTION IF EXISTS pick_settings(jsonb, text[]);
 DROP TRIGGER IF EXISTS profiles_drop_payment_account ON profiles;
 DROP FUNCTION IF EXISTS drop_payment_of_deleted();
