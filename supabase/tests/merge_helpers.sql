@@ -66,15 +66,15 @@ CREATE FUNCTION pg_temp.nets() RETURNS jsonb LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.pnets(p jsonb, p_field text) RETURNS jsonb LANGUAGE sql AS $$
   SELECT coalesce(jsonb_object_agg(i.key || ' ' || (n->>'currency'), n->p_field) FILTER (WHERE (n->>p_field)::numeric <> 0), '{}')
   FROM jsonb_array_elements(p->'nets') n JOIN ids i ON i.id = (n->>'user_id')::uuid $$;
--- Every column of every row of the trip. Not in it: the bound / unbound log
+-- Every column of every row of the trip. Not in it: the versions (they only go up), the bound / unbound log
 -- entries (new history) and the claim link (a merge ends it for good).
 CREATE FUNCTION pg_temp.state() RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(r, E'\n' ORDER BY r) FROM (
     SELECT 'expense ' || (to_jsonb(e) - 'version')::text AS r FROM expenses e WHERE e.trip_id = pg_temp.k('t')
     UNION ALL SELECT 'split ' || s::text FROM expense_splits s JOIN expenses e ON e.id = s.expense_id WHERE e.trip_id = pg_temp.k('t')
-    UNION ALL SELECT 'member ' || tm::text || p::text FROM trip_members tm JOIN profiles p ON p.id = tm.user_id WHERE tm.trip_id = pg_temp.k('t')
+    UNION ALL SELECT 'member ' || (to_jsonb(tm) - 'setting_versions')::text || (to_jsonb(p) - 'setting_versions')::text FROM trip_members tm JOIN profiles p ON p.id = tm.user_id WHERE tm.trip_id = pg_temp.k('t')
     UNION ALL SELECT 'binding ' || b::text FROM member_bindings b WHERE b.trip_id = pg_temp.k('t')
-    UNION ALL SELECT 'trip ' || t::text FROM trips t WHERE t.id = pg_temp.k('t')
+    UNION ALL SELECT 'trip ' || (to_jsonb(t) - 'setting_versions')::text FROM trips t WHERE t.id = pg_temp.k('t')
     UNION ALL SELECT 'log ' || a::text FROM activity_logs a WHERE a.trip_id = pg_temp.k('t') AND a.action NOT IN ('member.bound', 'member.unbound')
   ) x $$;
 -- nothing dangling, every expense adds up, everybody together nets 0
