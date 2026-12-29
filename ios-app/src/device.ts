@@ -13,9 +13,15 @@ type Deps = {
 const RETRY_MS = [5_000, 15_000, 60_000, 300_000]
 
 /**
- * Makes this phone belong to whoever is signed in. While that is not certain the
- * phone is not registered with Apple, so that nothing meant for the person
- * before can arrive; only the login that already had it stays registered.
+ * Makes this phone belong to whoever is signed in. The server is told with the
+ * token of the phone, and only registering with Apple gives that. So the phone is
+ * registered before the server answers, and unregistered again when it refuses or
+ * cannot be asked; only the login that already had the phone stays registered.
+ *
+ * What is left: when the server never heard that the person before signed out,
+ * notices for them can still arrive between registering and its answer. While the
+ * app is closed or in the background iOS shows them. The app itself does nothing
+ * with them (belongsTo).
  */
 export function createDevice({ native, save, memory }: Deps) {
   const listeners = new Set<() => void>()

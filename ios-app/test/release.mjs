@@ -37,6 +37,9 @@ if (app) {
   report('the released page has nothing of the trial', found(path.join(HERE, 'dist/release'), TRIAL))
   const inTrial = found(path.join(HERE, 'dist/trial'), TRIAL)
   report('and the words looked for are the right ones', ['trial.test', '試用', 'grant_type=password', ':3377', ':54377'].filter(word => !inTrial.some(f => f.endsWith(word))))
+  const notices = dir => ['開啟通知', '通知已開啟'].filter(word => found(path.join(HERE, dir), [word]).length)
+  report('the trial, which may not get notices, does not offer them', notices('dist/trial'))
+  report('the released app does', notices('dist/release').length === 2 ? [] : ['開啟通知'])
   report('the trial knows no real address', found(path.join(HERE, 'dist/trial'), ['https://sharemoney.cc', 'supabase.co']))
   report('neither knows about bank accounts', ['trial', 'release'].flatMap(mode => found(path.join(HERE, 'dist', mode), ['PaymentAccount', 'payment_account', '收款帳戶', '銀行'])))
 }

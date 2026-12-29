@@ -25,7 +25,7 @@ type Deps = {
 }
 
 const LOGIN = 'login'
-/** Signed out here, but the server has not heard of it yet */
+/** A list: everybody who signed out here without the server having heard of it yet */
 const LEAVING = 'leaving'
 /** Renewed this long before it ends, so that it is still good when it arrives */
 const EARLY_MS = 60_000
@@ -53,6 +53,16 @@ export function toLogin(body: unknown, now: number): Login {
   return { access: access_token, refresh: refresh_token, expiresAt: now + expires_in * 1000, user: sub, id: session_id }
 }
 
+function isLogin(value: unknown): value is Login {
+  const { access, refresh, expiresAt, user, id } = (value ?? {}) as Record<string, unknown>
+  return [access, refresh, user, id].every(part => typeof part === 'string' && part) && typeof expiresAt === 'number'
+}
+
+/** What is usable of what was kept: a list, or one login as earlier versions kept it. */
+function loginsIn(raw: string | undefined): Login[] {
+  try { return [JSON.parse(raw || '[]')].flat().filter(isLogin) } catch { return [] }
+}
+
 /**
  * The only place that keeps, renews and ends the login. A refresh token counts
  * once, so everybody who needs a token asks here and waits for the same renewal.
@@ -61,7 +71,44 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   const listeners = new Set<() => void>()
   let state: State = { phase: 'starting', user: null }
   let login: Login | null = null
-  let renewing: Promise<Login | Refused> | null = null
+  /** Under way, and for which login: nobody waits for the renewal of somebody else's */
+  let renewing: { old: Login; result: Promise<Login | Refused> } | null = null
+  /** What LEAVING says, once it was read. This is what counts: writing it may fail. */
+  let leaving: Login[] = []
+  let leavingRead = false
+  let finishing: Promise<boolean> | null = null
+  /** One change of the Keychain after the other */
+  let turn: Promise<unknown> = Promise.resolve()
+
+  function inTurn(work: () => Promise<void>): Promise<void> {
+    const done = turn.then(work)
+    turn = done.catch(() => {})
+    return done
+  }
+
+  /** Fails when it cannot be read now. Damaged for good is the same as nothing there. */
+  const read = (key: string) => store.read(key).catch(error => { if (error?.message === 'unreadable') return undefined; throw error })
+
+  const keep = (next: Login) => inTurn(() => store.write(LOGIN, JSON.stringify(next)))
+
+  /** Removes this login from the Keychain, and never the one of somebody who came after it. */
+  const drop = (id: string) => inTurn(async () => {
+    if (loginsIn(await read(LOGIN)).some(kept => kept.id === id)) await store.erase(LOGIN)
+  })
+
+  async function readLeaving() {
+    if (leavingRead) return
+    const kept = loginsIn(await read(LEAVING))
+    if (leavingRead) return
+    leaving = [...kept.filter(old => !leaving.some(l => l.id === old.id)), ...leaving]
+    leavingRead = true
+  }
+
+  /** Keeps the list as it is by then. Not before it was read, or the others on it would be lost. */
+  const keepLeaving = () => inTurn(async () => {
+    await readLeaving()
+    await (leaving.length ? store.write(LEAVING, JSON.stringify(leaving)) : store.erase(LEAVING))
+  }).catch(() => console.error('The list of sign-outs could not be kept'))
 
   function set(phase: Phase, user: string | null) {
     state = { phase, user }
@@ -71,9 +118,13 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   /** What Auth says to a refresh token: another login, that it has ended, or nothing usable. */
   async function renewOnce(old: Login): Promise<Login | Refused> {
     try {
-      const response = await within(LIMIT_MS, ask('/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: old.refresh }) }), null)
-      if (!response) return { access: 'unknown' }
-      const body = await response.json().catch(() => null)
+      // Together with the body: it may never end although the server began to answer.
+      const answer = await within(LIMIT_MS, (async () => {
+        const response = await ask('/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: old.refresh }) })
+        return { response, body: await response.json().catch(() => null) }
+      })(), null)
+      if (!answer) return { access: 'unknown' }
+      const { response, body } = answer
       if (response.ok) return toLogin(body, now())
       const code = body?.error_code ?? (typeof body?.code === 'string' ? body.code : undefined)
       return { access: isSignedOut({ status: response.status, code }) ? 'login' : 'unknown' }
@@ -83,48 +134,69 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   }
 
   function renew(old: Login): Promise<Login | Refused> {
-    renewing ??= renewOnce(old).then(async result => {
+    if (renewing?.old === old) return renewing.result
+    const result = renewOnce(old).then(async result => {
       // Signed out, or somebody else signed in, meanwhile
-      if (login !== old) return login ?? { access: 'login' as const }
+      if (login !== old) return login?.id === old.id ? login : { access: 'login' as const }
       if ('refresh' in result) {
         login = result
         // Still good without it, until the app is closed
-        await store.write(LOGIN, JSON.stringify(result)).catch(() => console.error('The login could not be kept'))
+        await keep(result).catch(() => console.error('The login could not be kept'))
       } else if (result.access === 'login') {
         login = null
-        await store.erase(LOGIN).catch(() => {})
+        await drop(old.id).catch(() => {})
         set('expired', old.user)
       }
       return result
-    }).finally(() => { renewing = null })
-    return renewing
+    }).finally(() => { if (renewing?.old === old) renewing = null })
+    renewing = { old, result }
+    return result
   }
 
-  /** Tells the server about a sign-out it has not heard of. True when nothing is left to tell. */
-  async function finishLeaving(): Promise<boolean> {
-    try {
-      const raw = await store.read(LEAVING)
-      if (!raw) return true
-      let old = JSON.parse(raw) as Login
-      if (old.expiresAt - now() < EARLY_MS) {
-        const fresh = await renewOnce(old)
-        if ('access' in fresh && !('refresh' in fresh)) {
-          if (fresh.access === 'unknown') return false
-          await store.erase(LEAVING)
-          return true
-        }
-        old = fresh as Login
-        await store.write(LEAVING, JSON.stringify(old))
-      }
-      await within(LIMIT_MS / 2, leave(old).catch(() => false), false)
-      // local: only this login. Without it the website would be signed out too.
-      const response = await within(LIMIT_MS / 2, ask('/logout?scope=local', { method: 'POST', headers: { authorization: `Bearer ${old.access}` } }).catch(() => null), null)
-      if (!response || !(response.ok || [401, 403, 404].includes(response.status))) return false
-      await store.erase(LEAVING)
-      return true
-    } catch {
-      return false
+  /** Tells the server about one sign-out, and takes it off the list once that is certain. */
+  async function tell(old: Login) {
+    // While the Keychain still has the login, the list has to say that it does not count.
+    const dropped = await drop(old.id).then(() => true, () => false)
+    if (old.expiresAt - now() < EARLY_MS) {
+      const fresh = await renewOnce(old)
+      if ('refresh' in fresh) {
+        leaving = leaving.map(l => l.id === old.id ? fresh : l)
+        await keepLeaving()
+        old = fresh
+      } else if (fresh.access === 'unknown') return
+      else return off()
     }
+    await within(LIMIT_MS / 2, leave(old).catch(() => false), false)
+    // local: only this login. Without it the website would be signed out too.
+    const response = await within(LIMIT_MS / 2, ask('/logout?scope=local', { method: 'POST', headers: { authorization: `Bearer ${old.access}` } }).catch(() => null), null)
+    if (response && (response.ok || [401, 403, 404].includes(response.status))) await off()
+
+    async function off() {
+      if (!dropped) return
+      leaving = leaving.filter(l => l.id !== old.id)
+      await keepLeaving()
+    }
+  }
+
+  /**
+   * Tells the server about the sign-outs it has not heard of. True when nothing is
+   * left to tell. Runs once at a time; what is added meanwhile has its turn too.
+   */
+  function finishLeaving(): Promise<boolean> {
+    finishing ??= (async () => {
+      const readable = await readLeaving().then(() => true, () => false)
+      const tried = new Set<string>()
+      for (;;) {
+        const next = leaving.filter(l => !tried.has(l.id))
+        if (!next.length) break
+        next.forEach(l => tried.add(l.id))
+        await Promise.all(next.map(l => tell(l).catch(() => {})))
+      }
+      // In the same step as the last look at the list, so that nothing can be added in between.
+      finishing = null
+      return readable && !leaving.length
+    })()
+    return finishing
   }
 
   return {
@@ -137,19 +209,29 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
     id: () => login?.id ?? null,
 
     async start() {
-      let raw: string | undefined
-      try { raw = await store.read(LOGIN) } catch { set('locked', null); return }
-      try { login = raw ? JSON.parse(raw) as Login : null } catch { login = null }
+      let kept: Login | undefined
+      try {
+        kept = loginsIn(await read(LOGIN))[0]
+        await readLeaving()
+      } catch { set('locked', null); return }
+      // Signed out before, only the Keychain did not let go of it
+      login = kept && !leaving.some(l => l.id === kept.id) ? kept : null
       set(login ? 'signedIn' : 'signedOut', login?.user ?? null)
       void finishLeaving()
     },
 
-    /** A token that counts, or why there is none. `not`: this one was just refused. */
-    async token(not?: string): Promise<string | Refused> {
+    /**
+     * A token that counts, or why there is none. `not`: this one was just refused.
+     * `of`: only for this login, so that nothing somebody asked for goes out as somebody else.
+     */
+    async token(not?: string, of?: string | null): Promise<string | Refused> {
       const mine = login
       if (!mine) return { access: state.phase === 'starting' || state.phase === 'locked' ? 'unknown' : 'login' }
+      if (of && mine.id !== of) return { access: 'login' }
       if (mine.access !== not && mine.expiresAt - now() > EARLY_MS) return mine.access
       const result = await renew(mine)
+      // Also when that happened while the new token was being kept
+      if (login?.id !== mine.id && 'refresh' in result) return { access: 'login' }
       return 'refresh' in result ? result.access : result
     },
 
@@ -158,7 +240,7 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
       const next = toLogin(body, now())
       // Before anybody else uses this phone. Whoever was here before gets nothing more.
       await finishLeaving()
-      await store.write(LOGIN, JSON.stringify(next))
+      await keep(next)
       login = next
       set('signedIn', next.user)
     },
@@ -167,8 +249,11 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
     async signOut() {
       const old = login
       login = null
-      if (old) await store.write(LEAVING, JSON.stringify(old)).catch(() => {})
-      await store.erase(LOGIN).catch(() => {})
+      if (old) {
+        leaving = [...leaving, old]
+        await keepLeaving()
+        await drop(old.id).catch(() => {})
+      }
       set('signedOut', null)
       await finishLeaving()
     },

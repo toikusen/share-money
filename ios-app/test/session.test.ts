@@ -88,6 +88,55 @@ describe('the token', () => {
     expect(kept.has('login')).toBe(false)
     expect(session.getState().phase).toBe('signedOut')
   })
+  it('of somebody who signed in meanwhile never goes to a request from before', async () => {
+    const session = setUp()
+    await session.begin(answerFor('hua', 's1', 1))
+    const renewals: ((response: Response) => void)[] = []
+    ask.mockImplementation(path => path.startsWith('/token') ? new Promise(done => { renewals.push(done) }) : Promise.resolve(new Response(null, { status: 204 })))
+    const before = session.token()
+    const left = session.signOut()
+    await vi.advanceTimersByTimeAsync(0)
+    renewals[1](reply({}, 401))
+    await left
+    await session.begin(answerFor('mei', 's2', 1))
+    // Hers needs a new token too, and does not wait for his
+    const hers = session.token()
+    await vi.advanceTimersByTimeAsync(0)
+    renewals[0](reply(answerFor('hua', 's1')))
+    expect(await before).toEqual({ access: 'login' })
+    const fresh = answerFor('mei', 's2')
+    renewals[2](reply(fresh))
+    expect(await hers).toBe(fresh.access_token)
+    // Refused as the one before, asked again as her
+    expect(await session.token('his token', 's1')).toEqual({ access: 'login' })
+    expect(await session.token('his token', 's2')).toBe(fresh.access_token)
+  })
+  it('is not given out when the login is left while it is being kept', async () => {
+    let hold: Promise<void> | null = null
+    const session = createSession({ store: { ...store, write: async (key, value) => { if (key === 'login' && hold) await hold; kept.set(key, value) } }, ask })
+    await session.begin(answerFor('hua', 's1', 1))
+    ask.mockImplementation(async path => path.startsWith('/token') ? reply(answerFor('hua', 's1')) : new Response(null, { status: 204 }))
+    let go = () => {}
+    hold = new Promise(done => { go = done })
+    const token = session.token()
+    await vi.advanceTimersByTimeAsync(0)
+    const left = session.signOut()
+    go()
+    expect(await token).toEqual({ access: 'login' })
+    await left
+    expect(kept.size).toBe(0)
+  })
+  it('whose answer begins but never ends is given up, and the next one can be renewed', async () => {
+    const session = setUp()
+    await session.begin(answerFor('hua', 's1', 1))
+    ask.mockResolvedValueOnce(new Response(new ReadableStream()))
+    const token = session.token()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await token).toEqual({ access: 'unknown' })
+    const fresh = answerFor('hua', 's1')
+    ask.mockResolvedValue(reply(fresh))
+    expect(await session.token()).toBe(fresh.access_token)
+  })
 })
 
 describe('starting', () => {
@@ -99,6 +148,14 @@ describe('starting', () => {
     expect(await session.token()).toEqual({ access: 'unknown' })
     await session.start()
     expect(session.getState().phase).toBe('signedOut')
+  })
+  it('half a login that was kept is none', async () => {
+    for (const bad of ['{}', '{"access":"x"}', 'null', '{']) {
+      kept.set('login', bad)
+      const session = setUp()
+      await session.start()
+      expect(session.getState()).toEqual({ phase: 'signedOut', user: null })
+    }
   })
   it('half a login is none', async () => {
     const session = setUp()
@@ -134,5 +191,122 @@ describe('signing out', () => {
     expect(paths().at(-1)).toBe('/logout?scope=local')
     expect([...kept.keys()]).toEqual(['login'])
     expect(later.getState().user).toBe('mei')
+  })
+
+  const leavers = () => (JSON.parse(kept.get('leaving') ?? '[]') as Login[]).map(l => l.user)
+  const whoIn = (init: RequestInit) => JSON.parse(Buffer.from(new Headers(init.headers).get('authorization')!.split('.')[1], 'base64url').toString()).sub as string
+  const asKept = (user: string, id: string): Login => ({ access: answerFor(user, id).access_token, refresh: 'r', expiresAt: Date.now() + 3600_000, user, id })
+
+  it('two people without a connection: the server hears of both, and one that fails does not stop the other', async () => {
+    ask.mockRejectedValue(new TypeError('x'))
+    const session = setUp()
+    await session.begin(answerFor('hua', 's1'))
+    await session.signOut()
+    await session.begin(answerFor('mei', 's2'))
+    await session.signOut()
+    expect(leavers()).toEqual(['hua', 'mei'])
+    ask.mockImplementation(async (_, init) => new Response(null, { status: whoIn(init) === 'hua' ? 500 : 204 }))
+    const later = setUp()
+    await later.start()
+    expect(await later.finishLeaving()).toBe(false)
+    expect(leavers()).toEqual(['hua'])
+    ask.mockResolvedValue(new Response(null, { status: 204 }))
+    expect(await later.finishLeaving()).toBe(true)
+    expect(kept.size).toBe(0)
+  })
+  it('a late answer about one only takes that one off, and one added meanwhile has its turn', async () => {
+    const answers: Record<string, (response: Response) => void> = {}
+    const heard: string[] = []
+    ask.mockImplementation((_, init) => new Promise(done => { const who = whoIn(init); heard.push(who); answers[who] = done }))
+    kept.set('leaving', JSON.stringify([asKept('hua', 's1')]))
+    const session = setUp()
+    await session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    const begun = session.begin(answerFor('mei', 's2'))
+    await vi.advanceTimersByTimeAsync(5_000)
+    await begun
+    ask.mockClear()
+    const again = session.finishLeaving()
+    await vi.advanceTimersByTimeAsync(0)
+    const left = session.signOut()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(leavers()).toEqual(['hua', 'mei'])
+    // Shared: nobody is told about twice at the same time
+    expect(ask).toHaveBeenCalledTimes(1)
+    answers.hua(new Response(null, { status: 204 }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(leavers()).toEqual(['mei'])
+    answers.mei(new Response(null, { status: 204 }))
+    await left
+    expect(await again).toBe(true)
+    expect(heard).toEqual(['hua', 'hua', 'mei'])
+    expect(kept.size).toBe(0)
+  })
+  it('reads the one login that earlier versions kept', async () => {
+    kept.set('leaving', JSON.stringify(asKept('hua', 's1')))
+    const session = setUp()
+    await session.start()
+    expect(await session.finishLeaving()).toBe(true)
+    expect(paths()).toEqual(['/logout?scope=local'])
+    expect(kept.size).toBe(0)
+  })
+  it.each(['', '{', 'null', '7', '"x"', '{}', '[null,{"id":"s1"}]'])('a damaged list (%s) does not keep the app from opening', async damaged => {
+    kept.set('leaving', damaged)
+    kept.set('login', JSON.stringify(asKept('mei', 's2')))
+    const session = setUp()
+    await session.start()
+    expect(session.getState()).toEqual({ phase: 'signedIn', user: 'mei' })
+    expect(await session.finishLeaving()).toBe(true)
+    await session.signOut()
+    expect(paths()).toEqual(['/logout?scope=local'])
+    expect(kept.size).toBe(0)
+  })
+  it('a list that is no text any more does not either; one that cannot be read now is not taken for empty', async () => {
+    let trouble = 'unreadable'
+    const read = async (key: string) => { if (key === 'leaving') throw new Error(trouble); return kept.get(key) }
+    kept.set('login', JSON.stringify(asKept('mei', 's2')))
+    const session = createSession({ store: { ...store, read }, ask })
+    await session.start()
+    expect(session.getState().phase).toBe('signedIn')
+    trouble = 'Keychain -25308'
+    const other = createSession({ store: { ...store, read }, ask })
+    await other.start()
+    expect(other.getState().phase).toBe('locked')
+  })
+  it('the Keychain does not let go of the login: signed out all the same after opening again', async () => {
+    let stuck = true
+    const erase = async (key: string) => { if (stuck && key === 'login') throw new Error('Keychain'); kept.delete(key) }
+    const open = () => createSession({ store: { ...store, erase }, ask, leave })
+    const session = open()
+    await session.begin(answerFor('hua', 's1'))
+    await session.signOut()
+    expect(kept.has('login')).toBe(true)
+    const later = open()
+    await later.start()
+    expect(later.getState()).toEqual({ phase: 'signedOut', user: null })
+    expect(await later.token()).toEqual({ access: 'login' })
+    stuck = false
+    await later.finishLeaving()
+    await later.finishLeaving()
+    expect(kept.size).toBe(0)
+  })
+  it('what is left of somebody before never takes away the login after it', async () => {
+    let stuck = true
+    const session = createSession({ store: { ...store, erase: async key => { if (stuck) throw new Error('Keychain'); kept.delete(key) } }, ask })
+    await session.begin(answerFor('hua', 's1'))
+    await session.signOut()
+    await session.begin(answerFor('mei', 's2'))
+    stuck = false
+    await session.finishLeaving()
+    expect([...kept.keys()]).toEqual(['login'])
+    expect(JSON.parse(kept.get('login')!).user).toBe('mei')
+  })
+  it('the Keychain does not take the list: the server is told all the same', async () => {
+    const session = createSession({ store: { ...store, write: async (key, value) => { if (key === 'leaving') throw new Error('Keychain'); kept.set(key, value) } }, ask, leave })
+    await session.begin(answerFor('hua', 's1'))
+    await session.signOut()
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(paths()).toEqual(['/logout?scope=local'])
+    expect(kept.size).toBe(0)
   })
 })

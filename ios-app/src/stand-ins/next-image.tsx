@@ -11,7 +11,7 @@ export function forgetPictures() {
 }
 
 async function load(src: string): Promise<string> {
-  const response = await siteFetch(src, {})
+  const response = await siteFetch(src, { signal: AbortSignal.timeout(15_000) })
   if (!response.ok) throw new Error(`No picture: ${response.status}`)
   return URL.createObjectURL(await response.blob())
 }

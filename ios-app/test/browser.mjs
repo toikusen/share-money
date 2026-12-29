@@ -9,6 +9,7 @@
  * Headless. Starts with new data every time; do not run it next to `npm run trial`.
  */
 import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { webkit } from 'playwright-core'
@@ -38,14 +39,16 @@ function bridge() {
   window.Capacitor = {
     PluginHeaders: [{ name: 'Shell', methods: [...methods.map(name => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] }],
     nativePromise: (_, method, options) => window.toSwift(method, options ?? {}),
-    nativeCallback: (_, method, options, callback) => { if (method === 'addListener') then[options.eventName] = callback; return Promise.resolve('1') },
+    nativeCallback: (_, method, options, callback) => { if (method === 'addListener') { then[options.eventName] = callback; void window.toSwift('listening', options).then(kept => { if (kept.url) callback(kept) }) } return Promise.resolve('1') },
   }
 }
 
 /** One iPhone. Its Keychain and storage outlive the app, as they do there. */
 async function iphone(browser, { scheme = 'light' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
-  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, calls: [], onSite: null, errors: [] }
+  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, calls: [], onSite: null, errors: [] }
+  // Its own: the server gives a phone to the login that came last.
+  const token = randomBytes(32).toString('hex')
   const swift = {
     setBar: bar => { phone.bar = bar },
     read: ({ key }) => phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {},
@@ -54,8 +57,10 @@ async function iphone(browser, { scheme = 'light' } = {}) {
     phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: false }),
     noticePermission: () => ({ state: phone.permission }),
     askForNotices: () => ({ state: (phone.permission = 'granted') }),
-    registerForNotices: () => { phone.registered = true; return { token: 'AB'.repeat(32) } },
+    registerForNotices: () => { phone.registered = true; return { token } },
     unregisterForNotices: () => { phone.registered = false },
+    // A tap that started the app is kept until the page listens, and handed over right then.
+    listening: ({ eventName }) => { if (eventName !== 'notice') return; const kept = phone.tapped; phone.tapped = null; return kept },
   }
   await context.exposeFunction('toSwift', (method, options) => { phone.calls.push(method); return swift[method](options) ?? {} })
   await context.addInitScript(bridge)
@@ -86,6 +91,8 @@ async function iphone(browser, { scheme = 'light' } = {}) {
   phone.shot = async name => { if (SHOTS) await phone.page.screenshot({ path: path.join(SHOTS, `${name}-${scheme}.png`) }) }
   phone.swift = (event, value) => phone.page.evaluate(([e, v]) => window.fromSwift(e, v), [event, value])
   phone.session = () => JSON.parse(phone.keychain.get('login')).id
+  /** The server said that this phone belongs to the login that is here now */
+  phone.belongs = () => until('the phone is known to be theirs', async () => phone.keychain.has('login') && await phone.page.evaluate(() => localStorage.getItem('phone-of')) === phone.session())
   await phone.open()
   return phone
 }
@@ -228,7 +235,7 @@ const TESTS = {
       const phone = await iphone(browser, { scheme }), title = `登入失效${scheme}`
       phone.permission = 'granted'
       await signIn(phone)
-      await phone.page.getByText('通知已開啟').waitFor()
+      await phone.belongs()
       check(phone.registered, 'registered with iOS')
       await openLedger(phone, '室友日常')
       await fill(phone, title)
@@ -293,6 +300,70 @@ const TESTS = {
     check(await sql(`SELECT count(*) FROM auth.sessions WHERE id = :'first';`, { first }) === '0', 'the login before has ended')
     await openLedger(phone, '京都五天')
     check((await phone.page.locator('[data-settlement] > button').innerText()).includes('要給你'), 'seen as 張小美')
+  },
+  async 'a request of the one before is not sent again as somebody else'(browser) {
+    const phone = await iphone(browser)
+    await signIn(phone)
+    await phone.page.getByText('京都五天').waitFor()
+    let old = null, asked = 0
+    phone.onSite = async ({ url, route, cors }) => {
+      if (url.pathname !== '/api/app/trips') return false
+      asked++
+      if (old) return false
+      old = () => route.fulfill({ status: 401, headers: cors, json: { result: { error: 'x', access: 'login' } } })
+      return true
+    }
+    await phone.page.evaluate(() => { const real = Date.now; Date.now = () => real() + 60_000; window.dispatchEvent(new Event('focus')) })
+    await until('the old request', () => old)
+    await phone.page.getByRole('button', { name: '登出' }).click()
+    await signIn(phone, PEOPLE.mei)
+    await phone.page.getByText('京都五天').waitFor()
+    const before = asked
+    await old()
+    await new Promise(done => setTimeout(done, 700))
+    check(asked === before, 'asked again with the token of the next one')
+    check(await phone.page.getByText('京都五天').isVisible() && phone.keychain.has('login'), 'she is not disturbed')
+  },
+  async 'a tap on a notice that started the app: opened for its login only'(browser) {
+    const phone = await iphone(browser)
+    phone.permission = 'granted'
+    await signIn(phone)
+    await phone.page.getByText('京都五天').waitFor()
+    await phone.belongs()
+    const id = await sql(`SELECT id FROM trips WHERE name = '室友日常';`), tap = { url: `/trips/${id}`, opened: true }
+    const at = () => phone.page.evaluate(() => window.location.hash)
+    const start = async () => { await phone.kill(); phone.tapped = tap; await phone.open(); await until('it was handed over', () => !phone.tapped) }
+
+    await start()
+    await phone.page.getByRole('heading', { name: '費用明細' }).waitFor()
+    check(await at() === `#/trips/${id}`, `at ${await at()}`)
+    await until('a way back', () => phone.bar.left)
+    await phone.swift('left', {})
+    await phone.page.getByText('京都五天').waitFor()
+
+    // Not known whose phone it is: not before the server answered
+    await phone.page.evaluate(() => localStorage.removeItem('phone-of'))
+    let answer = null
+    phone.onSite = async ({ request, send, route }) => { if (!isWrite(request, 'saveDevice')) return false; answer = async () => route.fulfill(await send()); return true }
+    await start()
+    await phone.page.getByText('京都五天').waitFor()
+    await until('the server is asked', () => answer)
+    check(await at() === '#/trips', 'opened before the answer')
+    await answer()
+    await phone.page.getByRole('heading', { name: '費用明細' }).waitFor()
+    phone.onSite = null
+
+    // Nobody signed in: nor for whoever comes next
+    await phone.swift('left', {})
+    await phone.page.getByRole('button', { name: '登出' }).click()
+    await phone.page.getByLabel('信箱').waitFor()
+    await until('signed out', () => !phone.keychain.has('login') && !phone.keychain.has('leaving'))
+    await start()
+    await signIn(phone, PEOPLE.mei)
+    await phone.page.getByText('京都五天').waitFor()
+    await phone.belongs()
+    check(await at() === '#/trips', 'opened for somebody else')
+    check(phone.errors.length === 0, phone.errors.join())
   },
   async 'repayments cannot be removed here'(browser) {
     const phone = await iphone(browser)

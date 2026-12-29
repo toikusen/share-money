@@ -18,20 +18,22 @@ const stopped = (signal?: AbortSignal | null) => new Promise<never>((_, fail) =>
  */
 export async function siteFetch(path: string, init: RequestInit): Promise<Response> {
   const writes = init.method === 'POST'
+  /** Who asks. Somebody else may sign in before the answer is here. */
+  const mine = session.id()
   const ask = async (token: string) => {
     if (init.signal?.aborted) throw new DOMException('Given up', 'AbortError')
     return fetch(__SITE__ + path, { ...init, credentials: 'omit', headers: { ...init.headers, authorization: `Bearer ${token}` } })
   }
-  const token = await Promise.race([session.token(), stopped(init.signal)])
+  const token = await Promise.race([session.token(undefined, mine), stopped(init.signal)])
   if (typeof token !== 'string') return writes ? notSent(token.access) : Response.json({ result: { error: '', access: token.access } }, { status: token.access === 'login' ? 401 : 503 })
   const response = await ask(token)
   if (writes) {
     if (response.status === 404) return Response.json({ result: { error: UPDATE_APP } })
     // Refused although the token looked good: the login may have been ended elsewhere.
-    if (response.ok) void response.clone().json().then(({ result }) => { if (result?.access === 'login') void session.token(token) }).catch(() => {})
+    if (response.ok) void response.clone().json().then(({ result }) => { if (result?.access === 'login') void session.token(token, mine) }).catch(() => {})
     return response
   }
   if (response.status !== 401) return response
-  const next = await Promise.race([session.token(token), stopped(init.signal)])
+  const next = await Promise.race([session.token(token, mine), stopped(init.signal)])
   return typeof next === 'string' ? ask(next) : response
 }

@@ -20,10 +20,10 @@ export function Trips({ data }: { data: AppTrips }) {
 
 const buttonClass = 'min-h-12 w-full rounded-xl bg-white text-base font-semibold text-accent-deep shadow-card disabled:opacity-50'
 
-function Account() {
+/** Not in the trial: it is not allowed to get notices, so they could never be switched on. */
+function Notices() {
   const notices = useSyncExternalStore(device.subscribe, device.getState)
   const [permission, setPermission] = useState<Permission | null>(null)
-  const [leaving, setLeaving] = useState(false)
   useEffect(() => { native.noticePermission().then(({ state }) => setPermission(state), () => {}) }, [notices])
 
   async function allow() {
@@ -34,7 +34,7 @@ function Account() {
   }
 
   return (
-    <section aria-label="這支手機" className="mt-auto flex flex-col gap-2.5 pt-10">
+    <>
       {permission === 'prompt' && <button type="button" onClick={allow} className={buttonClass}>開啟通知</button>}
       {permission === 'denied' && <p className="text-center text-sm text-ink-3">通知已關閉，可以到 iPhone 的「設定」打開。</p>}
       {permission === 'granted' && (
@@ -42,6 +42,15 @@ function Account() {
           {notices === 'on' ? '通知已開啟' : notices === 'refused' ? '這支手機的通知沒有設定好，請登出後重新登入。' : '通知還沒有設定好，會自動再試。'}
         </p>
       )}
+    </>
+  )
+}
+
+function Account() {
+  const [leaving, setLeaving] = useState(false)
+  return (
+    <section aria-label="這支手機" className="mt-auto flex flex-col gap-2.5 pt-10">
+      {!__TRIAL__ && <Notices />}
       <button type="button" disabled={leaving} onClick={() => { setLeaving(true); void session.signOut() }} className={buttonClass}>{leaving ? '登出中…' : '登出'}</button>
     </section>
   )

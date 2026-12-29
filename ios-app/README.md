@@ -4,7 +4,8 @@ A Capacitor app with its own bundle that reuses the components of the website. H
 
 ```
 npm ci                      # in the folder above, then here too
-npm run trial               # made-up ledgers in a database on this Mac; prints the e-mail and password
+npm run trial -- --fresh    # made-up ledgers in a new database on this Mac; prints the e-mail and password
+npm run trial               # the same with what was recorded last time
 npm run build:trial         # dist/trial, for the Debug configuration
 npm run build:release       # dist/release, for the Release configuration
 npm run typecheck
@@ -28,7 +29,8 @@ Version 9 of the CLI wants a newer Node than the website uses. The native projec
 | Web files | `dist/trial` | `dist/release` |
 | Settings | `Info-Trial.plist`, allows plain http on the local network | `Info.plist`, https only |
 | Signing in | e-mail and password of the trial | Google |
-| Server | this Mac, never the real one | the addresses in `wrangler.toml` |
+| Notices | not offered: it is not signed for them | offered |
+| Server | this Mac, never the real one; `TRIAL_HOST` takes `localhost`, a `.local` name or a private address | the addresses in `wrangler.toml` |
 
 ## Still to be set, by the owner
 

@@ -11,6 +11,7 @@ import { SignIn } from './SignIn'
 import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
 import { forgetPictures } from './stand-ins/next-image'
 import { usePathname, useRouter } from './stand-ins/next-navigation'
+import { createTaps } from './taps'
 import { Trips } from './Trips'
 import './app.css'
 
@@ -104,9 +105,24 @@ function followLogin() {
     if (now.phase !== 'signedIn' || !id || id === lastId) return
     lastId = id
     if (before.phase === 'expired' && before.user === now.user) void pageRefresh.request(showLatest)
-    void native.noticePermission().then(({ state }) => { if (state === 'granted' && session.id() === id) void device.start(id) }, () => {})
+    void native.noticePermission().then(({ state }) => {
+      if (session.id() !== id) return
+      if (state === 'granted') void device.start(id)
+      else taps.drop()
+    }, () => taps.drop())
   })
 }
+
+const taps = createTaps({
+  session,
+  device,
+  open(url) {
+    if (/^\/trips\/[\w-]+$/.test(url)) window.location.hash = url
+    else if (url.startsWith('/') && url !== '/trips') window.open(__SITE__ + url, '_blank')
+  },
+  refresh: () => void pageRefresh.request(showLatest),
+  view: () => `${window.location.hash} ${!!document.querySelector('[role="dialog"]')}`,
+})
 
 /** Unlike the website's tab an app is closed all the time, by iOS too: what was sent without an answer has to survive that. */
 function keepWhatWasSent() {
@@ -120,13 +136,7 @@ function Root() {
     const again = () => { if (document.visibilityState === 'visible') { device.retry(); void session.finishLeaving() } }
     document.addEventListener('visibilitychange', again)
     window.addEventListener('online', again)
-    const notices = native.addListener('notice', ({ url, opened }) => {
-      // Meant for whoever had this phone before, unless the server says it is mine.
-      if (!device.belongsTo(session.id())) return
-      if (!opened) { void pageRefresh.request(showLatest); return }
-      if (/^\/trips\/[\w-]+$/.test(url)) window.location.hash = url
-      else if (url.startsWith('/') && url !== '/trips') window.open(__SITE__ + url, '_blank')
-    })
+    const notices = native.addListener('notice', taps.arrived)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true)
     void session.start()

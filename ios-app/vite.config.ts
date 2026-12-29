@@ -19,7 +19,8 @@ function onThisMac() {
   return { site: `http://${host}:3377`, auth: `http://${host}:54377`, key: 'trial' }
 }
 
-const LOCAL = /^http:\/\/(localhost|[\w-]+\.local|10(\.\d+){3}|192\.168(\.\d+){2}):\d+$/
+/** Names and addresses that only exist on a local network; an iPhone's hotspot gives out 172.20.10.x. */
+const LOCAL = /^http:\/\/(localhost|[\w-]+\.local|10(\.\d+){3}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|192\.168(\.\d+){2}):\d+$/
 
 export default function config({ mode }: { mode: string }): UserConfig {
   if (mode !== 'trial' && mode !== 'release') throw new Error('Build with --mode trial or --mode release')
