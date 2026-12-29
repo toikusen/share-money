@@ -65,7 +65,7 @@ const record = (kind, title, paidBy, createdBy, shares, status = 'approved') => 
   const id = `r${++seq}`
   const at = `2026-01-01T00:00:${String(seq % 60).padStart(2, '0')}.000Z`
   return {
-    id, trip_id: 't1', kind, title, currency: 'TWD', paid_by: paidBy, created_by: createdBy, note: null, paid_at: at, created_at: at,
+    id, trip_id: 't1', kind, title, currency: 'TWD', paid_by: paidBy, created_by: createdBy, note: null, version: 1, paid_at: at, created_at: at,
     amount: Object.values(shares).reduce((a, b) => a + b, 0), payer: { id: paidBy, display_name: PEOPLE[paidBy] },
     expense_splits: Object.entries(shares).map(([user_id, amount]) => ({ expense_id: id, user_id, amount, approval_status: status })),
   }
@@ -74,21 +74,21 @@ const trip = { id: 't1', name: '東京', type: 'travel', created_by: 'me', forei
 const profile = id => ({ id, display_name: PEOPLE[id], offline_trip_id: id === 'dad' ? 't1' : null, deleted_at: id === 'gone' ? '2026-01-01T00:00:00Z' : null })
 const copy = value => structuredClone(value)
 
-/** The writes, each under its name since 0034 and the one before it, so that the website from before can save too. */
+/** The writes, each under its name since 0035 and the one before it, so that the website from before can save too. */
 function write(name, a) {
   const row = rows.find(r => r.id === a.p_expense_id)
   const before = row && copy(row)
   switch (name) {
-    case 'change_expense': case 'update_expense_with_splits':
-      Object.assign(row, { title: a.p_title, amount: a.p_amount, currency: a.p_currency, paid_by: a.p_paid_by, paid_at: a.p_paid_at })
+    case 'save_expense': case 'change_expense':
+      Object.assign(row, { title: a.p_title, amount: a.p_amount, currency: a.p_currency, paid_by: a.p_paid_by, paid_at: a.p_paid_at, version: row.version + 1 })
       row.expense_splits = a.p_splits.map(s => ({ ...s, expense_id: row.id, approval_status: 'approved' }))
-      return name === 'change_expense' ? { actor: 'me', before, after: copy(row) } : null
-    case 'remove_expense': case 'delete_expense':
+      return { status: 'saved', actor: 'me', before, after: copy(row) }
+    case 'drop_expense': case 'remove_expense':
       rows = rows.filter(r => r !== row)
-      return name === 'remove_expense' && before ? { actor: 'me', before } : null
-    case 'confirm_settlement': case 'approve_expense':
+      return before ? { status: 'deleted', actor: 'me', before } : null
+    case 'answer_settlement': case 'confirm_settlement':
       row.expense_splits[0].approval_status = 'approved'
-      return name === 'approve_expense' ? row.id : { actor: 'me', record: copy(row), ledger: { ...trip, records: copy(rows) } }
+      return { status: 'approved', changed: true, actor: 'me', record: copy(row), ledger: { ...trip, records: copy(rows) } }
     default: return []
   }
 }

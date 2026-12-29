@@ -55,7 +55,7 @@ describe('POST /api/write', () => {
 
   it('takes a lost connection to the database for no answer', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
-    expect(await result(post('deleteExpense', ['e1', 't1']))).toMatchObject({ unsure: true })
+    expect(await result(post('deleteExpense', ['e1', 't1', 1]))).toMatchObject({ unsure: true })
   })
 
   describe('a body over the limit', () => {
@@ -83,17 +83,17 @@ describe('POST /api/write', () => {
     const denied = { data: null, error: { code: '42501', message: 'permission denied for function delete_expense' } }
     it.each(['PGRST301', 'PGRST303'])('%s: sign in again', async code => {
       rpc.mockResolvedValue({ data: null, error: { code, message: 'JWT expired' } })
-      expect(await result(post('deleteExpense', ['e1', 't1']))).toMatchObject({ error: expect.stringContaining('請重新登入') })
+      expect(await result(post('deleteExpense', ['e1', 't1', 1]))).toMatchObject({ error: expect.stringContaining('請重新登入') })
       expect(await result(post('mergeOfflineMember', ['t1', 'o1', 'u1', 'v', {}]))).toMatchObject({ error: expect.stringContaining('請重新登入') })
     })
     it('42501 of somebody signed out: sign in again', async () => {
       rpc.mockResolvedValue(denied)
       getUser.mockResolvedValue({ data: { user: null }, error: { name: 'AuthSessionMissingError' } })
-      expect(await result(post('deleteExpense', ['e1', 't1']))).toMatchObject({ error: expect.stringContaining('請重新登入') })
+      expect(await result(post('deleteExpense', ['e1', 't1', 1]))).toMatchObject({ error: expect.stringContaining('請重新登入') })
     })
     it('42501 of somebody signed in: no permission, and nothing in English', async () => {
       rpc.mockResolvedValue(denied)
-      const { error } = await result(post('deleteExpense', ['e1', 't1']))
+      const { error } = await result(post('deleteExpense', ['e1', 't1', 1]))
       expect(error).toContain('沒有權限')
       expect(error).not.toMatch(/登入|[a-z]/)
     })
@@ -105,7 +105,7 @@ describe('POST /api/write', () => {
       ['no connection', { name: 'AuthRetryableFetchError', status: 0 }], ['a 500', { name: 'AuthApiError', status: 500 }], ['a 429', { name: 'AuthApiError', status: 429 }],
     ]
     // Refused by the database, and asked before anything is written
-    const asks: [string, unknown[]][] = [['deleteExpense', ['e1', 't1']], ['createExpense', [expense]], ['deleteTrip', ['t1']], ['deletePaymentAccount', []], ['switchAvatar', [null, 'text']]]
+    const asks: [string, unknown[]][] = [['deleteExpense', ['e1', 't1', 1]], ['createExpense', [expense]], ['deleteTrip', ['t1']], ['deletePaymentAccount', []], ['switchAvatar', [null, 'text']]]
     it.each(signedOut)('%s: sign in again', async (_, error) => {
       rpc.mockResolvedValue(denied)
       getUser.mockResolvedValue({ data: { user: null }, error })

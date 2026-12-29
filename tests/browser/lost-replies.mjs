@@ -2,6 +2,7 @@
  * Browser test for SHARE-OFFLINE-1: no connection, a reply that never arrives,
  * no answer at all and a 500 while saving, in Chromium and WebKit. The page and
  * the input stay, the words are right, and one form gives at most one row.
+ * SHARE-LATE-1: what arrives late does not replace what was saved after it.
  *
  *   node tests/browser/lost-replies.mjs [chromium|webkit]
  *
@@ -33,9 +34,9 @@ let seq = 0
 const row = (kind, title, from, to, amount, status = 'approved') => {
   const id = `r${++seq}`
   const at = new Date().toISOString()
-  return { id, kind, title, amount, currency: 'TWD', paid_by: from, created_by: 'me', note: null, paid_at: at, created_at: at, payer: { id: from, display_name: NAMES[from] }, expense_splits: [{ expense_id: id, user_id: to, amount, approval_status: status }] }
+  return { id, kind, title, amount, currency: 'TWD', paid_by: from, created_by: 'me', note: null, version: 1, paid_at: at, created_at: at, payer: { id: from, display_name: NAMES[from] }, expense_splits: [{ expense_id: id, user_id: to, amount, approval_status: status }] }
 }
-const newTrip = () => ({ rows: [row('expense', '住宿', 'mei', 'me', 2000)], pending: [row('settlement', '還款', 'mei', 'me', 100, 'pending')], ids: new Map(), down: false })
+const newTrip = () => ({ rows: [row('expense', '住宿', 'mei', 'me', 2000)], pending: [row('settlement', '還款', 'mei', 'me', 100, 'pending')], ids: new Map(), ledgers: [], down: false })
 
 /** Same rules as migration 0033 */
 function onceOnly(trip, { p_request_id: id, ...content }, add) {
@@ -47,27 +48,74 @@ function onceOnly(trip, { p_request_id: id, ...content }, add) {
 const spend = (t, a) => t.rows.push(row('expense', a.p_title, a.p_paid_by, a.p_splits[0].user_id, a.p_amount))
 const repay = (t, a) => t.rows.push(row('settlement', '還款', a.p_from_user, a.p_to_user, a.p_amount, 'pending'))
 
+/** Writes over the expense, whoever asks and however late: change_expense of 0034 */
+function change(row, a) {
+  if (!row) return null
+  const before = structuredClone(row)
+  Object.assign(row, { title: a.p_title, amount: a.p_amount, paid_by: a.p_paid_by, paid_at: a.p_paid_at, note: a.p_note, version: row.version + 2 })
+  row.expense_splits = a.p_splits.map(s => ({ ...s, expense_id: row.id, approval_status: 'approved' }))
+  return { actor: 'me', before, after: structuredClone(row) }
+}
+/** Same rules as migration 0035 */
+function save(t, { p_request_id: id, p_version, p_earlier, ...a }) {
+  const row = t.rows.find(r => r.id === a.p_expense_id)
+  const known = t.ids.get(id), digest = JSON.stringify(a), was_saved = known?.digest === digest
+  if (!row) return { status: 'gone', was_saved }
+  if (was_saved && known.version === row.version) return { status: 'already_done' }
+  if (known || !(p_version === row.version || p_earlier.some(e => t.ids.get(e)?.version === row.version))) return { status: 'conflict', was_saved, current: structuredClone(row) }
+  const done = change(row, a)
+  t.ids.set(id, { digest, version: row.version })
+  return { status: 'saved', ...done }
+}
+/** `late`: like 0034, where a rejection also turned a confirmed one around */
+function settle(t, a, status, late) {
+  const split = t.pending.find(r => r.id === a.p_expense_id)?.expense_splits[0]
+  if (!split) return { status: 'gone', changed: false }
+  const changed = split.approval_status === 'pending' || !!late
+  if (changed) split.approval_status = status
+  return { status: split.approval_status, changed }
+}
+function ledger(t, id, { p_request_id, ...a }) {
+  const digest = JSON.stringify(a), known = p_request_id && t.ids.get(p_request_id)
+  if (known) return { trip_id: known.trip_id, status: known.digest === digest ? 'already_done' : 'changed' }
+  const trip_id = `${id}-${t.ledgers.push(a.p_name)}`
+  t.ids.set(p_request_id, { digest, trip_id })
+  return { trip_id, status: 'created' }
+}
+
 function answer(id, table, a, single) {
   const t = trips.get(id)
   switch (table) {
     case 'trips': return { id, name: '測試帳本', type: 'travel', created_by: 'me', foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null }
-    case 'trip_members': return Object.keys(NAMES).map(user => ({ trip_id: id, user_id: user, joined_at: '2026-01-01T00:00:00Z', is_manager: false, profiles: { id: user, display_name: NAMES[user], offline_trip_id: user === 'dad' ? id : null, deleted_at: null } }))
+    case 'trip_members': return Object.keys(NAMES).filter(user => user !== t.left).map(user => ({ trip_id: id, user_id: user, joined_at: '2026-01-01T00:00:00Z', is_manager: false, profiles: { id: user, display_name: NAMES[user], offline_trip_id: user === 'dad' ? id : null, deleted_at: null } }))
     case 'expenses': return single ? { amount: 1, currency: 'TWD', trip_id: id, created_by: 'me' } : t.rows
-    case 'expense_splits': return t.pending.map(r => ({ settlement: { ...r, trip_id: id, trip: { name: '測試帳本' }, payer: { display_name: NAMES.mei } } }))
+    case 'expense_splits': return t.pending.filter(r => r.expense_splits[0].approval_status === 'pending').map(r => ({ settlement: { ...r, trip_id: id, trip: { name: '測試帳本' }, payer: { display_name: NAMES.mei } } }))
     case 'profiles': return single ? { display_name: NAMES.me } : []
     case 'rpc/create_expense_with_splits': spend(t, a); return 'new'
     case 'rpc/create_settlement': repay(t, a); return 'new'
     case 'rpc/create_expense_once': return onceOnly(t, a, () => spend(t, a))
     case 'rpc/record_settlement': return { status: onceOnly(t, a, () => repay(t, a)), actor: 'me' }
     case 'rpc/write_request_recorded': return t.ids.has(a.p_request_id)
+    case 'rpc/save_expense': return save(t, a)
+    case 'rpc/change_expense': return change(t.rows.find(r => r.id === a.p_expense_id), a)
+    case 'rpc/drop_expense': {
+      const row = t.rows.find(r => r.id === a.p_expense_id)
+      if (!row) return { status: 'gone' }
+      if (row.version !== a.p_version) return { status: 'conflict', current: structuredClone(row) }
+      t.rows = t.rows.filter(r => r !== row)
+      return { status: 'deleted', actor: 'me', before: { ...row, trip_id: id } }
+    }
     case 'rpc/remove_expense': {
       const before = t.rows.find(r => r.id === a.p_expense_id)
       t.rows = t.rows.filter(r => r !== before)
       return before ? { actor: 'me', before: { ...before, trip_id: id } } : null
     }
-    case 'rpc/confirm_settlement': case 'rpc/reject_expense': t.pending = t.pending.filter(r => r.id !== a.p_expense_id); return null
+    case 'rpc/answer_settlement': return settle(t, a, a.p_accept ? 'approved' : 'rejected')
+    case 'rpc/confirm_settlement': settle(t, a, 'approved'); return null
+    case 'rpc/reject_expense': return settle(t, a, 'rejected', true).changed
     case 'rpc/preview_member_merge': return { version: 'v', choices: {}, expenses: [], settlements: [], nets: [], expense_count: 1 }
-    case 'rpc/create_trip': return id
+    case 'rpc/create_trip_once': return ledger(t, id, a)
+    case 'rpc/create_trip': return ledger(t, id, a).trip_id
     case 'rpc/add_offline_member': return 'new'
     case 'payment_accounts': return null
     default: return []
@@ -131,6 +179,16 @@ function slow(page, fate) {
   page.fates.push(async route => { const response = await route.fetch(); arrive(); await released; await (fate ? FATES[fate](route) : route.fulfill({ response })) })
   return { arrived, release }
 }
+/** The next POST gets no answer and does not arrive, until deliver() sends it from the network it was stuck in. */
+function late(page, id) {
+  let request
+  page.fates.push(async route => { request = route.request(); await route.abort('connectionreset') })
+  return async () => {
+    const response = await fetch(request.url(), { method: 'POST', headers: { ...request.headers(), cookie: `sb-localhost-auth-token=${sessionCookie(id)}` }, body: request.postDataBuffer() })
+    check(response.ok, 'the late request was not accepted at all')
+    return (await response.json()).result
+  }
+}
 /** Two forms of the settings, sent one after the other before any answer. */
 async function saveTwo(page, secondFate) {
   const form = id => page.locator('form', { has: page.locator(id) })
@@ -159,6 +217,18 @@ async function kept(page, amount = '300') {
 const closed = page => page.locator('#ef-title').waitFor({ state: 'detached' })
 const ramen = trip => trip.rows.filter(r => r.title === '拉麵')
 const one = (trip, amount = 300) => check(ramen(trip).length === 1 && ramen(trip)[0].amount === amount, `rows: ${ramen(trip).map(r => r.amount)}`)
+
+const update = page => page.getByRole('button', { name: '儲存變更' })
+async function edit(page, amount) {
+  await page.getByRole('button', { name: /拉麵/ }).first().click()
+  await page.getByRole('button', { name: '編輯費用' }).click()
+  await page.fill('#ef-amount', amount)
+}
+const create = page => page.getByRole('button', { name: '建立', exact: true })
+async function nameLedger(page) {
+  await page.fill('#new-trip-name', '東京')
+  if (await page.locator('#new-trip-rate').count()) await page.fill('#new-trip-rate', '0.2')
+}
 
 // ---------- Tests ----------
 
@@ -289,6 +359,166 @@ const TESTS = {
     page.fates.push('error')
     await page.getByRole('button', { name: '儲存變更' }).click(); await unsure(page)
     await kept(page, '350'); await stayed(page); one(trip)
+  },
+  async 'late: an older edit does not replace the newer one'(browser) {
+    const { page, trip, id } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await edit(page, '350')
+    const deliver = late(page, id)
+    await update(page).click(); await unsure(page)
+    await page.fill('#ef-amount', '400'); await update(page).click(); await closed(page)
+    one(trip, 400)
+    const told = await deliver()
+    one(trip, 400); check(/NT\$400/.test(told.error), `the late one was told ${JSON.stringify(told)}`)
+  },
+  async 'late: my first edit was saved, its reply lost, then I save another'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await edit(page, '350')
+    page.fates.push('lost')
+    await update(page).click(); await unsure(page); one(trip, 350)
+    await page.fill('#ef-amount', '400'); await update(page).click(); await closed(page)
+    one(trip, 400)
+  },
+  async 'late: an edit whose reply was lost, sent again as it is'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await edit(page, '350')
+    page.fates.push('lost')
+    await update(page).click(); await unsure(page)
+    const { version } = ramen(trip)[0]
+    await update(page).click(); await closed(page)
+    one(trip, 350); check(ramen(trip)[0].version === version, 'written twice')
+  },
+  async 'late: changed on another phone, the input stays and the user decides'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await edit(page, '350')
+    Object.assign(ramen(trip)[0], { amount: 999, version: 7 })
+    await update(page).click()
+    await page.getByRole('alert').filter({ hasText: /剛剛被改過.*現在是「拉麵」NT\$999.*你填的還沒有存進去/ }).waitFor()
+    await page.waitForTimeout(1500); await shot(page, 'edit-blocked')
+    await kept(page, '350'); one(trip, 999); await stayed(page)
+    check(await page.getByRole('button', { name: /拉麵.*999/, includeHidden: true }).count() > 0, 'the list behind it is old')
+    await update(page).click(); await closed(page); one(trip, 350)
+  },
+  async 'late: deleted on another phone while editing, the input stays'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await edit(page, '350')
+    trip.rows = trip.rows.filter(r => r.title !== '拉麵')
+    await update(page).click()
+    await page.getByRole('alert').filter({ hasText: '已經被刪除，這次改的沒有存' }).waitFor()
+    await page.waitForTimeout(1500); await shot(page, 'edit-deleted')
+    await kept(page, '350'); check(ramen(trip).length === 0, 'it is back'); await stayed(page)
+  },
+  async 'late: somebody who shared it left while editing: their part is not spread over the others'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    const row = ramen(trip)[0]
+    row.expense_splits = ['me', 'dad'].map(user_id => ({ expense_id: row.id, user_id, amount: 150, approval_status: 'approved' }))
+    await page.reload(); await page.waitForLoadState('networkidle')
+    await edit(page, '350')
+    // 爸爸 was merged into 張小美
+    trip.left = 'dad'; row.version = 7; row.expense_splits[1].user_id = 'mei'
+    await update(page).click()
+    const blocked = page.getByRole('alert').filter({ hasText: '不一樣的有' })
+    await blocked.waitFor(); await page.waitForTimeout(1500)
+    check(/不一樣的有：金額、分擔。/.test(await blocked.innerText()), await blocked.innerText())
+    await update(page).click()
+    await page.getByRole('alert').filter({ hasText: '有人已經不在帳本成員裡' }).waitFor()
+    await shot(page, 'member-left'); one(trip)
+    await page.getByRole('checkbox', { name: '張小美' }).check()
+    await update(page).click(); await closed(page); one(trip, 350)
+    const shares = ramen(trip)[0].expense_splits.map(s => `${s.user_id} ${s.amount}`).sort().join()
+    check(shares === 'me 175,mei 175', shares)
+  },
+  async 'late: a deletion from before the edit deletes nothing'(browser) {
+    const { page, trip, id } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await page.getByRole('button', { name: /拉麵/ }).first().click()
+    const deliver = late(page, id)
+    await page.getByRole('button', { name: '刪除費用' }).click(); await unsure(page)
+    await page.getByRole('button', { name: '編輯費用' }).click()
+    await page.fill('#ef-amount', '400'); await update(page).click(); await closed(page)
+    await deliver(); one(trip, 400)
+  },
+  async 'late: deleting what was changed on another phone asks again'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await page.getByRole('button', { name: /拉麵/ }).first().click()
+    Object.assign(ramen(trip)[0], { amount: 999, version: 7 })
+    const press = () => page.getByRole('button', { name: '刪除費用' }).click()
+    await press(); await page.getByRole('alert').filter({ hasText: /現在是「拉麵」NT\$999，所以沒有刪除/ }).waitFor()
+    await shot(page, 'delete-blocked'); one(trip, 999)
+    await press(); await page.getByRole('dialog').waitFor({ state: 'detached' })
+    check(ramen(trip).length === 0, 'still there')
+  },
+  async 'late: a rejection does not turn a confirmed settlement around'(browser) {
+    const { page, trip, id } = await open(browser, '/review')
+    const status = () => trip.pending[0].expense_splits[0].approval_status
+    const deliver = late(page, id)
+    await page.getByRole('button', { name: '拒絕' }).click(); await unsure(page)
+    await page.getByRole('button', { name: '確認收款' }).click()
+    await page.getByText('沒有待確認的還款').waitFor()
+    const told = await deliver()
+    check(status() === 'approved', `now ${status()}`); check(/已經確認收款/.test(told.error), `the late one was told ${JSON.stringify(told)}`)
+  },
+  async 'late: answering what was answered already says what it is'(browser) {
+    for (const [now, press, words] of [['approved', '拒絕', '已經確認收款，沒有改成拒絕'], ['rejected', '確認收款', '已經被拒絕，沒有改成確認'], [null, '確認收款', '已經不在了']]) {
+      const { page, trip } = await open(browser, '/review')
+      if (now) trip.pending[0].expense_splits[0].approval_status = now
+      else trip.pending = []
+      await page.getByRole('button', { name: press }).click()
+      await page.getByRole('alert').filter({ hasText: words }).waitFor()
+      await page.getByText('沒有待確認的還款').waitFor()
+      await page.waitForTimeout(500); await shot(page, `answered-${now}`)
+      check(await page.getByRole('alert').filter({ hasText: words }).isVisible(), 'the message is gone'); await stayed(page)
+      check(!now || trip.pending[0].expense_splits[0].approval_status === now, 'changed all the same')
+    }
+  },
+  async 'late: a new ledger, reply lost, sent again'(browser) {
+    const { page, trip, id } = await open(browser, '/trips/new')
+    await nameLedger(page)
+    page.fates.push('lost')
+    await create(page).click(); await page.getByText('不確定有沒有建立').waitFor()
+    await shot(page, 'ledger-unsure')
+    await create(page).click(); await page.waitForURL(new RegExp(`/trips/${id}-1$`))
+    check(trip.ledgers.length === 1, `ledgers: ${trip.ledgers}`)
+  },
+  async 'late: a new ledger arrives after the second try, also when the page was loaded again'(browser) {
+    for (const reload of [false, true]) {
+      const { page, trip, id } = await open(browser, '/trips/new')
+      await nameLedger(page)
+      const deliver = late(page, id)
+      await create(page).click(); await page.getByText('不確定有沒有建立').waitFor()
+      if (reload) {
+        await page.reload(); await page.waitForLoadState('networkidle')
+        check(await page.inputValue('#new-trip-name') === '東京', 'the name is gone')
+      }
+      await create(page).click(); await page.waitForURL(new RegExp(`/trips/${id}-1$`))
+      await deliver()
+      check(trip.ledgers.length === 1, `ledgers: ${trip.ledgers}`)
+    }
+  },
+  async 'late: a new ledger, renamed after the reply was lost: opens the one there is, or makes another'(browser) {
+    const { page, trip, id } = await open(browser, '/trips/new')
+    await nameLedger(page)
+    page.fates.push('lost')
+    await create(page).click(); await page.getByText('不確定有沒有建立').waitFor()
+    await page.fill('#new-trip-name', '大阪'); await create(page).click()
+    await page.getByText('前一次送出的已經建立好了，這次改的沒有存').waitFor()
+    await shot(page, 'ledger-changed')
+    check(await page.inputValue('#new-trip-name') === '大阪', 'the input is gone'); check(trip.ledgers.length === 1, `ledgers: ${trip.ledgers}`)
+    await page.getByRole('button', { name: '打開那本帳本' }).click(); await page.waitForURL(new RegExp(`/trips/${id}-1$`))
+  },
+  async 'late: two ledgers with the same name on purpose'(browser) {
+    const { page, trip } = await open(browser, '/trips/new')
+    for (const count of [1, 2]) {
+      if (count === 2) { await page.goto(`${APP}/trips/new`); await page.waitForLoadState('networkidle') }
+      await nameLedger(page); await create(page).click(); await page.waitForURL(new RegExp(`-${count}$`))
+      check(trip.ledgers.length === count, `ledgers: ${trip.ledgers}`)
+    }
   },
   async 'expense: deleting, reply lost, again'(browser) {
     const { page, trip } = await open(browser)

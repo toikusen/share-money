@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CURRENCIES, FOREIGN_CURRENCIES } from '@/lib/utils/currency'
@@ -9,7 +9,8 @@ import { toDateTimeLocalValue } from '@/lib/utils/datetime'
 import { LedgerTypeGrid } from '@/components/trips/LedgerTypeGrid'
 import { TroubleNote } from '@/components/TroubleNote'
 import { appUpdate } from '@/lib/app-update'
-import { NO_CONNECTION, useWrite } from '@/lib/use-write'
+import { EARLIER, readKept, useSubmission } from '@/lib/submission'
+import { NO_CONNECTION } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
 
@@ -22,21 +23,50 @@ const DATE_MODES: ReadonlyArray<[DateMode, string]> = [
   ['none', '不指定'],
 ]
 
-const MAYBE_CREATED = '不確定有沒有建立，請先到帳本清單看看，免得多建一本。'
+const MAYBE_CREATED = '不確定有沒有建立。可以再按一次「建立」，不會多一本；也可以先到帳本清單看看。'
 
-type Props = { rates: Record<ForeignCurrency, number | null> }
+type Props = { rates: Record<ForeignCurrency, number | null>; userId: string }
+/** The fields of the form, by name */
+type Values = Record<string, string>
 
-export function NewTripForm({ rates }: Props) {
-  const [type, setType] = useState<LedgerType>('travel')
-  const [dateMode, setDateMode] = useState<DateMode>('range')
-  const [dateTouched, setDateTouched] = useState(false)
-  const [fxOn, setFxOn] = useState(true)
-  const [fxTouched, setFxTouched] = useState(false)
-  const [currency, setCurrency] = useState<ForeignCurrency>('JPY')
-  const [rate, setRate] = useState<string>(rates['JPY'] != null ? String(rates['JPY']) : '')
+const subscribeNoop = () => () => {}
 
+/** Comes back with what was sent before when nobody knows whether that ledger was created. */
+export function NewTripForm({ rates, userId }: Props) {
+  const inBrowser = useSyncExternalStore(subscribeNoop, () => true, () => false)
+  const storageKey = inBrowser ? `trip:${userId}` : ''
+  const kept = useMemo(() => storageKey !== '' && readKept(storageKey) !== null, [storageKey])
+  return <TripForm key={String(kept)} rates={rates} userId={userId} storageKey={storageKey} />
+}
+
+function TripForm({ rates, userId, storageKey }: Props & { storageKey: string }) {
   const router = useRouter()
-  const { run, busy, trouble, setTrouble } = useWrite()
+  const { restored, submit, busy, trouble, setTrouble, startOver } = useSubmission<Values>({
+    storageKey,
+    send: (requestId, values) => {
+      const formData = new FormData()
+      for (const [name, value] of Object.entries({ ...values, request_id: requestId, user_id: userId })) formData.set(name, value)
+      return write('createTrip', formData)
+    },
+    onDone: () => {},
+    leave: reply => { if ('tripId' in reply) router.push(`/trips/${reply.tripId}`) },
+  })
+  const before = restored?.sent
+  const lastSent = useRef(JSON.stringify(before))
+  const [type, setType] = useState<LedgerType>((before?.type as LedgerType) ?? 'travel')
+  const [dateMode, setDateMode] = useState<DateMode>((before?.date_mode as DateMode) ?? 'range')
+  const [dateTouched, setDateTouched] = useState(!!before)
+  const [fxOn, setFxOn] = useState(!before || 'foreign_currency' in before)
+  const [fxTouched, setFxTouched] = useState(!!before)
+  const [currency, setCurrency] = useState<ForeignCurrency>((before?.foreign_currency as ForeignCurrency) ?? 'JPY')
+  const [rate, setRate] = useState<string>(before?.exchange_rate ?? (rates['JPY'] != null ? String(rates['JPY']) : ''))
+
+  /** The ledger that an earlier try turned out to have created */
+  const created = trouble && 'tripId' in trouble ? trouble.tripId : null
+  async function openCreated() {
+    router.push(`/trips/${created}`)
+    return trouble
+  }
 
   /** Refreshing this page would not tell: the ledger would be in the list. */
   async function toList() {
@@ -65,7 +95,19 @@ export function NewTripForm({ rates }: Props) {
   const today = toDateTimeLocalValue().slice(0, 10)
 
   function handleSubmit(formData: FormData) {
-    void run(() => write('createTrip', formData), ({ tripId }) => router.push(`/trips/${tripId}`), false)
+    const values = Object.fromEntries([...formData].map(([name, value]) => [name, String(value)]))
+    const sent = JSON.stringify(values)
+    const edited = sent !== lastSent.current
+    lastSent.current = sent
+    void submit(values, edited)
+  }
+
+  /** The words of useSubmission are about expenses. */
+  function shown() {
+    if (!trouble?.unsure) return created ? { ...trouble!, unsure: true } : trouble
+    if (trouble.error === NO_CONNECTION) return trouble
+    const now = trouble.error.endsWith(EARLIER) ? trouble.error.slice(0, -EARLIER.length) : ''
+    return { error: now + MAYBE_CREATED, unsure: true }
   }
 
   return (
@@ -87,7 +129,7 @@ export function NewTripForm({ rates }: Props) {
 
         <div>
           <label htmlFor="new-trip-name" className="block text-xs font-medium text-ink-3 mb-1.5">名稱</label>
-          <input id="new-trip-name" name="name" type="text" required placeholder={meta.placeholder} className={inputClass} />
+          <input id="new-trip-name" name="name" type="text" required defaultValue={before?.name} placeholder={meta.placeholder} className={inputClass} />
         </div>
 
         <div>
@@ -108,13 +150,13 @@ export function NewTripForm({ rates }: Props) {
             ))}
           </div>
           {dateMode === 'single' && (
-            <input name="start_date" type="date" defaultValue={today} aria-label="日期" className={inputClass} />
+            <input name="start_date" type="date" defaultValue={before?.start_date ?? today} aria-label="日期" className={inputClass} />
           )}
           {dateMode === 'range' && (
             <div className="flex items-center gap-2">
-              <input name="start_date" type="date" defaultValue={today} aria-label="開始日期" className={`${inputClass} flex-1`} />
+              <input name="start_date" type="date" defaultValue={before?.start_date ?? today} aria-label="開始日期" className={`${inputClass} flex-1`} />
               <span className="text-ink-4 text-sm shrink-0" aria-hidden="true">–</span>
-              <input name="end_date" type="date" defaultValue={today} aria-label="結束日期" className={`${inputClass} flex-1`} />
+              <input name="end_date" type="date" defaultValue={before?.end_date ?? today} aria-label="結束日期" className={`${inputClass} flex-1`} />
             </div>
           )}
           {/* 只在 range 提:單日帳本通常只有一根長條,不畫圖 */}
@@ -185,10 +227,14 @@ export function NewTripForm({ rates }: Props) {
           </>
         )}
 
-        <TroubleNote
-          trouble={trouble?.unsure ? { error: trouble.error === NO_CONNECTION ? NO_CONNECTION : MAYBE_CREATED, unsure: true } : trouble}
-          onChange={setTrouble} refresh={toList} label="到帳本清單看"
-        />
+        <TroubleNote trouble={shown()} onChange={setTrouble}
+          refresh={created ? openCreated : toList} label={created ? '打開那本帳本' : '到帳本清單看'} />
+        {(created || (restored && trouble)) && (
+          <button type="button" onClick={startOver} disabled={busy}
+            className="min-h-11 w-full rounded-xl text-sm font-semibold text-accent-deep transition-colors hover:bg-fill disabled:opacity-50">
+            不管那一本，另外建一本
+          </button>
+        )}
         <button type="submit" disabled={busy} className="w-full bg-accent text-white py-3 rounded-xl text-sm font-semibold hover:bg-accent-deep transition-colors disabled:opacity-50">
           {busy ? '建立中…' : '建立'}
         </button>

@@ -7,12 +7,20 @@ import { write } from '@/lib/write'
 import { formatAmount } from '@/lib/utils/currency'
 import type { PendingSettlement } from '@/lib/reviews'
 
+/** Also when none is left, so that what happened to the last one stays on the page. */
 export function PendingSettlementList({ settlements }: { settlements: PendingSettlement[] }) {
   const { run, busy: pending, trouble, setTrouble } = useWrite()
 
   return (
     <div className="flex flex-col gap-4">
       <TroubleNote trouble={trouble} onChange={setTrouble} />
+
+      {settlements.length === 0 && (
+        <div className="text-center py-16 flex flex-col gap-1.5">
+          <p className="text-sm text-ink-4">沒有待確認的還款</p>
+          <p className="text-xs text-ink-4">處理過的紀錄可以在各帳本的「活動」頁查看</p>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2.5">
         {settlements.map(s => {

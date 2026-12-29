@@ -31,7 +31,7 @@ export function forget(key: string, kept: Kept<unknown>) {
   try { sessionStorage.removeItem(PREFIX + key) } catch { /* as above */ }
 }
 
-const EARLIER = `先前送出的那次${UNSURE}`
+export const EARLIER = `先前送出的那次${UNSURE}`
 const NOT_YET = '目前還沒有記到。可以再按一次送出，不會重複記。'
 const SIGN_IN_TO_SEE = '登入已經失效，還不知道有沒有記到。請重新登入後再看。'
 const RECORDED_BEFORE_EDIT = '先前送出的已經記到了，後來改的沒有存。請關閉後，從清單看那一筆。'
@@ -43,7 +43,13 @@ const RECORDED_ONE = '已經記到一筆，但不確定是改之前還是改之�
  * also when the form is closed or the page reloaded in between.
  */
 export function useSubmission<Values>(
-  { storageKey, send, onDone }: { storageKey: string; send: (id: string, values: Values) => Promise<object>; onDone: () => void },
+  { storageKey, send, onDone, leave }: {
+    storageKey: string
+    send: (id: string, values: Values) => Promise<object>
+    onDone: () => void
+    /** Goes to another page with the answer, instead of showing the outcome on this one */
+    leave?: (reply: object) => void
+  },
 ) {
   const [restored] = useState(() => readKept<Values>(storageKey))
   const kept = useRef(restored)
@@ -52,6 +58,13 @@ export function useSubmission<Values>(
   const [busy, setBusy] = useState(false)
   const [trouble, setTrouble] = useState<Trouble | null>(restored && { error: EARLIER, unsure: true })
   const { showDone, showing } = useShowDone()
+
+  /** The next one sent is another form, with the same content or not. */
+  function startOver() {
+    settle()
+    id.current = ''
+    setTrouble(null)
+  }
 
   function settle() {
     if (kept.current) forget(storageKey, kept.current)
@@ -75,11 +88,13 @@ export function useSubmission<Values>(
     if (isTrouble(reply)) notSent()
     if (!isTrouble(reply)) {
       settle()
-      await showDone(onDone)
+      if (leave) leave(reply)
+      else await showDone(onDone)
     } else if ('changed' in reply) {
       settle()
+      if ('gone' in reply) id.current = ''
       // The recorded one belongs in the list behind the form.
-      await showDone(() => {}, 'notSaved')
+      if (!leave) await showDone(() => {}, 'notSaved')
       setTrouble(reply)
     } else if (reply.unsure) {
       setTrouble(reply)
@@ -107,7 +122,7 @@ export function useSubmission<Values>(
     return { error: mixed ? RECORDED_ONE : RECORDED_BEFORE_EDIT }
   }
 
-  return { restored, submit, refresh, busy: busy || showing, trouble, setTrouble, startOver: settle }
+  return { restored, submit, refresh, busy: busy || showing, trouble, setTrouble, startOver }
 }
 
 /** Drops what an earlier form left behind once it turns out to be recorded. */

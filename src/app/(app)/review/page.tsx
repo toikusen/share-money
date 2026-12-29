@@ -23,14 +23,7 @@ export default async function ReviewPage() {
         )}
       </div>
 
-      {settlements.length === 0 ? (
-        <div className="text-center py-16 flex flex-col gap-1.5">
-          <p className="text-sm text-ink-4">沒有待確認的還款</p>
-          <p className="text-xs text-ink-4">處理過的紀錄可以在各帳本的「活動」頁查看</p>
-        </div>
-      ) : (
-        <PendingSettlementList settlements={settlements} />
-      )}
+      <PendingSettlementList settlements={settlements} />
     </main>
   )
 }

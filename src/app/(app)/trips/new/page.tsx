@@ -1,7 +1,8 @@
 import { fetchForeignRates } from '@/lib/actions/trips'
+import { getAuthUser } from '@/lib/supabase/server'
 import { NewTripForm } from './NewTripForm'
 
 export default async function NewTripPage() {
-  const rates = await fetchForeignRates()
-  return <NewTripForm rates={rates} />
+  const [rates, user] = await Promise.all([fetchForeignRates(), getAuthUser()])
+  return <NewTripForm rates={rates} userId={user!.id} />
 }

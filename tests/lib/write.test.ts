@@ -4,7 +4,7 @@ import { isRefusal } from '@/lib/utils/rpc-outcome'
 
 const send = vi.fn()
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
-const remove = () => write('deleteExpense', 'e1', 't1')
+const remove = () => write('deleteExpense', 'e1', 't1', 1)
 
 beforeEach(() => {
   vi.stubGlobal('navigator', { onLine: true })
@@ -18,7 +18,7 @@ describe('write', () => {
     send.mockResolvedValue(reply({ result: { success: true } }))
     expect(await remove()).toEqual({ success: true })
     const body: FormData = send.mock.calls[0][1].body
-    expect([body.get('$name'), body.get('$args')]).toEqual(['deleteExpense', '["e1","t1"]'])
+    expect([body.get('$name'), body.get('$args')]).toEqual(['deleteExpense', '["e1","t1",1]'])
   })
 
   it('sends nothing without a connection, and says so', async () => {
@@ -96,7 +96,7 @@ describe('mayInterrupt', () => {
     send.mockImplementationOnce((_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))))
     const answer = remove()
     await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS); await answer
-    await expect(write('deleteExpense', BigInt(1) as unknown as string, 't1')).rejects.toThrow()
+    await expect(write('deleteExpense', BigInt(1) as unknown as string, 't1', 1)).rejects.toThrow()
     send.mockResolvedValueOnce(reply({ result: { success: true } })); await remove()
     expect(mayInterrupt()).toBe(false)
   })

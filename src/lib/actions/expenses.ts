@@ -79,6 +79,32 @@ function recordedAs(status: unknown, changedText: string): { created: boolean } 
   return { error: UNSURE, unsure: true }
 }
 
+/** A page from before this was asked for: without it nobody can tell old from new. */
+const OLD_PAGE = '網站剛剛更新，這次沒有存。請重新整理後再試一次。'
+
+/** `changed`: nothing was written, because it is no longer what the page showed; `version` is what it is now. */
+type Blocked = { error: string; changed: true; version?: number }
+type ExpenseNow = NoticeRecord & { note: string | null; version: number }
+type ExpenseContent = { title: string; amount: number; currency: Currency; paidBy: string; paidAt: string; note: string; splits: SplitInput[] }
+
+const nowReads = (now: ExpenseNow) => `現在是「${now.title}」${formatAmount(now.amount, now.currency)}`
+
+/** What the expense says otherwise than what was sent, in words. */
+function differences(now: ExpenseNow, sent: ExpenseContent): string[] {
+  const shares = (splits: { user_id: string; amount: number }[]) =>
+    JSON.stringify(splits.map(s => [s.user_id, Number(s.amount)]).sort(([a], [b]) => String(a).localeCompare(String(b))))
+  // The form knows no seconds, so they are no difference anybody could see.
+  const minute = (time: string) => Math.floor(new Date(time).getTime() / 60_000)
+  return Object.entries({
+    名稱: now.title !== sent.title,
+    金額: Number(now.amount) !== sent.amount || now.currency !== sent.currency,
+    付款人: now.paid_by !== sent.paidBy,
+    付款時間: minute(now.paid_at) !== minute(sent.paidAt),
+    分擔: shares(now.expense_splits) !== shares(sent.splits),
+    備註: (now.note ?? '').trim() !== sent.note.trim(),
+  }).filter(([, differs]) => differs).map(([field]) => field)
+}
+
 /** Whether my form with this number was recorded; changes nothing. */
 export async function wasRecordedAction(requestId: string): Promise<{ recorded: boolean } | { error: string } | AccessError> {
   const supabase = await createClient()
@@ -139,6 +165,12 @@ export async function createExpenseAction(params: Submission & {
 }
 
 export async function updateExpenseAction(params: {
+  /** One for each content that is sent, the same when that is sent again */
+  requestId: string
+  /** Of the expense when the form was opened */
+  version: number
+  /** What this form sent before, with other content */
+  earlier: string[]
   expenseId: string
   tripId: string
   title: string
@@ -148,8 +180,9 @@ export async function updateExpenseAction(params: {
   paidAt: string
   note?: string
   splits: SplitInput[]
-}) {
+}): Promise<{ success: true } | Blocked | ReturnType<typeof writeError>> {
   const { expenseId, tripId, title, amount, currency, paidBy, paidAt, note, splits } = params
+  if (!params.requestId || !Number.isInteger(params.version)) return { error: OLD_PAGE }
 
   const validationError = validateExpenseInput({ title, amount, splits })
   if (validationError) return { error: validationError }
@@ -158,7 +191,10 @@ export async function updateExpenseAction(params: {
   if (!paidAtIso) return { error: '請選擇付款時間' }
 
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('change_expense', {
+  const { data, error } = await supabase.rpc('save_expense', {
+    p_request_id: params.requestId,
+    p_version: params.version,
+    p_earlier: params.earlier ?? [],
     p_expense_id: expenseId,
     p_title: title.trim(),
     p_amount: amount,
@@ -171,8 +207,26 @@ export async function updateExpenseAction(params: {
 
   if (error) return writeError(error, mapRpcError(error))
 
-  inBackground(async startedAt => {
-    const { actor, before, after } = data as { actor: string; before: NoticeRecord; after: NoticeRecord }
+  const answer = data as { status?: unknown; was_saved?: boolean; current?: ExpenseNow; actor: string; before: NoticeRecord; after: NoticeRecord } | null
+  const status = answer?.status
+  if (status === 'gone') {
+    return { changed: true, error: answer?.was_saved ? '你改的先前有存好，但這筆費用後來被刪除了。' : '這筆費用已經被刪除，這次改的沒有存。要留著的話，請關閉後重新記一筆。' }
+  }
+  if (status === 'conflict' && answer?.current) {
+    const now = answer.current
+    const other = differences(now, { title: title.trim(), amount, currency, paidBy, paidAt: paidAtIso, note: note ?? '', splits })
+    if (other.length > 0) {
+      const what = answer.was_saved ? '你先前送出的已經存好，之後這筆又被改過' : '這筆費用剛剛被改過（也可能是你先前送出的那次）'
+      return {
+        changed: true, version: now.version,
+        error: `${what}，${nowReads(now)}，和你填的不一樣的有：${other.join('、')}。你填的還沒有存進去：要改用你填的，請再按一次「儲存變更」；要留著現在的，請按「取消」。`,
+      }
+    }
+    // It already says what was sent, so there is nothing to save or to tell anybody.
+  } else if (status !== 'saved' && status !== 'already_done') return { error: UNSURE, unsure: true }
+
+  if (status === 'saved' && answer) inBackground(async startedAt => {
+    const { actor, before, after } = answer
     await sendNotices(expenseChangedNotices(actor, before, after, await loadMembers(supabase, after.trip_id, actor)), startedAt)
   })
 
@@ -261,14 +315,34 @@ async function notifyRejected(supabase: SupabaseClient, settlementId: string, st
   }
 }
 
+type Answer = { status?: unknown; changed?: boolean } & Partial<Counted>
+
+const NOT_WAITING = '這筆還款已經不在了，可能被刪除了，這次沒有變更。'
+const ALREADY_CONFIRMED = '這筆還款已經確認收款，沒有改成拒絕。如果其實沒收到，請和對方說好，再記一筆由你付款、對方全部分擔的費用補回來。'
+const ALREADY_REJECTED = '這筆還款已經被拒絕，沒有改成確認。如果真的有收到，請對方刪除那一筆，再重新記錄。'
+
+/** What a settlement turned out to be when it is not what was asked for; null when it is. */
+function otherAnswer(status: unknown, wanted: 'approved' | 'rejected'): Blocked | { error: string; unsure: true } | null {
+  switch (status) {
+    case wanted: return null
+    case 'approved': return { error: ALREADY_CONFIRMED, changed: true }
+    case 'rejected': return { error: ALREADY_REJECTED, changed: true }
+    case 'gone': return { error: NOT_WAITING, changed: true }
+    default: return { error: UNSURE, unsure: true }
+  }
+}
+
 export async function confirmSettlementAction(settlementId: string, tripId: string) {
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('confirm_settlement', { p_expense_id: settlementId })
+  const { data, error } = await supabase.rpc('answer_settlement', { p_expense_id: settlementId, p_accept: true })
   if (error) return writeError(error, mapRpcError(error))
+  const answer = data as Answer | null
+  const other = otherAnswer(answer?.status, 'approved')
+  if (other) return other
 
-  // Empty = confirmed before: everyone was told then.
-  const counted = data as Counted | null
-  if (counted) inBackground(async startedAt => {
+  // No ledger = confirmed before: everyone was told then.
+  if (answer?.changed && answer.ledger) inBackground(async startedAt => {
+    const counted = answer as Counted
     const { actor, record } = counted
     const confirmed = settlementConfirmedPayload(formatAmount(record.amount, record.currency), record.trip_id)
     await sendNotices(await settledNotices(supabase, counted)
@@ -281,26 +355,37 @@ export async function confirmSettlementAction(settlementId: string, tripId: stri
 
 export async function rejectSettlementAction(settlementId: string, tripId: string) {
   const supabase = await createClient()
-  const { data: didReject, error } = await supabase.rpc('reject_expense', { p_expense_id: settlementId })
+  const { data, error } = await supabase.rpc('answer_settlement', { p_expense_id: settlementId, p_accept: false })
   if (error) return writeError(error, mapRpcError(error))
-  if (didReject) inBackground(startedAt => notifyRejected(supabase, settlementId, startedAt))
+  const answer = data as Answer | null
+  const other = otherAnswer(answer?.status, 'rejected')
+  if (other) return other
+  if (answer?.changed) inBackground(startedAt => notifyRejected(supabase, settlementId, startedAt))
 
   revalidateSettlementSurfaces(tripId)
   return { success: true }
 }
 
-export async function deleteExpenseAction(expenseId: string, tripId: string) {
+/** `version`: of the expense on the screen, so that an old request does not delete what was changed since. */
+export async function deleteExpenseAction(expenseId: string, tripId: string, version: number): Promise<{ success: true } | Blocked | ReturnType<typeof writeError>> {
+  if (!Number.isInteger(version)) return { error: OLD_PAGE }
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('remove_expense', {
-    p_expense_id: expenseId,
-  })
+  const { data, error } = await supabase.rpc('drop_expense', { p_expense_id: expenseId, p_version: version })
 
   if (error) return writeError(error, mapRpcError(error))
 
-  // Empty = it was gone already: everyone was told then.
-  const removed = data as { actor: string; before: NoticeRecord } | null
-  if (removed) inBackground(async startedAt => {
-    const { actor, before } = removed
+  const answer = data as { status?: unknown; current?: ExpenseNow; actor: string; before: NoticeRecord } | null
+  if (answer?.status === 'conflict' && answer.current) {
+    return {
+      changed: true, version: answer.current.version,
+      error: `這筆剛剛被改過（也可能是你先前送出的那次），${nowReads(answer.current)}，所以沒有刪除。還是要刪除的話，請再按一次。`,
+    }
+  }
+  if (answer?.status !== 'deleted' && answer?.status !== 'gone') return { error: UNSURE, unsure: true }
+
+  // Gone already: everyone was told then.
+  if (answer.status === 'deleted') inBackground(async startedAt => {
+    const { actor, before } = answer
     await sendNotices(recordDeletedNotices(actor, before, await loadMembers(supabase, before.trip_id, actor)), startedAt)
   })
 
