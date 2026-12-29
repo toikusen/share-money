@@ -85,14 +85,14 @@ describe('ledger page and balance page agree', () => {
   it.each([
     ['two people: worded for each side', ['me', 'mei'], '零頭NT$0.11，不用再付', '少收NT$0.11，是換算零頭'],
     ['three people: no direction', ['me', 'mei', 'fen'], '剩下NT$0.11，是換算零頭，不用處理', '剩下NT$0.11，是換算零頭，不用處理'],
-  ] as [string, (keyof typeof NAMES)[], string, string][])('writes the leftover out on both pages, %s', async (_, members, payer, receiver) => {
+  ] as [string, (keyof typeof NAMES)[], string, string][])('writes the leftover out on the balance page only, %s', async (_, members, payer, receiver) => {
     setMembers(...members)
     const rows = [spend('mei', { me: 100.27 }), repay('me', 'mei', 458, 'JPY')]
     for (const [who, words] of [['me', payer], ['mei', receiver]]) {
       const { balance, ledger } = await pages(who, rows, ['JPY', 0.2187])
       expect(balance.indexOf(words)).toBeGreaterThan(-1)
       expect(balance.indexOf(words)).toBeLessThan(balance.indexOf('金額怎麼算'))
-      expect(ledger).toContain(words)
+      expect(ledger).toBe('你已結清')
     }
   })
 
@@ -135,7 +135,7 @@ describe('ledger page and balance page agree', () => {
   it('no overpayment warning for a conversion difference, but still for a real one', async () => {
     const rows = (paid: number) => [spend('mei', { me: 99.9 }), spend('fen', { me: 50 }), repay('me', 'mei', paid, 'JPY', 'pending')]
     expect((await pages('me', rows(457), ['JPY', 0.2187])).balance).not.toContain('以免多付')
-    expect((await pages('me', rows(460), ['JPY', 0.2187])).balance).toContain('以免多付')
+    expect((await pages('me', rows(465), ['JPY', 0.2187])).balance).toContain('以免多付')
   })
 
   describe('money sent to somebody the pairing does not name, still to be confirmed', () => {
@@ -200,13 +200,15 @@ describe('ledger page and balance page agree', () => {
     })
   })
 
-  it('both pages show the same debt, to the cent', async () => {
-    for (const owed of [0.5, 0.3]) {
+  it('both pages show the same debt, in whole dollars', async () => {
+    for (const [owed, asked] of [[0.5, 1], [850.4, 850], [850.5, 851]]) {
       const { balance, ledger } = await pages('me', [spend('mei', { me: owed })], null)
-      expect(balance).toContain(`你要給張小美NT$${owed.toFixed(2)}`)
-      expect(ledger).toBe(`你要給張小美NT$${owed.toFixed(2)}`)
+      expect(balance).toContain(`你要給張小美NT$${asked}記錄`)
+      expect(ledger).toBe(`你要給張小美NT$${asked}`)
     }
-    expect((await pages('me', [spend('mei', { me: 850.4 })], null)).ledger).toBe('你要給張小美NT$850.40')
+    const small = await pages('me', [spend('mei', { me: 0.3 })], null)
+    expect(small.ledger).toBe('你已結清')
+    expect(small.balance).toContain('剩下NT$0.30，是取整數的零頭，不用處理')
   })
 
   it('several people: how many and how much together', async () => {

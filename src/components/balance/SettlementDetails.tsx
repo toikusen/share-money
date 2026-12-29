@@ -2,7 +2,7 @@ import { Amount } from '@/components/Amount'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { CURRENCIES, formatAmount, formatTWD } from '@/lib/utils/currency'
 import { formatExpenseDate } from '@/lib/utils/datetime'
-import { paidAheadTWD, repaymentTerms, type MemberBreakdown, type PaymentRecord } from '@/lib/utils/settlement-view'
+import { askedTWD, paidAheadTWD, repaymentTerms, type MemberBreakdown, type PaymentRecord } from '@/lib/utils/settlement-view'
 import type { Currency } from '@/types/database'
 import type { PersonOf } from './SettlementCards'
 
@@ -60,7 +60,18 @@ function PendingPart({ member, className = '' }: { member: MemberBreakdown; clas
   if (member.pendingTWD === 0) return null
   return (
     <p className={`text-base text-ink-2 ${className}`}>
-      {member.pendingTWD <= Math.abs(member.netTWD) ? '其中' : '有'} <Amount rem={1}>{formatTWD(member.pendingTWD)}</Amount> 等確認
+      {member.pendingTWD <= Math.abs(askedTWD(member)) ? '其中' : '有'} <Amount rem={1}>{formatTWD(member.pendingTWD)}</Amount> 等確認
+    </p>
+  )
+}
+
+/** Joins the exact difference to the whole amount on the card, where RepaymentMath does not. */
+function RoundedPart({ member }: { member: MemberBreakdown }) {
+  if (member.tailTWD === 0) return null
+  const asked = askedTWD(member)
+  return (
+    <p className="text-base text-ink-2">
+      {asked === 0 ? '是零頭，不用付也不用收' : <>取整數，{asked < 0 ? '要付' : '要收'} <Amount rem={1}>{formatTWD(asked)}</Amount></>}
     </p>
   )
 }
@@ -101,6 +112,7 @@ function MemberCalc({ member, scaleTWD, personOf }: { member: MemberBreakdown; s
         <span>先付 <Amount rem={1} className="font-normal!">{formatTWD(member.paidTWD)}</Amount></span>
         <span>分攤 <Amount rem={1} className="font-normal!">{formatTWD(member.shareTWD)}</Amount></span>
       </p>
+      {!repaid(member) && <RoundedPart member={member} />}
       {!repaid(member) && <PendingPart member={member} />}
       {(member.shares.length > 0 || math) && (
         <details className="group/person">

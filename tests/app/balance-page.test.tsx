@@ -127,8 +127,8 @@ describe('balance page', () => {
     it('otherwise still says to pay first, also when the pending amount equals the transfer to the cent', async () => {
       for (const rows of [
         [spend('mei', { me: 800 }), spend('fen', { me: 300 })],
-        [spend('mei', { me: 0.1 }), spend('mei', { me: 0.2 }), spend('fen', { me: 0.15 }),
-          repay('me', 'mei', 0.1, 'pending'), repay('me', 'mei', 0.2, 'pending')],
+        [spend('mei', { me: 200.1 }), spend('mei', { me: 200.2 }), spend('fen', { me: 150 }),
+          repay('me', 'mei', 200.1, 'pending'), repay('me', 'mei', 200.2, 'pending')],
       ]) {
         const t = text(await html(rows))
         expect(t).toContain('請先自行付款，這裡只做記錄。')
@@ -213,11 +213,18 @@ describe('balance page', () => {
     expect(text(await html(rows, { foreign_currency: 'JPY', exchange_rate: 0.2 }))).not.toContain('金額不準')
   })
 
-  it('cents show the same on the card and in the details', async () => {
+  it('whole on the card, exact in the details, and the details say how one becomes the other', async () => {
     const page = text(await html([spend('mei', { me: 333.33 })]))
-    // card, 少付, 分攤, the listed expense, and 張小美's own block
-    expect(page.match(/NT\$333\.33/g)!.length).toBeGreaterThanOrEqual(5)
-    expect(page).not.toMatch(/NT\$333(?!\.33)/)
+    const [card, calc] = [page.slice(0, page.indexOf('金額怎麼算')), page.slice(page.indexOf('金額怎麼算'))]
+    expect(card).toContain('你要給張小美NT$333記錄')
+    expect(card).not.toContain('.')
+    // 少付, 分攤, the listed expense, and 張小美's own block
+    expect(calc.match(/NT\$333\.33/g)!.length).toBeGreaterThanOrEqual(4)
+    expect(calc).toContain('取整數，要付NT$333')
+    expect(calc).toContain('取整數，要收NT$333')
+
+    const part = text(await html([spend('mei', { me: 333.33 }), repay('me', 'mei', 100)]))
+    expect(part).toContain('原本少付NT$333.33−已還NT$100−取整數NT$0.33＝還要付NT$233')
   })
 
   it('marks the foreign estimate as 約', async () => {

@@ -156,14 +156,13 @@ export function summarizeNets(
 
 /**
  * Settled before, not after. Debts in one currency may have been paid back in
- * another, so several currencies are judged by their TWD total; that is
- * rounded per share, hence the wider margin.
+ * another, so currencies are judged by their TWD total; less than NT$1 is what
+ * paying whole amounts leaves (whole-amounts.ts), not a debt.
  */
 function isReopened(nets: MergeNet[], exchangeRate: number | null): boolean {
-  if (nets.every(n => isZero(n.before))) return nets.some(n => !isZero(n.after))
-  if (nets.length < 2 || !exchangeRate) return false
-  const total = (key: 'before' | 'after') => Math.abs(nets.reduce((sum, n) => sum + convertToTWD(n[key], n.currency, exchangeRate), 0))
-  return total('before') < 0.5 && !isZero(total('after')) && total('after') > total('before')
+  if (!exchangeRate && nets.some(n => n.currency !== 'TWD')) return nets.every(n => isZero(n.before)) && nets.some(n => !isZero(n.after))
+  const total = (key: 'before' | 'after') => Math.abs(nets.reduce((sum, n) => sum + convertToTWD(n[key], n.currency, exchangeRate ?? 1), 0))
+  return total('before') < 1 && total('after') >= 1
 }
 
 /** One choice in this expense's own amounts, e.g. 「王大明付 NT$134，另外 2 人各付 NT$133」. */

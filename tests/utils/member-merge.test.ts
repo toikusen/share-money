@@ -77,6 +77,10 @@ describe('summarizeNets', () => {
     // zero in one currency, but still owing in the other: not settled before
     expect(reopened([jpy('mei', 0, -333), twd('mei', -200, -200)])).toBe(false)
   })
+  it('someone who settled in whole dollars counts as settled', () => {
+    const reopened = (before: number, after: number) => summarizeNets([twd('mei', before, after)], who).changes[0]?.reopened
+    expect([reopened(-0.33, -50), reopened(0.66, 40), reopened(-0.33, 0.4), reopened(-1, -50), reopened(0, -0.33)]).toEqual([true, true, false, false, false])
+  })
 })
 
 describe('choiceText', () => {

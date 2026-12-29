@@ -131,6 +131,14 @@ const LEDGERS = {
       spend(-1, '租車', 1000, 'ming', { currency: 'TWD', shares: { long: 1000 } }),
     ],
   }),
+  // 100 and ¥1,000 for three: nobody's share is a whole dollar
+  thirds: () => ({
+    trip: { name: '三人晚餐', ...FX, exchange_rate: 0.2187 }, people: ['me', 'mei', 'ming'],
+    rows: [
+      spend(-2, '晚餐', 100, 'mei', { currency: 'TWD', shares: { mei: 33.34, me: 33.33, ming: 33.33 } }),
+      spend(-1, '門票', 1000, 'mei', { shares: { mei: 334, me: 333, ming: 333 } }),
+    ],
+  }),
   done: () => ({
     trip: { name: '結清了' },
     rows: [spend(-3, '晚餐', 2000, 'mei', { currency: 'TWD', shares: { me: 1000, fen: 1000 } }), repay(-1, 'me', 'mei', 1000), repay(0, 'fen', 'mei', 1000)],
@@ -278,6 +286,47 @@ const TESTS = {
     check(await picked(page) === day(0), 'today is picked')
     check((await groupsOf(page)).join() === [0, -1, -2, -3, -4].map(day).join(), 'newest first')
     check(await page.locator('[data-peak]').getAttribute('data-day') === day(-2), 'the peak bar')
+  },
+
+  async 'whole dollars: asked, prefilled, waiting, settled, from both sides'(browser) {
+    const asked = 106 // 33.33 + 72.83
+    const pay = (status, currency = 'TWD') => ['me', 'ming'].map(from => repay(0, from, 'mei', currency === 'TWD' ? asked : Math.round(asked / 0.2187), status, currency))
+    const swap = trip => { // the same ledger, seen by the one who paid
+      const id = who => ({ me: 'mei', mei: 'me' })[who] ?? who
+      for (const r of trip.rows) {
+        r.paid_by = id(r.paid_by)
+        for (const share of r.expense_splits) share.user_id = id(share.user_id)
+      }
+    }
+    for (const [phase, rows, words] of [
+      ['1-before', [], { payer: `你要給張小美 NT$${asked}`, receiver: `2 人要給你 NT$${asked * 2}` }],
+      ['2-pending', pay('pending'), { payer: '等對方確認', receiver: '等你確認' }],
+      ['3-settled', pay('approved'), { payer: '你已結清', receiver: '你已結清' }],
+      ['3-settled-yen', pay('approved', 'JPY'), { payer: '你已結清', receiver: '你已結清' }],
+    ]) {
+      for (const side of ['payer', 'receiver']) {
+        const change = trip => { trip.rows.push(...structuredClone(rows)); if (side === 'receiver') swap(trip) }
+        const ledger = (await open(browser, 'thirds', { change })).page
+        await shot(ledger, `whole-${phase}-${side}-ledger`)
+        const line = (await ledger.locator('a[href$="/balance"]').first().innerText()).replace(/\s+/g, ' ')
+        check(line.includes(words[side]) && !/\d\.\d/.test(line), `${phase} ${side}: ${line}`)
+
+        const { page } = await open(browser, 'thirds', { change, page: '/balance' })
+        await shot(page, `whole-${phase}-${side}-balance`, true)
+        await checkLayout(page, phase)
+        const text = await textOf(page)
+        check(text.includes('大家都結清了') === phase.startsWith('3'), `${phase} ${side}: ${text}`)
+        check(!phase.startsWith('1') && !phase.startsWith('2') || !/NT\$\s?[\d,]*\.\d/.test(text), `${phase} ${side} shows cents: ${text}`)
+        if (phase.startsWith('3')) check(text.includes('零頭'), `${phase} ${side}: the cents left are not mentioned`)
+        if (phase === '1-before' && side === 'payer') {
+          await page.getByRole('button', { name: '記錄我已付款' }).click()
+          check(await page.inputValue('#settle-amount') === String(asked), 'the form starts with the whole amount')
+          await shot(page, 'whole-1-before-payer-form')
+        }
+        await page.context().close()
+        await ledger.context().close()
+      }
+    }
   },
 
   async 'thirty days: today at the right edge, half a bar at the left'(browser) {
@@ -636,7 +685,7 @@ async function refresh(page) {
 }
 
 const SIZES = [{ width: 390 }, { width: 320 }, { width: 390, text: 2 }, { width: 320, text: 2 }]
-for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'names', 'done']) {
+for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'names', 'thirds', 'done']) {
   for (const size of SIZES) {
     for (const which of ['', '/balance']) {
       const name = `${ledger}${which.replace('/', '-')}-${size.width}${size.text ? '-text200' : ''}`
