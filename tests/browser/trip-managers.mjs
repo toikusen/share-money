@@ -40,7 +40,8 @@ function answer(tripId, table, body) {
       return Object.keys(NAMES).filter(id => !(id === 'dad' && trip.merged)).map(id => ({
         trip_id: tripId, user_id: id, joined_at: '2026-01-01T00:00:00Z',
         // olddb: the database from before 0032
-        ...(role !== 'olddb' && { is_manager: trip.managers.has(id) || (role === 'manager' && id === 'me') }),
+        ...(role !== 'olddb' && {
+          setting_versions: { manager: trip.calls.length }, is_manager: trip.managers.has(id) || (role === 'manager' && id === 'me') }),
         profiles: { id, display_name: NAMES[id], offline_trip_id: id === 'dad' || id === 'aunt' ? tripId : null, deleted_at: null },
       }))
     case 'expenses':
@@ -51,10 +52,10 @@ function answer(tripId, table, body) {
       }]
     case 'profiles': return { display_name: NAMES.me }
     case 'rpc/trip_member_bindings': return [{ user_id: 'friend', offline_name: '小美（舊）', merged: false, can_undo: true }]
-    case 'rpc/set_trip_manager':
+    case 'rpc/save_trip_manager':
       trip.calls.push(body)
       if (body.p_manager) trip.managers.add(body.p_user_id); else trip.managers.delete(body.p_user_id)
-      return null
+      return { status: 'saved', versions: { manager: trip.calls.length } }
     case 'rpc/preview_member_merge':
       return {
         version: 'v', choices: { e1: 'resplit' }, expense_count: 2,

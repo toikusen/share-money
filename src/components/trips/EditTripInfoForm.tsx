@@ -1,11 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { TroubleNote } from '@/components/TroubleNote'
+import { useAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { LedgerTypeGrid } from '@/components/trips/LedgerTypeGrid'
 import type { DateMode } from '@/lib/utils/ledger-type'
+import type { Versions } from '@/lib/utils/setting'
+import { fieldsToSend, readTripInfo, type TripInfoField } from '@/lib/utils/trip-info'
 import type { LedgerType } from '@/types/database'
 
 type Props = {
@@ -14,6 +17,7 @@ type Props = {
   type: LedgerType
   startDate: string | null
   endDate: string | null
+  versions: Versions | undefined
   onSaved: () => void
 }
 
@@ -33,13 +37,23 @@ function deriveDateMode(start: string, end: string): DateMode {
 }
 
 /** Name, type and dates of a ledger; its creator only. */
-export function EditTripInfoForm({ tripId, name, type: initialType, startDate, endDate, onSaved }: Props) {
+export function EditTripInfoForm({ tripId, name, type: initialType, startDate, endDate, versions, onSaved }: Props) {
   const { run, busy: isPending, trouble, setTrouble } = useWrite()
   const [type, setType] = useState<LedgerType>(initialType)
   const [dateMode, setDateMode] = useState<DateMode>(deriveDateMode(startDate ?? '', endDate ?? ''))
 
+  const attempt = useAttempt(versions)
+  /** As the form was opened, whatever the page says by now */
+  const [opened] = useState({ name, type: initialType, dates: { start: startDate, end: endDate } })
+  const sent = useRef(new Set<TripInfoField>())
+
   const handleSubmit = (formData: FormData) => {
-    void run(() => write('updateTripInfo', tripId, formData), onSaved)
+    const info = readTripInfo(formData)
+    const fields = fieldsToSend(opened, info, sent.current)
+    void run(() => {
+      fields.forEach(field => sent.current.add(field))
+      return attempt([fields, info], stamp => write('updateTripInfo', stamp, tripId, fields, formData))
+    }, onSaved)
   }
 
   return (

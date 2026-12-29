@@ -2,8 +2,10 @@
 
 import { useState } from 'react'
 import { TroubleNote } from '@/components/TroubleNote'
+import { useAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
+import type { Versions } from '@/lib/utils/setting'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
 import { DeleteTripButton } from './DeleteTripButton'
 import { EditTripInfoForm } from './EditTripInfoForm'
@@ -25,31 +27,38 @@ type Props = {
   /** While the currency itself can still be chosen; null = only the rate */
   rates: Record<ForeignCurrency, number | null> | null
   /** Everyone who can be a manager */
-  accounts: { id: string; name: string; photo?: string; manager: boolean }[]
+  accounts: React.ComponentProps<typeof ManagerSettings>['members']
+  /** Of everything above; missing from a database without 0036, where nothing can be saved */
+  versions: Versions | undefined
 }
 
 const headingClass = 'mb-2 text-lg font-bold text-ink'
 const sectionClass = 'border-t border-edge pt-4'
 
 /** 「設定」: everything about the ledger itself. Lists only what this person may do, deleting last. */
-export function TripSettings({ tripId, name, type, startDate, endDate, isCreator, foreignCurrency, exchangeRate, rates, accounts }: Props) {
+export function TripSettings({ tripId, name, type, startDate, endDate, isCreator, foreignCurrency, exchangeRate, rates, accounts, versions }: Props) {
   const [open, setOpen] = useState<'settings' | 'managers' | null>(null)
+  // The form that was opened stays until it is saved: when somebody else starts a
+  // currency, or records the first expense, another one would replace it with the input.
+  const [opened, setOpened] = useState<{ rates: Props['rates']; currency: ForeignCurrency | null } | null>(null)
+  const form = opened ?? { rates, currency: foreignCurrency }
+  const onSaved = () => setOpened(null)
   // Any member may start a foreign currency or correct the rate
-  const currency = rates
-    ? <TripCurrencyEditor tripId={tripId} currency={foreignCurrency} rate={exchangeRate} rates={rates} />
-    : foreignCurrency && <RateForm tripId={tripId} currency={foreignCurrency} rate={exchangeRate} />
+  const currency = form.rates
+    ? <TripCurrencyEditor tripId={tripId} currency={form.currency} rate={exchangeRate} rates={form.rates} versions={versions} onSaved={onSaved} />
+    : form.currency && <RateForm tripId={tripId} currency={form.currency} rate={exchangeRate} versions={versions} />
   if (!isCreator && !currency) return null
 
   return (
     <>
-      <button type="button" onClick={() => setOpen('settings')}
+      <button type="button" onClick={() => { setOpened({ rates, currency: foreignCurrency }); setOpen('settings') }}
         className="min-h-11 min-w-11 rounded-lg px-1 text-right font-semibold text-accent-deep focus-visible:outline-2 focus-visible:outline-accent">
         設定
       </button>
       {open === 'settings' && (
         <MemberSheet title="帳本設定" step="settings" onClose={() => setOpen(null)}>
           {isCreator && (
-            <EditTripInfoForm tripId={tripId} name={name} type={type} startDate={startDate} endDate={endDate} onSaved={() => setOpen(null)} />
+            <EditTripInfoForm tripId={tripId} name={name} type={type} startDate={startDate} endDate={endDate} versions={versions} onSaved={() => setOpen(null)} />
           )}
           {currency && (
             <section className={isCreator ? sectionClass : ''}>
@@ -76,17 +85,18 @@ export function TripSettings({ tripId, name, type, startDate, endDate, isCreator
 }
 
 /** The ledger has expenses: its currency is fixed, the rate is not. */
-function RateForm({ tripId, currency, rate }: { tripId: string; currency: ForeignCurrency; rate: number | null }) {
+function RateForm({ tripId, currency, rate, versions }: { tripId: string; currency: ForeignCurrency; rate: number | null; versions: Versions | undefined }) {
   const [value, setValue] = useState(String(rate ?? ''))
   const [result, setResult] = useState<{ error?: string } | null>(null)
   const { run, busy: isPending, trouble, setTrouble } = useWrite()
+  const attempt = useAttempt(versions)
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault()
     setResult(null)
     const next = parseFloat(value)
     if (!(next > 0)) { setResult({ error: '匯率必須大於 0' }); return }
-    void run(() => write('updateExchangeRate', tripId, next), () => setResult({}))
+    void run(() => attempt(next, stamp => write('updateExchangeRate', stamp, tripId, currency, next)), () => setResult({}))
   }
 
   return (

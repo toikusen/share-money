@@ -14,6 +14,8 @@ export type Profile = {
   created_at: string
   /** Non-null = offline member (name only, no account) of this trip. */
   offline_trip_id?: string | null
+  /** 0036+: of name */
+  setting_versions?: Record<string, number>
 }
 
 export type Trip = {
@@ -28,6 +30,8 @@ export type Trip = {
   end_date: string | null
   foreign_currency: Currency | null
   type: LedgerType
+  /** 0036+: of rate (with the currency), name, type and dates; see lib/utils/setting.ts */
+  setting_versions?: Record<string, number>
 }
 
 export type TripMember = {
@@ -36,6 +40,8 @@ export type TripMember = {
   joined_at: string
   /** 0032+: may manage 臨時成員 like the creator */
   is_manager: boolean
+  /** 0036+: of manager */
+  setting_versions?: Record<string, number>
 }
 
 export type Expense = {

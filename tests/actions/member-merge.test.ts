@@ -94,17 +94,18 @@ describe('unbindMemberAction', () => {
 })
 
 describe('setTripManagerAction', () => {
+  const stamp = { requestId: 'q1', versions: { manager: 1 }, earlier: [] }
   it('asks the database and refreshes the trip', async () => {
-    rpc.mockResolvedValue({ data: null, error: null })
-    expect(await setTripManagerAction('t1', 'wang', true)).toEqual({ success: true })
-    expect(rpc).toHaveBeenCalledWith('set_trip_manager', { p_trip_id: 't1', p_user_id: 'wang', p_manager: true })
+    rpc.mockResolvedValue({ data: { status: 'saved', versions: { manager: 2 } }, error: null })
+    expect(await setTripManagerAction(stamp, 't1', 'wang', true)).toEqual({ success: true, versions: { manager: 2 } })
+    expect(rpc).toHaveBeenCalledWith('save_trip_manager', { p_request_id: 'q1', p_versions: { manager: 1 }, p_earlier: [], p_trip_id: 't1', p_user_id: 'wang', p_manager: true })
     expect(revalidate).toHaveBeenCalledWith('/trips/t1')
   })
   it('says who may, and never reports success for an error it does not know', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'NOT_OWNER', code: 'P0001' } })
-    expect(await setTripManagerAction('t1', 'wang', true)).toEqual({ error: '只有帳本建立者可以設定管理者。' })
-    rpc.mockResolvedValue({ data: null, error: { message: 'function set_trip_manager does not exist', code: 'PGRST202' } })
-    expect(await setTripManagerAction('t1', 'wang', true)).toEqual({ error: '沒有設定成功，請再試一次。' })
+    expect(await setTripManagerAction(stamp, 't1', 'wang', true)).toEqual({ error: '只有帳本建立者可以設定管理者。' })
+    rpc.mockResolvedValue({ data: null, error: { message: 'function save_trip_manager does not exist', code: 'PGRST202' } })
+    expect(await setTripManagerAction(stamp, 't1', 'wang', true)).toEqual({ error: '沒有設定成功，請再試一次。' })
     expect(revalidate).not.toHaveBeenCalled()
   })
 })

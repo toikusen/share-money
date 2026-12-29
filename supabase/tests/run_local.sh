@@ -12,6 +12,7 @@
 #   supabase/tests/run_local.sh write_requests  # 0033: one form, one row, also with two connections
 #   supabase/tests/run_local.sh notice_functions # 0034: what the writes answer, two connections, its rollback
 #   supabase/tests/run_local.sh late_requests # 0035: late requests, two connections, its rollback
+#   supabase/tests/run_local.sh late_settings # 0036: late settings, two connections, its rollback
 #   KEEP=1 supabase/tests/run_local.sh          # leave the cluster running
 #
 # Needs initdb/pg_ctl/psql on PATH (e.g. brew install postgresql@17).
@@ -66,15 +67,17 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   [[ "$f" == */0034_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0034 TEMPLATE postgres"
   # and for late_requests.sh and 0035
   [[ "$f" == */0035_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0035 TEMPLATE postgres"
+  # and for late_settings.sh and 0036
+  [[ "$f" == */0036_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0036 TEMPLATE postgres"
   psql -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>"$DATA/err" || { echo "MIGRATION FAILED: $f"; cat "$DATA/err"; exit 1; }
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l | tr -d ' ')"
 
-race=0 avatars=0 managers=0 writes=0 notices=0 late=0
+race=0 avatars=0 managers=0 writes=0 notices=0 late=0 settings=0
 if [[ $# -gt 0 ]]; then
   files=()
-  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; elif [[ "$a" == notice_functions ]]; then notices=1; elif [[ "$a" == late_requests ]]; then late=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
-else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1 notices=1 late=1; fi
+  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; elif [[ "$a" == notice_functions ]]; then notices=1; elif [[ "$a" == late_requests ]]; then late=1; elif [[ "$a" == late_settings ]]; then settings=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
+else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1 notices=1 late=1 settings=1; fi
 
 fail=0
 for f in ${files[@]+"${files[@]}"}; do
@@ -119,5 +122,10 @@ if [[ $late == 1 ]]; then
   if out="$("$ROOT/supabase/tests/late_requests.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
     echo "PASS  late_requests ($(grep -c '^ok' <<<"$out") checks)"
   else echo "FAIL  late_requests"; echo "$out"; fail=1; fi
+fi
+if [[ $settings == 1 ]]; then
+  if out="$("$ROOT/supabase/tests/late_settings.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
+    echo "PASS  late_settings ($(grep -c '^ok' <<<"$out") checks)"
+  else echo "FAIL  late_settings"; echo "$out"; fail=1; fi
 fi
 exit $fail

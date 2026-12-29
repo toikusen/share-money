@@ -16,6 +16,7 @@ import {
 import { formatAmount } from '@/lib/utils/currency'
 import { mapRpcError } from '@/lib/utils/rpc-error'
 import { UNSURE, writeError } from '@/lib/utils/rpc-outcome'
+import { OLD_PAGE } from '@/lib/utils/setting'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
@@ -78,9 +79,6 @@ function recordedAs(status: unknown, changedText: string): { created: boolean } 
   if (status === 'changed') return { error: changedText, changed: true }
   return { error: UNSURE, unsure: true }
 }
-
-/** A page from before this was asked for: without it nobody can tell old from new. */
-const OLD_PAGE = '網站剛剛更新，這次沒有存。請重新整理後再試一次。'
 
 /** `changed`: nothing was written, because it is no longer what the page showed; `version` is what it is now. */
 type Blocked = { error: string; changed: true; version?: number }
