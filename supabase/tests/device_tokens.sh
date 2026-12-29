@@ -23,7 +23,8 @@ forget() { echo "SELECT forget_device_token('$(phone "$1")')"; }
 login() { sql -c "INSERT INTO auth.sessions VALUES (id($1), id($2), now() + interval '$1 seconds')"; }
 logout() { sql -c "DELETE FROM auth.sessions WHERE id = id($1)"; }
 # The phones that a notice for users 1 to 4 goes to, as <user>:<phone>
-goes_to() { server "SELECT coalesce(string_agg(right(d->>'user_id', 1) || ':' || ltrim(d->>'token', '0'), ' ' ORDER BY d->>'token'), 'nobody') FROM jsonb_array_elements(apns_outbox(ARRAY(SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid FROM generate_series(1, 4) n), 'k')->'devices') d"; }
+BOTH='{"production": "k", "sandbox": "s"}'
+goes_to() { server "SELECT coalesce(string_agg(right(d->>'user_id', 1) || ':' || ltrim(d->>'token', '0'), ' ' ORDER BY d->>'token'), 'nobody') FROM jsonb_array_elements(apns_outbox(ARRAY(SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid FROM generate_series(1, 4) n), '${1:-$BOTH}')->'devices') d"; }
 rows() { sql -c "SELECT count(*) FROM device_tokens"; }
 
 sql >/dev/null <<'SQL'
@@ -51,6 +52,10 @@ as 1 11 "$(forget 1)"; is "their own earlier login does not switch it off" "$(go
 as 1 13 "SELECT forget_device_token(upper('$(phone 1)'))"; is "removed when signing out" "$(rows)" 0
 as 1 13 "$(forget 1)"; is "removed twice" "$(rows)" 0
 
+as 1 13 "$(save 1 sandbox)"
+is "an environment without a key is left out" "$(goes_to '{"production": "k"}') $(goes_to '{}') $(goes_to '{"sandbox": "s"}')" "nobody nobody 1:1"
+as 1 13 "$(forget 1)"
+
 # ---------- the login ends without removing it ----------
 as 1 11 "$(save 2)"; as 1 13 "$(save 3)"; logout 11
 is "signed out: silent, the other phone is not" "$(goes_to)" "1:3"
@@ -76,7 +81,7 @@ is "signed out: not even the table" "$(psql -Atq 2>&1 -c 'SET ROLE anon' -c 'SEL
 
 # ---------- one provider token ----------
 offer() { echo "SELECT share_provider_token('${2:-k}', '$1', now() ${3:-})"; }
-held() { server "SELECT coalesce(apns_outbox('{}', '${1:-k}')->>'provider_token', 'none')"; }
+held() { server "SELECT coalesce(apns_outbox('{}', jsonb_build_object('production', '${1:-k}'))#>>'{provider_tokens,production}', 'none')"; }
 aged() { sql -c "UPDATE apns_provider_tokens SET issued_at = now() - interval '$1' WHERE signer = 'k'"; }
 is "none yet" "$(held)" none
 is "the first offer is taken, the second gets the first" "$(server "$(offer a)") $(server "$(offer b)") $(held)" "a a a"

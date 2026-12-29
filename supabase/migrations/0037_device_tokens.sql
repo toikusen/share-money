@@ -124,8 +124,10 @@ ALTER TABLE apns_provider_tokens ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON apns_provider_tokens FROM public, anon, authenticated, service_role;
 
 -- What one round of notices needs: the phones of these people whose login still
--- exists, newest first, and the provider token unless it is time for another.
-CREATE OR REPLACE FUNCTION apns_outbox(p_user_ids uuid[], p_signer text)
+-- exists, newest first, and the provider tokens unless it is time for another.
+-- p_signers: {environment: signer}; an Apple key is for one environment only, and
+-- phones of an environment without a key are left out.
+CREATE OR REPLACE FUNCTION apns_outbox(p_user_ids uuid[], p_signers jsonb)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
@@ -134,13 +136,14 @@ AS $$
       SELECT coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'user_id', d.user_id, 'token', d.token, 'environment', d.environment)
                                 ORDER BY d.saved_at DESC, d.id), '[]')
       FROM device_tokens d JOIN auth.sessions s ON s.id = d.session_id AND s.user_id = d.user_id
-      WHERE d.user_id = ANY (p_user_ids)),
-    'provider_token', (
-      SELECT t.token FROM apns_provider_tokens t
-      WHERE t.signer = p_signer AND t.issued_at > now() - interval '50 minutes'));
+      WHERE d.user_id = ANY (p_user_ids) AND p_signers ? d.environment),
+    'provider_tokens', (
+      SELECT coalesce(jsonb_object_agg(k.key, t.token), '{}')
+      FROM jsonb_each_text(p_signers) k JOIN apns_provider_tokens t ON t.signer = k.value
+      WHERE t.issued_at > now() - interval '50 minutes'));
 $$;
-REVOKE EXECUTE ON FUNCTION apns_outbox(uuid[], text) FROM public, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION apns_outbox(uuid[], text) TO service_role;
+REVOKE EXECUTE ON FUNCTION apns_outbox(uuid[], jsonb) FROM public, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION apns_outbox(uuid[], jsonb) TO service_role;
 
 -- Offers a new provider token and returns the one to use: this one, or the one
 -- somebody else was quicker with. NULL when its time is not the time here.

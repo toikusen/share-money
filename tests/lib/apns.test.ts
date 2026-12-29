@@ -48,13 +48,18 @@ const refuse = (status: number, reason: string) => (res: ServerResponse) => { re
 
 /** The two functions of 0037, see supabase/tests/device_tokens.sh for the real ones. */
 async function database(name: string, args: Record<string, string>) {
-  const fresh = () => { const row = stored.get(args.p_signer); return row && Date.now() - row.at < 50 * MINUTE ? row.token : null }
-  if (name === 'apns_outbox') return { data: { devices: phones.filter(p => args.p_user_ids.includes(p.user_id)), provider_token: fresh() }, error: null }
+  const held = (signer: string) => { const row = stored.get(signer); return row && Date.now() - row.at < 50 * MINUTE ? row.token : null }
+  const fresh = () => held(args.p_signer)
+  if (name === 'apns_outbox') {
+    const signers = Object.entries(args.p_signers as unknown as Record<string, string>)
+    return { data: { devices: phones.filter(p => args.p_user_ids.includes(p.user_id)), provider_tokens: Object.fromEntries(signers.map(([environment, signer]) => [environment, held(signer)])) }, error: null }
+  }
   if (!fresh()) stored.set(args.p_signer, { token: args.p_token, at: Date.now() })
   return { data: fresh(), error: null }
 }
 const phone = (user: string, n: number, environment = 'production') => ({ id: `${user}-p${n}`, user_id: user, token: `${user.charCodeAt(0).toString(16)}${String(n).padStart(62, '0')}`, environment })
 const browser = (user: string, n: number) => ({ id: `${user}-w${n}`, user_id: user, endpoint: `https://web.test/${user}/${n}`, p256dh: 'p', auth: 'a' })
+const settings = () => ({ APNS_TEAM_ID: 'TEAM123456', APNS_TOPIC: 'cc.example.app', APNS_SANDBOX_KEY_ID: 'SANDBOX123', APNS_SANDBOX_PRIVATE_KEY: pem, APNS_PRODUCTION_KEY_ID: 'KEY1234567', APNS_PRODUCTION_PRIVATE_KEY: pem })
 const many = <T>(count: number, make: (n: number) => T) => Array.from({ length: count }, (_, n) => make(n))
 const send = (...users: string[]) => sendPushToUsers(users, payload, Date.now())
 const tokensUsed = () => [...new Set(asked.map(a => a.headers.authorization))]
@@ -74,15 +79,15 @@ beforeEach(() => {
   db.remove.mockReset().mockResolvedValue({ error: null })
   build.mockReset().mockResolvedValue({ method: 'POST' })
   vi.stubGlobal('fetch', network)
-  for (const [name, value] of Object.entries({ APNS_KEY_ID: 'KEY1234567', APNS_TEAM_ID: 'TEAM123456', APNS_PRIVATE_KEY: pem, APNS_TOPIC: 'cc.example.app' })) vi.stubEnv(name, value)
+  for (const [name, value] of Object.entries(settings())) vi.stubEnv(name, value)
   vi.spyOn(console, 'error').mockReset().mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockReset().mockImplementation(() => {})
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
 describe('switched off', () => {
-  it.each([[[]], [['APNS_KEY_ID']], [['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_TOPIC']], [['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_PRIVATE_KEY']]])('with only %j set: the website as before, nothing else', async set => {
-    for (const name of ['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_PRIVATE_KEY', 'APNS_TOPIC']) if (!(set as string[]).includes(name)) vi.stubEnv(name, '')
+  it.each([[[]], [['APNS_PRODUCTION_KEY_ID']], [['APNS_TEAM_ID', 'APNS_TOPIC']], [['APNS_TEAM_ID', 'APNS_TOPIC', 'APNS_SANDBOX_KEY_ID', 'APNS_PRODUCTION_PRIVATE_KEY']], [['APNS_SANDBOX_KEY_ID', 'APNS_SANDBOX_PRIVATE_KEY', 'APNS_TEAM_ID']], [['APNS_SANDBOX_KEY_ID', 'APNS_SANDBOX_PRIVATE_KEY', 'APNS_TOPIC']]])('with only %j set: the website as before, nothing else', async set => {
+    for (const name of Object.keys(settings())) if (!(set as string[]).includes(name)) vi.stubEnv(name, '')
     await send('a')
     expect([web, asked, db.rpc.mock.calls]).toEqual([['https://web.test/a/1'], [], []])
     expect(build.mock.calls[0][0]).toEqual({ data: payload, options: { ttl: 259_200 } })
@@ -109,8 +114,28 @@ describe('what Apple gets', () => {
     expect([scheme, read(head), read(claims)]).toEqual(['bearer', { alg: 'ES256', kid: 'KEY1234567' }, { iss: 'TEAM123456', iat: expect.any(Number) }])
     expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey, Buffer.from(signature, 'base64url'), Buffer.from(`${head}.${claims}`))).toBe(true)
   })
+  it('each environment has its own key and provider token', async () => {
+    phones = [phone('a', 1), phone('a', 2, 'sandbox')]
+    await send('a')
+    const kid = Object.fromEntries(asked.map(a => [a.host, JSON.parse(Buffer.from(a.headers.authorization!.split(/[ .]/)[1], 'base64url').toString()).kid]))
+    expect(kid).toEqual({ 'api.push.apple.com': 'KEY1234567', 'api.sandbox.push.apple.com': 'SANDBOX123' })
+  })
+  it.each([['sandbox', 'PRODUCTION'], ['production', 'SANDBOX']])('only the environment that has a key: %s', async (environment, other) => {
+    for (const name of [`APNS_${other}_KEY_ID`, `APNS_${other}_PRIVATE_KEY`]) vi.stubEnv(name, '')
+    phones = [phone('a', 1), phone('a', 2, 'sandbox')]
+    await send('a')
+    expect(asked.map(a => a.host)).toEqual([environment === 'sandbox' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com'])
+    expect(errors()).toBe('[[],[]]')
+  })
+  it('a key that cannot be read stops its own environment only', async () => {
+    vi.stubEnv('APNS_SANDBOX_PRIVATE_KEY', 'c2VjcmV0')
+    phones = [phone('a', 1), phone('a', 2, 'sandbox')]
+    await send('a')
+    expect(asked.map(a => a.host)).toEqual(['api.push.apple.com'])
+    expect(errors()).toContain('sandbox')
+  })
   it('takes a key pasted on one line', async () => {
-    vi.stubEnv('APNS_PRIVATE_KEY', pem.replace(/\n/g, '\\n'))
+    vi.stubEnv('APNS_PRODUCTION_PRIVATE_KEY', pem.replace(/\n/g, '\\n'))
     await send('a')
     expect(asked).toHaveLength(1)
   })
@@ -208,7 +233,7 @@ describe('one provider token for all instances', () => {
     expect(errors()).toContain('No notices for the app this time')
   })
   it('a key that cannot be read: the same, and the log does not have it', async () => {
-    vi.stubEnv('APNS_PRIVATE_KEY', 'c2VjcmV0LXNlY3JldA==')
+    vi.stubEnv('APNS_PRODUCTION_PRIVATE_KEY', 'c2VjcmV0LXNlY3JldA==')
     await send('a')
     expect([asked, web.length]).toEqual([[], 1])
     expect(errors()).toContain('No notices for the app this time')
@@ -239,8 +264,9 @@ describe('browsers and phones together', () => {
       most = Math.max(most, ++open)
       try { return await (isWeb ? onWeb(url, signal!) : toApple(signal!)) } finally { open-- }
     })
-    // Signing takes real time, which fake timers do not wait for
-    db.rpc.mockImplementation(async (_, args) => ({ data: { devices: phones.filter(p => args.p_user_ids.includes(p.user_id)), provider_token: 'x.y.z' }, error: null }))
+    // Hashing and signing take real time, which fake timers do not wait for
+    vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(32))
+    db.rpc.mockImplementation(async (_, args) => ({ data: { devices: phones.filter(p => args.p_user_ids.includes(p.user_id)), provider_tokens: { production: 'x.y.z' } }, error: null }))
   })
   const run = async (users: string[], ms = 30_000) => { const done = send(...users); await vi.advanceTimersByTimeAsync(ms); return done }
   const count = (kind: string) => log.filter(entry => entry.startsWith(kind)).length

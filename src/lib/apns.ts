@@ -2,21 +2,38 @@ import type { createAdminClient } from '@/lib/supabase/admin'
 import type { AppDevice } from '@/lib/apns-request'
 
 type Admin = ReturnType<typeof createAdminClient>
-type Key = { keyId: string; teamId: string; privateKey: string; topic: string }
+type Environment = AppDevice['environment']
+type Key = { keyId: string; teamId: string; privateKey: string }
+type Settings = { topic: string; keys: Partial<Record<Environment, Key>> }
 
 /** For the lookup and for the provider token, each. The website's notices do not wait for them. */
 const DATABASE_TIMEOUT_MS = 5_000
 
-const NAMES = { keyId: 'APNS_KEY_ID', teamId: 'APNS_TEAM_ID', privateKey: 'APNS_PRIVATE_KEY', topic: 'APNS_TOPIC' } as const
+const setting = (name: string) => process.env[name]?.trim() ?? ''
 
-/** The key for Apple's push service; null switches notices for the app off. */
-function readKey(): Key | null {
-  const key = { keyId: '', teamId: '', privateKey: '', topic: '' }
-  for (const field of Object.keys(NAMES) as (keyof Key)[]) key[field] = process.env[NAMES[field]]?.trim() ?? ''
-  const missing = (Object.keys(NAMES) as (keyof Key)[]).filter(field => !key[field])
-  if (missing.length === 0) return key
-  if (missing.length < 4) console.error('No notices for the app: settings are missing', missing.map(field => NAMES[field]))
-  return null
+/**
+ * The keys for Apple's push service; null switches notices for the app off. Apple
+ * gives out keys for one environment only, so each has its own and works without
+ * the other: `sandbox` for an app installed from Xcode, `production` for TestFlight and the store.
+ */
+function readSettings(): Settings | null {
+  const [teamId, topic] = [setting('APNS_TEAM_ID'), setting('APNS_TOPIC')]
+  const keys: Settings['keys'] = {}
+  const missing: string[] = []
+  for (const environment of ['sandbox', 'production'] as const) {
+    const names = [`APNS_${environment.toUpperCase()}_KEY_ID`, `APNS_${environment.toUpperCase()}_PRIVATE_KEY`]
+    const [keyId, privateKey] = names.map(setting)
+    if (keyId && privateKey) keys[environment] = { keyId, teamId, privateKey }
+    else if (keyId || privateKey) missing.push(...names.filter(name => !setting(name)))
+  }
+  const anyKey = Object.keys(keys).length > 0
+  if (anyKey || missing.length > 0 || teamId || topic) {
+    if (!teamId) missing.push('APNS_TEAM_ID')
+    if (!topic) missing.push('APNS_TOPIC')
+    if (!anyKey && missing.length === 0) missing.push('APNS_*_KEY_ID', 'APNS_*_PRIVATE_KEY')
+  }
+  if (missing.length > 0) console.error('Notices for the app: settings are missing', missing)
+  return anyKey && teamId && topic ? { topic, keys } : null
 }
 
 const base64Url = (bytes: ArrayBuffer | Uint8Array) => Buffer.from(bytes as Uint8Array).toString('base64url')
@@ -43,34 +60,51 @@ const isDevice = (value: unknown): value is AppDevice => {
 }
 const isToken = (value: unknown): value is string => typeof value === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)
 
-/**
- * The phones of these people and what Apple wants to see from the sender, or null
- * when nothing can be sent to phones: switched off, no phone, or no provider
- * token that all instances share. Never one of its own: Apple refuses senders
- * that change it too often. Never throws.
- */
-export async function readOutbox(admin: Admin, userIds: string[]): Promise<{ devices: AppDevice[]; topic: string; providerToken: string } | null> {
-  try {
-    const key = readKey()
-    if (!key) return null
-    const signer = await signerOf(key)
-    const { data, error } = await admin.rpc('apns_outbox', { p_user_ids: userIds, p_signer: signer }).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
-    if (error || !Array.isArray(data?.devices)) throw new Error(`Looking up phones failed: ${error?.code || 'odd answer'}`)
-    const devices = (data.devices as unknown[]).filter(isDevice)
-    if (devices.length === 0) return null
+/** The provider token that all instances use: a new one of ours, or the one somebody else was quicker with. */
+async function renew(admin: Admin, key: Key, signer: string): Promise<string> {
+  const issuedAt = Math.floor(Date.now() / 1000)
+  const offer = { p_signer: signer, p_token: await sign(key, issuedAt), p_issued_at: new Date(issuedAt * 1000).toISOString() }
+  const { data, error } = await admin.rpc('share_provider_token', offer).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
+  if (error || !isToken(data)) throw new Error(`No shared provider token: ${error?.code || 'refused'}`)
+  return data
+}
 
-    let providerToken: unknown = data.provider_token
-    if (!isToken(providerToken)) {
-      const issuedAt = Math.floor(Date.now() / 1000)
-      const offer = { p_signer: signer, p_token: await sign(key, issuedAt), p_issued_at: new Date(issuedAt * 1000).toISOString() }
-      const shared = await admin.rpc('share_provider_token', offer).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
-      if (shared.error || !isToken(shared.data)) throw new Error(`No shared provider token: ${shared.error?.code || 'refused'}`)
-      providerToken = shared.data
-    }
-    return { devices, topic: key.topic, providerToken: providerToken as string }
+/** Only our own messages: one about the key could quote it. */
+const reasonOf = (err: unknown) => err instanceof Error && err.constructor === Error ? err.message : 'the key or the connection'
+
+/**
+ * The phones of these people, each with the provider token for its environment.
+ * Empty when nothing can be sent to phones: switched off, no phone, or no
+ * provider token that all instances share. Never one of its own: Apple refuses
+ * senders that change it too often. Never throws.
+ */
+export async function readOutbox(admin: Admin, userIds: string[]): Promise<{ device: AppDevice; topic: string; providerToken: string }[]> {
+  try {
+    const settings = readSettings()
+    if (!settings) return []
+    const signers: Partial<Record<Environment, string>> = {}
+    for (const environment of Object.keys(settings.keys) as Environment[]) signers[environment] = await signerOf(settings.keys[environment]!)
+
+    const { data, error } = await admin.rpc('apns_outbox', { p_user_ids: userIds, p_signers: signers }).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
+    if (error || !Array.isArray(data?.devices)) throw new Error(`Looking up phones failed: ${error?.code || 'odd answer'}`)
+    const devices = (data.devices as unknown[]).filter(isDevice).filter(device => settings.keys[device.environment])
+
+    // One environment without a token does not stop the other
+    const tokens = new Map<Environment, string>()
+    await Promise.all([...new Set(devices.map(device => device.environment))].map(async environment => {
+      try {
+        const shared: unknown = data.provider_tokens?.[environment]
+        tokens.set(environment, isToken(shared) ? shared : await renew(admin, settings.keys[environment]!, signers[environment]!))
+      } catch (err) {
+        console.error('No notices for the app this time', environment, reasonOf(err))
+      }
+    }))
+    return devices.flatMap(device => {
+      const providerToken = tokens.get(device.environment)
+      return providerToken ? [{ device, topic: settings.topic, providerToken }] : []
+    })
   } catch (err) {
-    // Only our own messages: one about the key could quote it
-    console.error('No notices for the app this time', err instanceof Error && err.constructor === Error ? err.message : 'the key or the connection')
-    return null
+    console.error('No notices for the app this time', reasonOf(err))
+    return []
   }
 }

@@ -76,12 +76,11 @@ async function browsers(admin: Admin, payloads: Payloads): Promise<Devices> {
 
 async function phones(admin: Admin, payloads: Payloads): Promise<Devices> {
   const outbox = await readOutbox(admin, [...payloads.keys()])
-  if (!outbox) return NO_DEVICES
 
   const gone: string[] = []
-  const send = async (device: typeof outbox.devices[number]) => {
+  const send = async ({ device, ...sender }: typeof outbox[number]) => {
     try {
-      const answer = await askApple(device, appMessage(payloads.get(device.user_id)!), outbox, TTL, AbortSignal.timeout(DEVICE_TIMEOUT_MS))
+      const answer = await askApple(device, appMessage(payloads.get(device.user_id)!), sender, TTL, AbortSignal.timeout(DEVICE_TIMEOUT_MS))
       if (answer.status === 'gone') gone.push(device.id)
       if (answer.status === 'refused') console.error('Apple refused a notice', { device: device.id, code: answer.code, reason: answer.reason })
     } catch (err) {
@@ -89,7 +88,7 @@ async function phones(admin: Admin, payloads: Payloads): Promise<Devices> {
     }
   }
   return {
-    list: outbox.devices.map(device => ({ user_id: device.user_id, send: () => send(device) })),
+    list: outbox.map(phone => ({ user_id: phone.device.user_id, send: () => send(phone) })),
     forget: async () => {
       if (gone.length === 0) return
       const { error } = await admin.from('device_tokens').delete().in('id', gone)
