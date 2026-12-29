@@ -1,0 +1,296 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The real Supabase clients on a stand-in network, with a cookie of 甲 on every request.
+const { cookies, sendPush, notices } = vi.hoisted(() => ({ cookies: vi.fn(), sendPush: vi.fn(), notices: vi.fn() }))
+vi.mock('next/headers', () => ({ cookies, headers: async () => new Headers({ host: 'localhost:3000' }) }))
+vi.mock('next/server', () => ({ after: vi.fn() }))
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
+vi.mock('@/lib/push', () => ({ sendPushToUsers: sendPush, sendNotices: notices }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
+
+import * as write from '@/app/api/write/route'
+import * as photo from '@/app/avatars/[userId]/[version]/route'
+import * as trips from '@/app/api/app/trips/route'
+import * as ledger from '@/app/api/app/trips/[id]/route'
+import { buildSettlementView } from '@/lib/utils/settlement-view'
+
+const APP = 'capacitor://localhost'
+const TRIP = 'c0000000-0000-4000-8000-000000000001'
+const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+const tokenOf = (sub: string) => `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub, exp: Math.floor(Date.now() / 1000) + 3600, email: `${sub}@example.com` })}.c2ln`
+const A = tokenOf('user-a')
+const B = tokenOf('user-b')
+const people = new Map([[A, 'user-a'], [B, 'user-b']])
+
+type Call = { path: string; who: string | undefined; body: Record<string, unknown> }
+let calls: Call[] = []
+let auth: (who: string | undefined) => Response | Promise<Response>
+let tables: Record<string, unknown[]>
+let total: Record<string, number>
+let recorded: Map<unknown, string>
+
+const json = (value: unknown, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } })
+const toDatabase = () => calls.filter(c => c.path.startsWith('/rest/'))
+
+async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = new Request(input as string, init)
+  const { pathname, searchParams } = new URL(request.url)
+  const who = people.get(request.headers.get('authorization')?.replace('Bearer ', '') ?? '')
+  const raw = await request.text()
+  const body = raw ? JSON.parse(raw) : {}
+  calls.push({ path: pathname, who, body })
+  if (pathname === '/auth/v1/user') return auth(who)
+  const name = pathname.replace('/rest/v1/', '')
+  if (name === 'rpc/create_expense_once') {
+    const before = recorded.get(body.p_request_id)
+    recorded.set(body.p_request_id, JSON.stringify(body))
+    return json(before === undefined ? 'created' : before === JSON.stringify(body) ? 'already_done' : 'changed')
+  }
+  if (name === 'rpc/get_avatar_image') return json(who ? [{ mime: 'image/png', image: 'AAEC' }] : [])
+  if (name.startsWith('rpc/')) return json([])
+  if (name !== 'trips') return json([])
+  selects.push(searchParams.get('select') ?? '')
+  // Row security: only 乙 is in the ledger
+  const rows = who !== 'user-b' ? [] : tables.trips.map(trip => searchParams.has('id')
+    ? { ...trip as object, members: tables.members, member_count: [{ count: total.members ?? tables.members.length }], expenses: tables.expenses, expense_count: [{ count: total.expenses ?? tables.expenses.length }] }
+    : { ...trip as object, mine: [{ user_id: who }], members: [{ count: tables.members.length }] })
+  return json(rows, 200, { 'content-range': `${rows.length ? `0-${rows.length - 1}` : '*'}/${total.trips ?? rows.length}` })
+}
+let selects: string[] = []
+
+const person = (id: string) => ({ user_id: id, profiles: { id, display_name: id, created_at: '2026-01-01', offline_trip_id: null, deleted_at: null } })
+const spent = (id: string, by: string, amount: number, currency: string, shares: Record<string, number>, kind = 'expense') => ({
+  id, title: id, amount, currency, paid_by: by, created_by: by, paid_at: `2026-01-0${id.length}T00:00:00Z`, created_at: `2026-01-0${id.length}T00:00:00Z`, note: null, kind, version: 1, payer: null,
+  expense_splits: Object.entries(shares).map(([user_id, share]) => ({ expense_id: id, user_id, amount: share, approval_status: 'approved' })),
+})
+
+beforeEach(() => {
+  calls = []; selects = []; total = {}; recorded = new Map()
+  sendPush.mockReset(); notices.mockReset()
+  auth = who => who ? json({ id: who, aud: 'authenticated', email: `${who}@example.com` }) : json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT' }, 403)
+  tables = {
+    trips: [{ id: TRIP, name: '東京', type: 'travel', created_by: 'user-b', created_at: '2026-01-01', start_date: null, end_date: null, foreign_currency: 'JPY', exchange_rate: 0.2134 }],
+    members: ['user-b', 'user-c', 'user-d'].map(person),
+    // foreign, does not divide, and partly paid back
+    expenses: [
+      spent('x', 'user-b', 1000, 'JPY', { 'user-b': 334, 'user-c': 333, 'user-d': 333 }),
+      spent('xx', 'user-c', 100, 'TWD', { 'user-b': 33.34, 'user-c': 33.33, 'user-d': 33.33 }),
+      spent('xxx', 'user-d', 50, 'TWD', { 'user-b': 50 }, 'settlement'),
+    ],
+  }
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost:54321')
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon')
+  vi.stubGlobal('fetch', network)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const session = { access_token: A, refresh_token: 'r', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer', user: { id: 'user-a' } }
+  cookies.mockReset().mockResolvedValue({ getAll: () => [{ name: 'sb-localhost-auth-token', value: `base64-${encode(session)}` }], set: () => {} })
+})
+
+const expense = (userId: string) => ({ requestId: 'r1', userId, tripId: TRIP, title: '拉麵', amount: 10, currency: 'TWD', paidBy: userId, paidAt: '2026-01-01T00:00:00Z', splits: [{ user_id: 'user-c', amount: 10 }] })
+function post(name: string, args: unknown[], headers: Record<string, string>) {
+  const body = new FormData()
+  body.set('$name', name)
+  body.set('$args', JSON.stringify(args))
+  return write.POST(new Request('http://localhost:3000/api/write', { method: 'POST', body, headers: { 'x-write': '1', ...headers } }))
+}
+const get = (headers: Record<string, string>) => new Request('http://localhost:3000/x', { headers })
+const readTrips = (headers: Record<string, string>) => trips.GET(get(headers))
+const readLedger = (headers: Record<string, string>, id = TRIP) => ledger.GET(get(headers), { params: Promise.resolve({ id }) })
+const readPhoto = (headers: Record<string, string>) => photo.GET(get(headers), { params: Promise.resolve({ userId: TRIP, version: TRIP }) })
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` })
+const result = async (response: Response) => (await response.json()).result
+
+describe('a cookie of 甲 and a token of 乙', () => {
+  it('writes as 乙, asking Auth and the database with the same token, also after the answer', async () => {
+    expect(await result(await post('createExpense', [expense('user-b')], bearer(B)))).toEqual({ success: true })
+    await vi.waitFor(() => expect(sendPush).toHaveBeenCalled())
+    expect(toDatabase().map(c => c.path)).toEqual(['/rest/v1/rpc/create_expense_once', '/rest/v1/profiles'])
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
+    expect(cookies).not.toHaveBeenCalled()
+  })
+  it('refuses a form that 甲 filled in', async () => {
+    expect(await result(await post('createExpense', [expense('user-a')], bearer(B)))).toEqual({ error: expect.stringContaining('帳號換了') })
+    expect(toDatabase()).toEqual([])
+  })
+  it('reads as 乙', async () => {
+    expect((await result(await readTrips(bearer(B)))).me).toBe('user-b')
+    expect((await result(await readLedger(bearer(B)))).me).toBe('user-b')
+    expect((await readPhoto(bearer(B))).status).toBe(200)
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
+    expect(cookies).not.toHaveBeenCalled()
+  })
+  it('keeps two people apart who ask at the same time', async () => {
+    const [a, b] = await Promise.all([readTrips(bearer(A)), readTrips(bearer(B))])
+    expect([(await result(a)).me, (await result(b)).me]).toEqual(['user-a', 'user-b'])
+  })
+})
+
+describe('a good cookie and a token that does not count', () => {
+  const never = () => json({ code: 500, msg: 'x' }, 500)
+  const cases: [string, string, number, (typeof auth)?][] = [
+    ['unknown', `Bearer ${tokenOf('nobody')}`, 401],
+    ['expired', `Bearer ${B}`, 401, () => json({ code: 403, error_code: 'bad_jwt', msg: 'token is expired' }, 403)],
+    ['login ended', `Bearer ${B}`, 401, () => json({ code: 403, error_code: 'session_not_found', msg: 'x' }, 403)],
+    ['empty', '', 401], ['no token', 'Bearer', 401], ['not a token', 'Bearer x', 401],
+    ['another scheme', `Basic ${B}`, 401], ['two of them', `Bearer ${B}, Bearer ${B}`, 401],
+    ['Auth is broken', `Bearer ${B}`, 503, never],
+    ['Auth is busy', `Bearer ${B}`, 503, () => json({ code: 429, msg: 'x' }, 429)],
+    ['no connection to Auth', `Bearer ${B}`, 503, () => { throw new TypeError('fetch failed') }],
+    ['Auth answers nonsense', `Bearer ${B}`, 503, () => json({})],
+  ]
+  it.each(cases)('%s: refused everywhere, nothing is written, no cookie is read', async (_, authorization, status, answer) => {
+    if (answer) auth = answer
+    const access = status === 401 ? 'login' : 'unknown'
+    for (const reply of [await readTrips({ authorization }), await readLedger({ authorization }), await readPhoto({ authorization })]) {
+      expect(reply.status).toBe(status)
+      expect(await result(reply)).toEqual({ error: expect.any(String), access })
+    }
+    // A write answers 200 like the website: anything else would read as "may have been saved".
+    const edit = { ...expense('user-a'), version: 1, earlier: [], expenseId: 'e1' }
+    for (const [name, args] of [['createExpense', [expense('user-a')]], ['updateExpense', [edit]], ['deleteExpense', ['e1', TRIP, 1]], ['wasRecorded', ['r1']], ['signOut', []]] as const) {
+      const reply = await post(name, [...args], { authorization })
+      expect(reply.status).toBe(200)
+      expect(await result(reply)).toEqual({ error: expect.stringContaining('沒有存'), access })
+    }
+    expect(toDatabase()).toEqual([])
+    expect(cookies).not.toHaveBeenCalled()
+  })
+  it('Auth never answers: refused before the app stops waiting, and nothing is written later', async () => {
+    vi.useFakeTimers()
+    try {
+      let answerLate: (response: Response) => void = () => {}
+      auth = () => new Promise(resolve => { answerLate = resolve })
+      const reply = post('createExpense', [expense('user-b')], bearer(B))
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await result(await reply)).toMatchObject({ access: 'unknown' })
+      answerLate(json({ id: 'user-b' }))
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(toDatabase()).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+})
+
+describe('without a token', () => {
+  it('the website writes with its cookie as before, and gets no header for the app', async () => {
+    const reply = await post('createExpense', [expense('user-a')], { 'sec-fetch-site': 'same-origin', origin: 'http://localhost:3000' })
+    expect(Object.fromEntries(reply.headers)).toEqual({ 'cache-control': 'no-store', 'content-type': 'application/json' })
+    expect(await result(reply)).toEqual({ success: true })
+    expect(calls.every(c => c.who === 'user-a')).toBe(true)
+  })
+  it('the app gets nothing with a cookie alone', async () => {
+    expect((await post('createExpense', [expense('user-a')], { origin: APP, 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect((await readTrips({})).status).toBe(401)
+    expect((await readLedger({})).status).toBe(401)
+    expect(calls).toEqual([])
+  })
+})
+
+describe('which writes the app may ask for', () => {
+  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded']
+  const refused = ['createSettlement', 'confirmSettlement', 'rejectSettlement', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
+    'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'createTrip', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip',
+    'updateDisplayName', 'upsertPaymentAccount', 'deletePaymentAccount', 'deleteAccount', 'signOut', 'switchAvatar', 'uploadAvatar']
+  it('counts all 27', () => expect(open.length + refused.length).toBe(27))
+  it.each(refused)('%s: refused, and says so', async name => {
+    const reply = await post(name, [], bearer(B))
+    expect(reply.status).toBe(200)
+    expect(await result(reply)).toEqual({ error: expect.stringContaining('沒有變更') })
+    expect(toDatabase()).toEqual([])
+  })
+  it('wasRecorded, updateExpense and deleteExpense reach the database as 乙', async () => {
+    await post('wasRecorded', ['r1'], bearer(B))
+    await post('updateExpense', [{ ...expense('user-b'), version: 1, earlier: [], expenseId: 'e1' }], bearer(B))
+    await post('deleteExpense', ['e1', TRIP, 1], bearer(B))
+    expect(toDatabase().map(c => [c.path.split('/').at(-1), c.who])).toEqual([['write_request_recorded', 'user-b'], ['save_expense', 'user-b'], ['drop_expense', 'user-b']])
+  })
+  it('needs x-write as well, and an unknown name stays unknown', async () => {
+    expect((await post('createExpense', [expense('user-b')], { ...bearer(B), 'x-write': '' })).status).toBe(403)
+    expect((await post('constructor', [], bearer(B))).status).toBe(404)
+  })
+  it('the same expense sent again is one expense and one notice', async () => {
+    for (let i = 0; i < 2; i++) expect(await result(await post('createExpense', [expense('user-b')], bearer(B)))).toEqual({ success: true })
+    await vi.waitFor(() => expect(sendPush).toHaveBeenCalled())
+    expect(recorded.size).toBe(1)
+    expect(sendPush).toHaveBeenCalledTimes(1)
+  })
+  it('a request that cannot be read is no failure anybody may rely on', async () => {
+    const reply = await write.POST(new Request('http://localhost:3000/api/write', { method: 'POST', body: 'x', headers: { 'x-write': '1', origin: APP, ...bearer(B) } }))
+    expect([reply.status, reply.headers.get('access-control-allow-origin')]).toEqual([500, APP])
+    expect(await result(reply)).toMatchObject({ unsure: true })
+  })
+})
+
+describe('other origins', () => {
+  const routes = [['write', write.OPTIONS, 'POST', 'authorization, x-write'], ['trips', trips.OPTIONS, 'GET', 'authorization'], ['ledger', ledger.OPTIONS, 'GET', 'authorization'], ['photo', photo.OPTIONS, 'GET', 'authorization']] as const
+  const ask = (origin: string | null) => new Request('http://localhost:3000/x', { method: 'OPTIONS', headers: { ...(origin !== null && { origin }), 'access-control-request-method': 'POST', 'access-control-request-headers': 'x-other' } })
+  const allowed = (response: Response) => Object.fromEntries([...response.headers].filter(([name]) => name.startsWith('access-control')))
+
+  it.each(routes)('%s: the app may ask, for this method and these headers only', (_, options, method, headers) => {
+    expect(allowed(options(ask(APP)))).toEqual({ 'access-control-allow-origin': APP, 'access-control-allow-methods': method, 'access-control-allow-headers': headers })
+  })
+  const others = ['Capacitor://localhost', 'capacitor://LOCALHOST', 'capacitor://localhost/', 'capacitor://localhost:80', 'capacitor://localhost.evil.com', 'http://localhost', 'https://localhost', 'https://evil.com', 'null', '', null]
+  it.each(others)('%s: no header that allows anything', async origin => {
+    for (const [, options] of routes) expect(allowed(options(ask(origin)))).toEqual({})
+    const from: Record<string, string> = origin === null ? {} : { origin }
+    for (const reply of [await readTrips({ ...bearer(B), ...from }), await readLedger({ ...bearer(B), ...from }), await readPhoto({ ...bearer(B), ...from }), await post('wasRecorded', ['r1'], { ...bearer(B), ...from }), await readTrips({ ...bearer('x'), ...from })]) {
+      expect(allowed(reply)).toEqual({})
+    }
+  })
+  it('the app can read answers and refusals, without cookies', async () => {
+    const from = { origin: APP, 'sec-fetch-site': 'cross-site' }
+    for (const reply of [await readTrips({ ...bearer(B), ...from }), await readLedger({ ...bearer('x'), ...from }), await readPhoto({ ...bearer(B), ...from }), await post('signOut', [], { ...bearer(B), ...from })]) {
+      expect(allowed(reply)).toEqual({ 'access-control-allow-origin': APP })
+      expect(reply.headers.get('vary')).toContain('Origin')
+    }
+  })
+})
+
+describe('the ledger for the app', () => {
+  it('has the settlement of the website, worked out from the same records', async () => {
+    const got = await result(await readLedger(bearer(B)))
+    const view = buildSettlementView({ records: tables.expenses as never, memberIds: ['user-b', 'user-c', 'user-d'], meId: 'user-b', foreignCurrency: 'JPY', exchangeRate: 0.2134 })
+    expect(got.settlement.view).toEqual(view)
+    expect(view.breakdowns.some(b => b.receivedTWD > 0)).toBe(true)
+    expect(got.settlement.line.text).toBeTruthy()
+    expect(got.members.map((m: { id: string }) => m.id)).toEqual(['user-b', 'user-c', 'user-d'])
+    expect(got.expenses).toHaveLength(3)
+    expect(got.rateMissing).toBe(false)
+  })
+  it('asks for no bank account and no invite link', async () => {
+    await readTrips(bearer(B)); await readLedger(bearer(B))
+    expect(selects).toHaveLength(2)
+    expect(calls.map(c => c.path).join()).not.toMatch(/payment/)
+    expect(selects.join()).not.toMatch(/payment|account|bank|invite_token|\*/)
+  })
+  it('is not there for somebody who is not in it, nor for an address that is none', async () => {
+    expect((await readLedger(bearer(A))).status).toBe(404)
+    expect((await readLedger(bearer(B), 'x')).status).toBe(404)
+    tables.members = ['user-c', 'user-d'].map(person)
+    const left = await readLedger(bearer(B))
+    expect(left.status).toBe(404)
+    expect(await result(left)).toEqual({ error: expect.any(String) })
+  })
+  it('cannot be read: no ledger rather than an empty one', async () => {
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => new URL(input).pathname.endsWith('/trips') ? json({ code: 'XX000', message: 'x' }, 500) : network(input, init))
+    for (const reply of [await readLedger(bearer(B)), await readTrips(bearer(B))]) {
+      expect(reply.status).toBe(500)
+      expect(await result(reply)).toEqual({ error: expect.any(String) })
+    }
+  })
+  it.each(['members', 'expenses'])('%s cut short by the database: no ledger rather than a wrong one', async list => {
+    total[list] = 1001
+    expect((await readLedger(bearer(B))).status).toBe(500)
+  })
+  it('the list of ledgers cut short: no list', async () => {
+    total.trips = 1001
+    expect((await readTrips(bearer(B))).status).toBe(500)
+  })
+  it('an amount that cannot be read: no settlement, which is not 已結清', async () => {
+    (tables.expenses[0] as { amount: unknown }).amount = null
+    expect((await result(await readLedger(bearer(B)))).settlement).toBeNull()
+  })
+  it('foreign amounts without a rate are marked', async () => {
+    (tables.trips[0] as { exchange_rate: unknown }).exchange_rate = null
+    expect((await result(await readLedger(bearer(B)))).rateMissing).toBe(true)
+  })
+})

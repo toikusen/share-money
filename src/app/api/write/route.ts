@@ -11,6 +11,7 @@ import { deleteAccountAction, deletePaymentAccountAction, signOutAction, updateD
 import { createClient } from '@/lib/supabase/server'
 import { getCaller } from '@/lib/supabase/caller'
 import { NOT_ALLOWED } from '@/lib/utils/access'
+import { answerApp, appMayWrite, appReply, isFromApp, preflight } from '@/lib/app-api'
 import { createTripAction, deleteTripAction, updateExchangeRateAction, updateTripCurrencyAction, updateTripInfoAction } from '@/lib/actions/trips'
 
 /** Everything the pages may write. Each one checks for itself who is asking. */
@@ -74,17 +75,27 @@ async function explainDenied(result: unknown): Promise<unknown> {
  * One fixed address for every write (see lib/write.ts), instead of server
  * actions: those wait in line behind each other in the browser, cannot be given
  * up on, and change address with every deploy.
+ *
+ * The iPhone app sends its token instead of cookies and may do less, see lib/app-api.ts.
  */
 export async function POST(request: Request): Promise<Response> {
+  return isFromApp(request) ? answerApp(request, () => take(request, true)) : take(request, false)
+}
+
+export const OPTIONS = preflight('POST', 'authorization, x-write')
+
+async function take(request: Request, fromApp: boolean): Promise<Response> {
   // Another site cannot send this header without asking first, and gets no answer.
+  // The app is another site too; it proves itself with its token.
   const site = request.headers.get('sec-fetch-site')
-  if (request.headers.get('x-write') !== '1' || (site && site !== 'same-origin')) return new Response(null, { status: 403 })
+  if (request.headers.get('x-write') !== '1' || (!fromApp && site && site !== 'same-origin')) return new Response(null, { status: 403 })
 
   const body = await readUpTo(request, MAX_BYTES)
   if (!body) return new Response(null, { status: 413 })
   const form = await new Response(body, { headers: { 'content-type': request.headers.get('content-type') ?? '' } }).formData()
   const name = String(form.get('$name'))
   if (!Object.hasOwn(WRITES, name)) return new Response(null, { status: 404 })
+  if (fromApp && !appMayWrite(name as keyof Writes)) return appReply({ error: '這裡還不能做這件事，沒有變更。請到網站操作。' })
   const args: unknown[] = JSON.parse(String(form.get('$args')))
   if (form.has('$form')) args.push(form)
   const write = WRITES[name as keyof Writes] as (...args: unknown[]) => Promise<unknown>
