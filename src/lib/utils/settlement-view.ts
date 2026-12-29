@@ -20,8 +20,9 @@ export type LedgerRecord = {
  * One "A gives B" line. `pendingTWD` is recorded but not confirmed by B: it is
  * not deducted from `amountTWD`, only from what A is still asked to pay.
  * `amountTWD` 0 = a pending payment that matches no current transfer.
- * `remainingTWD` is what A will still be asked for once B confirms; with several
- * receivers that holds for A's total, one of them may differ by NT$1.
+ * `remainingTWD` is what A will still be asked for once B confirms, as if only
+ * A's repayments were waiting. With several receivers that holds for A's total,
+ * one of them may differ by NT$1; while others' repayments wait too, so may the total.
  * `overTWD`: how much more is pending than the transfer asks for, from NT$1.
  * All whole TWD, except a pending amount somebody typed with cents.
  */
@@ -170,7 +171,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
       overTWD: gap <= -1 ? Math.round(-gap) : 0,
     }
   }
-  /** What this payer is still asked for in all once their pending repayments are confirmed. */
+  /** What this payer is still asked for in all once their own pending repayments are confirmed; those of others are left out. */
   const owedAfter = (userId: string) => {
     const after = new Map(repaid)
     for (const p of pending.values()) {
