@@ -19,10 +19,10 @@ const base: MergePreview = {
   }],
   nets: [{ user_id: 'me', currency: 'TWD', before: 200, after: 150 }, { user_id: 'dad', currency: 'TWD', before: -100, after: 0 }, { user_id: 'wang', currency: 'TWD', before: -100, after: -150 }],
 }
-const view = (patch: Partial<MergePreview> = {}) => text(
+const view = (patch: Partial<MergePreview> = {}, currentUserId = 'me') => text(
   <MergeReview preview={{ ...base, ...patch }} state={{ picked: {}, loading: false }} offline={{ id: 'dad', name: '爸爸' }}
     target={{ id: 'wang', name: '王大明', boundTo: null }} members={[['me', '林小華'], ['dad', '爸爸'], ['wang', '王大明'], ['mei', '張小美']].map(([id, name]) => ({ id, name }))}
-    currentUserId="me" exchangeRate={null} disabled={false} onChoose={() => {}} />)
+    currentUserId={currentUserId} exchangeRate={null} disabled={false} onChoose={() => {}} />)
 
 describe('MergeReview', () => {
   it('answers who, which records and whose money, in that order', () => {
@@ -45,12 +45,61 @@ describe('MergeReview', () => {
     expect(t).not.toContain('已離開')
   })
   it('names each repayment that counts as confirmed by the account from then on', () => {
-    const repay = { expense_id: 's1', amount: 1000, currency: 'TWD' as const, from_user: 'me', to_user: 'dad', becomes_self: false, becomes_locked: true }
+    const repay = { expense_id: 's1', amount: 1000, currency: 'TWD' as const, from_user: 'me', to_user: 'dad', status: 'approved' as const, becomes_self: false, becomes_locked: true }
     const t = view({ settlements: [repay, { ...repay, expense_id: 's2', amount: 7, becomes_locked: false }] })
     expect(t).toContain('有關的1筆還款，合併後會算成王大明的，直接當作已確認')
     expect(t).toContain('你還給王大明NT$1,000')
     expect(t).not.toContain('NT$7')
     expect(view()).not.toContain('還款')
+  })
+  describe('a repayment between the two people who become one', () => {
+    const self = (patch: Partial<MergePreview['settlements'][number]> = {}) => ({
+      expense_id: 's1', amount: 500, currency: 'TWD' as const, from_user: 'dad', to_user: 'wang',
+      status: 'approved' as const, becomes_self: true, becomes_locked: true, ...patch,
+    })
+    const cancels = '合併後會變成自己還自己，互相抵銷，不影響任何人的欠款'
+
+    it('says who paid whom when the 臨時成員 paid me', () => {
+      const t = view({ settlements: [self()] }, 'wang')
+      expect(t).toContain(`你和「爸爸」之間的1筆還款，${cancels}`)
+      expect(t).toContain('爸爸還給你NT$500')
+      expect(t).not.toContain('你還給你')
+      expect(t).not.toContain('合併後會算成')
+    })
+    it('says who paid whom when I paid the 臨時成員', () => {
+      const t = view({ settlements: [self({ from_user: 'wang', to_user: 'dad' })] }, 'wang')
+      expect(t).toContain('你還給爸爸NT$500')
+      expect(t).toContain(cancels)
+      expect(t).not.toContain('你還給你')
+    })
+    it('reads well when neither of them is me, next to a repayment with someone else', () => {
+      const t = view({ settlements: [self(), self({ expense_id: 's2', amount: 80, from_user: 'mei', to_user: 'dad', becomes_self: false })] })
+      expect(t).toContain(`王大明和「爸爸」之間的1筆還款，${cancels}`)
+      expect(t).toContain('爸爸還給王大明NT$500')
+      expect(t).not.toContain('王大明還給王大明')
+      expect(t).toContain('有關的1筆還款，合併後會算成王大明的')
+      expect(t).toContain('張小美還給王大明NT$80')
+    })
+    it('is not mentioned when there is none', () => {
+      const t = view({ settlements: [self({ from_user: 'mei', to_user: 'dad', becomes_self: false })] }, 'wang')
+      expect(t).toContain('張小美還給你NT$500')
+      expect(t).not.toMatch(/自己還自己|抵銷/)
+    })
+    it('never says an unconfirmed or refused one cancels out: it was not counted', () => {
+      const waiting = view({ settlements: [self({ status: 'pending', becomes_locked: false })] }, 'wang')
+      expect(waiting).toContain('你和「爸爸」之間有1筆還款還沒確認，本來就沒算進來')
+      expect(waiting).toContain('確不確認都不影響任何人的欠款')
+      expect(waiting).toContain('爸爸還給你NT$500')
+      const refused = view({ settlements: [self({ status: 'rejected', becomes_locked: false })] }, 'wang')
+      expect(refused).toContain('你和「爸爸」之間有1筆還款被拒絕過，本來就沒算進來')
+      expect(refused).toContain('爸爸還給你NT$500')
+      for (const t of [waiting, refused]) expect(t).not.toMatch(/抵銷|不能再刪除/)
+    })
+    it('keeps each amount in its own currency', () => {
+      const t = view({ settlements: [self(), self({ expense_id: 's2', amount: 1200, currency: 'JPY', from_user: 'wang', to_user: 'dad' }), self({ expense_id: 's3', amount: 12.5, currency: 'USD' })] }, 'wang')
+      expect(t).toContain('之間的3筆還款')
+      expect(t).toMatch(/爸爸還給你NT\$500.*你還給爸爸¥1,200.*爸爸還給你\$12\.50/)
+    })
   })
   it('warns about someone who was settled', () => {
     expect(view({ nets: [{ user_id: 'mei', currency: 'TWD', before: 0, after: -50 }] })).toContain('張小美原本已經結清，合併後會再出現差額')

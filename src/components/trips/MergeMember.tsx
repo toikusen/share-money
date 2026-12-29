@@ -8,7 +8,7 @@ import { useShowDone } from '@/lib/use-write'
 import { isTrouble, write, type Trouble } from '@/lib/write'
 import type { MergeError } from '@/lib/utils/member-merge'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
-import { balanceText, choiceText, mergeError, moneyText, summarizeNets, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview } from '@/lib/utils/member-merge'
+import { balanceText, choiceText, mergeError, moneyText, selfRepaymentText, summarizeNets, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview } from '@/lib/utils/member-merge'
 import { createMergeSession, type MergeSession, type MergeState } from '@/lib/utils/merge-session'
 import { refreshInPlace } from '@/lib/utils/refresh'
 import { MemberSheet, MoneyText, primaryClass, quietClass, SheetAlert } from './MemberSheet'
@@ -194,7 +194,10 @@ export function MergeReview({ preview, state, offline, target, members, currentU
   // an account whose records were all kept under the placeholder.
   const reopenedOthers = changes.filter(c => c.reopened && c.userId !== target.id)
   const reopenedTarget = changes.some(c => c.reopened && c.userId === target.id)
-  const locked = preview.settlements.filter(s => s.becomes_locked)
+  const locked = preview.settlements.filter(s => s.becomes_locked && !s.becomes_self)
+  const between = (['approved', 'pending', 'rejected'] as const)
+    .map(status => ({ status, rows: preview.settlements.filter(s => s.becomes_self && s.status === status) }))
+    .filter(group => group.rows.length > 0)
   const afterName = (id: string) => nameOf(id === offline.id ? target.id : id)
 
   return (
@@ -259,6 +262,16 @@ export function MergeReview({ preview, state, offline, target, members, currentU
             </ul>
           </div>
         )}
+        {between.map(({ status, rows }) => (
+          <div key={status} className="mt-2 text-ink-2 text-pretty wrap-anywhere">
+            <p>{selfRepaymentText(status, rows.length, nameOf(target.id), offline.name)}</p>
+            <ul className="mt-1 list-disc pl-6">
+              {rows.map(s => (
+                <li key={s.expense_id}><MoneyText>{`${nameOf(s.from_user)}還給${nameOf(s.to_user)} ${moneyText(s.amount, s.currency)}`}</MoneyText></li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </section>
     </>
   )
