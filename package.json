@@ -11,7 +11,7 @@
     "preview": "opennextjs-cloudflare build && wrangler dev",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:browser": "node tests/browser/app-update.mjs && node tests/browser/trip-managers.mjs && SKIP_BUILD=1 node tests/browser/settlement-refresh.mjs && SKIP_BUILD=1 node tests/browser/ledger-ui.mjs && SKIP_BUILD=1 node tests/browser/lost-replies.mjs && node tests/browser/notices.mjs",
+    "test:browser": "node tests/browser/app-update.mjs && node tests/browser/trip-managers.mjs && SKIP_BUILD=1 node tests/browser/settlement-refresh.mjs && SKIP_BUILD=1 node tests/browser/ledger-ui.mjs && SKIP_BUILD=1 node tests/browser/lost-replies.mjs && SKIP_BUILD=1 node tests/browser/app-login.mjs && node tests/browser/notices.mjs",
     "postinstall": "node scripts/patch-next-react.mjs"
   },
   "dependencies": {

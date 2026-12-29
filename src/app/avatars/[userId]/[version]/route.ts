@@ -1,3 +1,4 @@
+import { answerApp, isFromApp, preflight } from '@/lib/app-api'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -12,7 +13,13 @@ const noImage = (status: 404 | 503) =>
  * get the same 404. The browser keeps a copy but asks here every time, and only
  * hears "unchanged" (304) after the same check.
  */
-export async function GET(request: Request, { params }: { params: Promise<{ userId: string; version: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ userId: string; version: string }> }) {
+  return isFromApp(request) ? answerApp(request, () => photoFor(request, context)) : photoFor(request, context)
+}
+
+export const OPTIONS = preflight('GET', 'authorization')
+
+async function photoFor(request: Request, { params }: { params: Promise<{ userId: string; version: string }> }) {
   const { userId, version } = await params
   if (!UUID.test(userId) || !UUID.test(version) || !(await getAuthUser())) return noImage(404)
 

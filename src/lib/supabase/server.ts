@@ -2,8 +2,12 @@
 import { cache } from 'react'
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
+import { appCaller } from './app-caller'
 
 export const createClient = cache(async () => {
+  const app = appCaller()
+  if (app) return app.supabase
+
   const cookieStore = await cookies()
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -33,6 +37,9 @@ export const createClient = cache(async () => {
  * Only id/email are consumed by callers (verified 2026-07-10).
  */
 export const getAuthUser = cache(async () => {
+  const app = appCaller()
+  if (app) return { id: app.user.id, email: app.user.email }
+
   const supabase = await createClient()
   const { data, error } = await supabase.auth.getClaims()
   if (error || !data?.claims) return null
