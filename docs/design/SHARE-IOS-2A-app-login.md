@@ -5,7 +5,7 @@ The app has no cookies of this site. It sends `Authorization: Bearer <Supabase a
 ## How it works
 
 - **One caller per request.** `answerApp` (`lib/app-api.ts`) asks Auth whose token it is (`getUser(token)`), then runs the answer with that caller in an `AsyncLocalStorage` (`lib/supabase/app-caller.ts`). `createClient()` and `getAuthUser()` return it, so the actions stay as they are. The client carries the same token to the database and has no cookie storage: who is asking and what they may do cannot be two people.
-- **Any `Authorization` header counts, even an empty one.** Cookies are then never read, also when the token is refused.
+- **Any `Authorization` header counts, and so does the origin of the app.** Cookies are then never read, also when the token is refused or missing. The origin is needed because the Workers runtime drops an empty `Authorization` header (seen in `wrangler dev`); from any other origin such a request is an ordinary one of the website.
 - **Only four addresses do this**: `/api/write`, `/api/app/trips`, `/api/app/trips/[id]` and `/avatars/…`. Pages and server actions ignore the header as before.
 - **Writes are closed unless listed** (`APP_WRITES`). A new write does not compile until somebody decides. Open: `createExpense`, `updateExpense`, `deleteExpense`, `wasRecorded`.
 - **Other origins.** Only exactly `capacitor://localhost` gets `Access-Control-Allow-Origin`; no wildcard, no credentials. The `sec-fetch-site` check still holds for cookies.

@@ -43,8 +43,12 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never' | 'later'> = {
 }
 export const appMayWrite = (name: keyof Writes): boolean => APP_WRITES[name] === 'open'
 
-/** Any Authorization header, however odd: such a request is never answered by its cookies. */
-export const isFromApp = (request: Request): boolean => request.headers.has('authorization')
+/**
+ * Any Authorization header, however odd, or a page of the app: such a request is
+ * never answered by its cookies. The origin counts as well because the Workers
+ * runtime drops an empty Authorization header before it gets here.
+ */
+export const isFromApp = (request: Request): boolean => request.headers.has('authorization') || fromAppOrigin(request)
 
 const isRead = (request: Request) => request.method === 'GET' || request.method === 'HEAD'
 const TRY_LATER = '現在連不上，請稍後再試。'

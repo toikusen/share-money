@@ -80,17 +80,18 @@ const TESTS = {
     }))
   },
   async 'cookie of 甲, bad token: refused, nothing written'() {
-    for (const authorization of ['Bearer x', `Bearer ${tokenOf('nobody')}`, 'Basic x', '']) {
-      const reply = await result(await record('user-a', { ...asA, authorization }))
-      check(reply.access === 'login' && !reply.success, `"${authorization.slice(0, 9)}" got ${JSON.stringify(reply)}`)
-      check((await read('/api/app/trips', { ...asA, authorization })).status === 401, 'reading')
+    // Workers drop an empty header, so there only the origin tells that it is the app.
+    for (const headers of [{ authorization: 'Bearer x' }, bearer(tokenOf('nobody')), { authorization: 'Basic x' }, { authorization: '', origin: APP }, { origin: APP }]) {
+      const reply = await result(await record('user-a', { ...asA, ...headers }))
+      check(reply.access === 'login' && !reply.success, `${JSON.stringify(headers).slice(0, 40)} got ${JSON.stringify(reply)}`)
+      check((await read('/api/app/trips', { ...asA, ...headers })).status === 401, 'reading')
     }
     check(writes.length === 0, 'something was written')
   },
   async 'the website: cookie only, as before'() {
     check((await result(await record('user-a', { ...asA, 'sec-fetch-site': 'same-origin' }))).success, 'the write is accepted')
     check(writes.join() === 'user-a', `written as ${writes}`)
-    check((await record('user-a', { ...asA, 'sec-fetch-site': 'cross-site', origin: APP })).status === 403, 'another site is refused')
+    check((await record('user-a', { ...asA, 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' })).status === 403, 'another site is refused')
     check((await read('/api/app/trips', asA)).status === 401, 'the addresses of the app take no cookie')
   },
   async 'only the app may ask from another origin'() {

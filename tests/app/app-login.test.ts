@@ -178,9 +178,13 @@ describe('without a token', () => {
     expect(calls.every(c => c.who === 'user-a')).toBe(true)
   })
   it('the app gets nothing with a cookie alone', async () => {
-    expect((await post('createExpense', [expense('user-a')], { origin: APP, 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    // An empty Authorization header arrives as none on Workers.
+    for (const site of ['same-site', 'cross-site']) expect(await result(await post('createExpense', [expense('user-a')], { origin: APP, 'sec-fetch-site': site }))).toMatchObject({ access: 'login' })
+    expect((await readPhoto({ origin: APP })).status).toBe(401)
+    expect((await post('createExpense', [expense('user-a')], { origin: 'https://evil.com', 'sec-fetch-site': 'cross-site' })).status).toBe(403)
     expect((await readTrips({})).status).toBe(401)
     expect((await readLedger({})).status).toBe(401)
+    expect(cookies).not.toHaveBeenCalled()
     expect(calls).toEqual([])
   })
 })
