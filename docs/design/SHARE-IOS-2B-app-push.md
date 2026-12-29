@@ -2,7 +2,7 @@
 
 Off until `APNS_TEAM_ID`, `APNS_TOPIC` and at least one key are set: `APNS_SANDBOX_KEY_ID` with `APNS_SANDBOX_PRIVATE_KEY` (an app installed from Xcode), `APNS_PRODUCTION_KEY_ID` with `APNS_PRODUCTION_PRIVATE_KEY` (TestFlight, the store). Apple gives out keys for one environment only; each works without the other. Without them no app device is looked up and the website's notifications are exactly what they were.
 
-**Not known yet:** whether a deployed Worker reaches Apple. APNs only speaks HTTP/2; `wrangler dev` only HTTP/1.1. Tried once from there on 2026-12-29: "Network connection lost", no answer (cloudflare/workerd#4841). It was decided to build the rest meanwhile. Everything about the request to Apple is in `lib/apns-request.ts`, so that another way of sending replaces one function.
+**Reaching Apple:** a deployed Worker does. Tried once on 2026-12-29 with a throwaway Worker, without a key and with a made-up phone: Apple's sandbox answered 403 `MissingProviderToken`. `wrangler dev` does not ("Network connection lost"): APNs only speaks HTTP/2, and it only HTTP/1.1 (cloudflare/workerd#4841). Still to be verified: a real key, a real phone, Apple's production host. Everything about the request to Apple is in `lib/apns-request.ts`, so that another way of sending replaces one function.
 
 ## How it works
 
