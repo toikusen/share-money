@@ -1,4 +1,4 @@
-import { appUpdate, type VersionCheck } from '@/lib/app-update'
+import { appUpdate, pageAnswers, type VersionCheck } from '@/lib/app-update'
 
 /** After these the page waits for the user, the connection or the next return. */
 const RETRY_AFTER_MS = [2_000, 5_000, 15_000, 30_000, 60_000]
@@ -21,7 +21,7 @@ type Timer = ReturnType<typeof setTimeout>
  * it is retried, and after a few seconds the page says it may be out of date.
  * It stays owed when the answer then is a new version.
  */
-export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswers: () => Promise<boolean> = async () => true) {
+export function createPageRefresh(check: () => Promise<VersionCheck>, answers: () => Promise<boolean> = async () => true) {
   const listeners = new Set<() => void>()
   /** Any number of requests is paid with one refresh. */
   let owed: (() => void) | null = null
@@ -59,7 +59,7 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
       sayTimer = setTimeout(() => { sayTimer = null; setState('stale') }, SAY_SO_AFTER_MS)
     }
     let result = await check()
-    if (result === 'same' && careful && !(await pageAnswers())) result = 'unknown'
+    if (result === 'same' && careful && !(await answers())) result = 'unknown'
     if (!owed) return result // paid by another check meanwhile
     if (result === 'unknown') {
       missed = true
@@ -141,20 +141,6 @@ export function createPageRefresh(check: () => Promise<VersionCheck>, pageAnswer
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-  }
-}
-
-/**
- * /version can answer while the page cannot (the database is down, say), and an
- * answer that is no page data makes router.refresh() load the whole page.
- */
-async function pageAnswers(): Promise<boolean> {
-  try {
-    const response = await fetch(window.location.pathname + window.location.search, { headers: { RSC: '1' }, cache: 'no-store', signal: AbortSignal.timeout(8_000) })
-    void response.body?.cancel()
-    return response.ok && (response.headers.get('content-type') ?? '').startsWith('text/x-component')
-  } catch {
-    return false
   }
 }
 

@@ -1,0 +1,19 @@
+{
+  "name": "share-money-ios",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The iPhone app. React, Tailwind, TypeScript and Playwright come from the folder above: run npm ci there first.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:trial": "vite build --mode trial",
+    "build:release": "vite build --mode release",
+    "test:browser": "node test/browser.mjs",
+    "trial": "node trial/server.mjs"
+  },
+  "devDependencies": {
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1",
+    "vite": "8.4.6"
+  }
+}

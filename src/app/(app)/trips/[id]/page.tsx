@@ -3,8 +3,7 @@ import { notFound } from 'next/navigation'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { loadTripPhotos } from '@/lib/avatars'
-import { Amount } from '@/components/Amount'
-import { MemberAvatar } from '@/components/MemberAvatar'
+import { SettlementLineText } from '@/components/balance/SettlementLineText'
 import { RateWarning } from '@/components/balance/RateWarning'
 import { TripMembers } from '@/components/trips/TripMembers'
 import { fetchForeignRates } from '@/lib/actions/trips'
@@ -12,7 +11,7 @@ import type { Versions } from '@/lib/utils/setting'
 import type { ForeignCurrency } from '@/types/database'
 import { TripSettings } from '@/components/trips/TripSettings'
 import { getRequestSiteUrl } from '@/lib/site-url'
-import { CURRENCIES, formatTWD, isRate } from '@/lib/utils/currency'
+import { CURRENCIES, isRate } from '@/lib/utils/currency'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
@@ -121,7 +120,6 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     trip.foreign_currency && isRate(trip.exchange_rate) ? `1 ${CURRENCIES[trip.foreign_currency as ForeignCurrency].label} = NT$${trip.exchange_rate}` : '',
   ].filter(Boolean)
   const line = settlement?.line
-  const toneClass = { owe: 'text-owe', gain: 'text-gain', wait: 'text-ink-2', settled: 'text-ink-2' }
 
   return (
     <main className="mx-auto max-w-lg px-[20px] pt-1.5 pb-[calc(var(--dock-height,0px)+1rem)] text-ink">
@@ -167,21 +165,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
         className="@container mt-2.5 block rounded-xl bg-accent/10 text-ink no-underline! transition-colors hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-accent"
       >
         <span className="flex min-h-14 items-center gap-2 px-[12px] py-2">
-          {line && <MemberAvatar {...faceOf(line.person ?? user!.id)} className="text-base @max-[14rem]:hidden" />}
-          <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <span className="min-w-0 wrap-anywhere text-[1.0625rem] font-semibold">{line?.text ?? '結算金額算不出來，請稍後再試'}</span>
-              {line?.amountTWD != null && (
-                <Amount rem={1.25} share={76} className={`ml-auto font-bold! ${toneClass[line.tone]}`}>{formatTWD(line.amountTWD)}</Amount>
-              )}
-            </span>
-            {line?.notes.map(note => (
-              <span key={note.text} className="flex flex-wrap items-baseline justify-between gap-x-3 text-[.9375rem] text-ink-2">
-                <span className="min-w-0 wrap-anywhere">{note.text}</span>
-                {note.amountTWD !== null && <Amount rem={.9375} share={76} className="ml-auto">{formatTWD(note.amountTWD)}</Amount>}
-              </span>
-            ))}
-          </span>
+          <SettlementLineText line={line} face={line && faceOf(line.person ?? user!.id)} />
           <span className="sr-only">，看結算</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 shrink-0 text-accent-deep">
             <path d="M9 18l6-6-6-6" />

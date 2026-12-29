@@ -1,0 +1,59 @@
+import { hostname } from 'node:os'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import type { UserConfig } from 'vite'
+import tailwind from '@tailwindcss/postcss'
+
+const here = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+
+/** The public addresses the website itself is deployed with. */
+function released() {
+  const toml = readFileSync(here('../wrangler.toml'), 'utf8')
+  const value = (name: string) => new RegExp(`^${name} = "([^"]+)"`, 'm').exec(toml)?.[1] ?? ''
+  return { site: value('NEXT_PUBLIC_SITE_URL'), auth: value('NEXT_PUBLIC_SUPABASE_URL'), key: value('NEXT_PUBLIC_SUPABASE_ANON_KEY') }
+}
+
+/** This Mac, as an iPhone on the same Wi-Fi finds it; see trial/server.mjs. */
+function onThisMac() {
+  const host = process.env.TRIAL_HOST ?? `${hostname().replace(/\.local$/, '')}.local`
+  return { site: `http://${host}:3377`, auth: `http://${host}:54377`, key: 'trial' }
+}
+
+const LOCAL = /^http:\/\/(localhost|[\w-]+\.local|10(\.\d+){3}|192\.168(\.\d+){2}):\d+$/
+
+export default function config({ mode }: { mode: string }): UserConfig {
+  if (mode !== 'trial' && mode !== 'release') throw new Error('Build with --mode trial or --mode release')
+  const trial = mode === 'trial'
+  const { site, auth, key } = trial ? onThisMac() : released()
+  // A trial must never reach real ledgers, and the released app nothing but them.
+  for (const address of [site, auth]) {
+    if (trial ? !LOCAL.test(address) : !address.startsWith('https://')) throw new Error(`Not an address for ${mode}: ${address}`)
+  }
+  if (!key) throw new Error('No public key')
+  const csp = `default-src 'self'; connect-src 'self' ${site} ${auth}; img-src 'self' blob: data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'`
+
+  return {
+    root: here('.'),
+    build: { outDir: here(`dist/${mode}`), emptyOutDir: true, target: 'safari16' },
+    define: {
+      __TRIAL__: String(trial),
+      __SITE__: JSON.stringify(site),
+      __AUTH__: JSON.stringify(auth),
+      __KEY__: JSON.stringify(key),
+    },
+    css: { postcss: { plugins: [tailwind({ base: here('.') }) as never] } },
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      alias: [
+        { find: 'next/link', replacement: here('src/stand-ins/next-link.tsx') },
+        { find: 'next/navigation', replacement: here('src/stand-ins/next-navigation.ts') },
+        { find: 'next/image', replacement: here('src/stand-ins/next-image.tsx') },
+        { find: '@/lib/app-update', replacement: here('src/stand-ins/app-update.ts') },
+        { find: '@/lib/site-fetch', replacement: here('src/stand-ins/site-fetch.ts') },
+        { find: /^@app\//, replacement: here('src/') },
+        { find: /^@\//, replacement: here('../src/') },
+      ],
+    },
+    plugins: [{ name: 'csp', transformIndexHtml: html => html.replace('<!--csp-->', `<meta http-equiv="Content-Security-Policy" content="${csp}" />`) }],
+  }
+}

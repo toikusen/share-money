@@ -1,0 +1,58 @@
+@import "../../src/app/globals.css";
+@source "./";
+@source "../../src/components";
+
+:root { color-scheme: light dark; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  font-family: -apple-system, system-ui, sans-serif;
+  min-height: 100dvh;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-x: none;
+}
+.wait { padding: 40vh 1rem 0; text-align: center; color: var(--color-ink-2); }
+
+/* iOS zooms into fields with smaller text and never back out */
+input:not([type="checkbox"]), select, textarea { font-size: 16px !important; }
+input[type="datetime-local"], select { -webkit-appearance: none; min-height: 2.75rem; text-align: left; }
+select { padding-inline: .75rem; }
+button, a { touch-action: manipulation; }
+
+/*
+ * What is a window over the page on the website is a page of its own here: its
+ * title and 取消 are in the native bar (Shell.tsx), the rest fills the screen.
+ */
+.fixed:has(> [role="dialog"]) { background: var(--color-surface); align-items: stretch; padding: 0; }
+.fixed > [role="dialog"] { max-width: none; max-height: none; height: 100%; border-radius: 0; background: var(--color-surface); padding: 1rem 20px max(1.25rem, env(safe-area-inset-bottom)); }
+.fixed > [role="dialog"]:not([data-own-title]) > :first-child { display: none; }
+/* The website's sheets are white with grey fields; on the grey page it is the other way round. */
+.fixed > [role="dialog"] .bg-fill { background-color: var(--card); }
+
+:root { --card: #fff; }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --card: #232428;
+    --color-surface: #131416;
+    --color-ink: #f1f1f3;
+    --color-ink-2: #b9bcc3;
+    --color-ink-3: #a5a8b0;
+    --color-ink-4: #989ba3;
+    --color-line: #2a2b30;
+    --color-edge: #383a40;
+    --color-fill: #2c2d32;
+    --color-accent: oklch(0.6 0.12 255);
+    --color-accent-deep: oklch(0.78 0.09 255);
+    --color-accent-soft: oklch(0.55 0.08 255);
+    --color-gain: oklch(0.76 0.13 155);
+    --color-owe: oklch(0.74 0.13 25);
+    --shadow-card: none;
+    --shadow-card-hover: none;
+  }
+  /* The buttons keep a darker blue than the links: white on it has to be readable. */
+  .bg-accent.text-white { background-color: oklch(0.5 0.12 255); }
+  .bg-white, .open\:bg-white:is([open]) { background-color: var(--card); }
+  .border-white { border-color: var(--card); }
+  .ring-offset-white { --tw-ring-offset-color: var(--card); }
+  .text-amber-800 { color: oklch(0.83 0.12 85); }
+}

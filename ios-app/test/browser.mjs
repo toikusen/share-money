@@ -1,0 +1,320 @@
+/**
+ * The trial app in WebKit, against the real thing on this Mac (trial/server.mjs):
+ * Postgres with all migrations and the website. Only the Swift half is a stand-in.
+ * Requests pass through here, so that answers can be late or lost.
+ *
+ *   npm run test:browser          # in ios-app
+ *   ONLY=<pattern> SHOTS=<existing folder> node test/browser.mjs
+ *
+ * Headless. Starts with new data every time; do not run it next to `npm run trial`.
+ */
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { webkit } from 'playwright-core'
+import { AUTH_PORT, PEOPLE, SITE_PORT, openSession, sql, start, stop } from '../trial/server.mjs'
+
+const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PAGE = 'http://localhost:3399'
+const { ONLY, SHOTS } = process.env
+const UNSURE = /不確定有沒有記到/
+const check = (condition, message) => { if (!condition) throw new Error(message) }
+const rows = title => sql(`SELECT count(*) FROM expenses WHERE title = :'title';`, { title }).then(Number)
+async function until(what, test, ms = 8_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await test()) return
+  throw new Error(`never: ${what}`)
+}
+
+if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'trial', '--logLevel', 'error'], { cwd: APP, env: { ...process.env, TRIAL_HOST: 'localhost' }, stdio: 'inherit' })
+
+// ---------- The Swift half ----------
+
+/** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
+function bridge() {
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle']
+  const then = {}
+  window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
+  window.fromSwift = (event, value) => then[event]?.(value)
+  window.Capacitor = {
+    PluginHeaders: [{ name: 'Shell', methods: [...methods.map(name => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] }],
+    nativePromise: (_, method, options) => window.toSwift(method, options ?? {}),
+    nativeCallback: (_, method, options, callback) => { if (method === 'addListener') then[options.eventName] = callback; return Promise.resolve('1') },
+  }
+}
+
+/** One iPhone. Its Keychain and storage outlive the app, as they do there. */
+async function iphone(browser, { scheme = 'light' } = {}) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
+  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, calls: [], onSite: null, errors: [] }
+  const swift = {
+    setBar: bar => { phone.bar = bar },
+    read: ({ key }) => ({ value: phone.keychain.get(key) }),
+    write: ({ key, value }) => { phone.keychain.set(key, value) },
+    erase: ({ key }) => { phone.keychain.delete(key) },
+    phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: false }),
+    noticePermission: () => ({ state: phone.permission }),
+    askForNotices: () => ({ state: (phone.permission = 'granted') }),
+    registerForNotices: () => { phone.registered = true; return { token: 'AB'.repeat(32) } },
+    unregisterForNotices: () => { phone.registered = false },
+  }
+  await context.exposeFunction('toSwift', (method, options) => { phone.calls.push(method); return swift[method](options) ?? {} })
+  await context.addInitScript(bridge)
+  await context.route(`${PAGE}/**`, route => {
+    const file = new URL(route.request().url()).pathname
+    return route.fulfill({ path: path.join(APP, 'dist/trial', file === '/' ? 'index.html' : file) })
+  })
+  // The page is not at capacitor://localhost here, so say that it is.
+  const cors = { 'access-control-allow-origin': PAGE, 'access-control-allow-headers': 'authorization, x-write, apikey, content-type' }
+  await context.route(url => [SITE_PORT, AUTH_PORT].includes(Number(url.port)), async route => {
+    const request = route.request(), url = new URL(request.url())
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    const send = async () => { const response = await route.fetch({ headers: { ...request.headers(), origin: 'capacitor://localhost' } }); return { response, headers: { ...response.headers(), ...cors } } }
+    try {
+      if (await phone.onSite?.({ route, request, url, send, cors })) return
+      await route.fulfill(await send())
+    } catch { /* the page is gone, or gave up */ }
+  })
+  phone.context = context
+  phone.open = async () => {
+    const page = phone.page = await context.newPage()
+    page.on('pageerror', error => phone.errors.push(error.message))
+    await page.goto(PAGE)
+    return page
+  }
+  /** iOS ends the app */
+  phone.kill = () => phone.page.close()
+  phone.shot = async name => { if (SHOTS) await phone.page.screenshot({ path: path.join(SHOTS, `${name}-${scheme}.png`) }) }
+  phone.swift = (event, value) => phone.page.evaluate(([e, v]) => window.fromSwift(e, v), [event, value])
+  phone.session = () => JSON.parse(phone.keychain.get('login')).id
+  await phone.open()
+  return phone
+}
+async function signIn(phone, who = PEOPLE.hua) {
+  await phone.page.getByLabel('信箱').fill(who.email)
+  await phone.page.getByLabel('密碼').fill(server.password)
+  await phone.page.getByRole('button', { name: '登入', exact: true }).click()
+}
+async function openLedger(phone, name) {
+  await phone.page.getByRole('link', { name }).click()
+  await phone.page.getByRole('heading', { name: '費用明細' }).waitFor()
+}
+async function fill(phone, title, amount = '100') {
+  await phone.page.getByRole('button', { name: '記一筆' }).click()
+  await phone.page.getByLabel('費用名稱').fill(title)
+  await phone.page.getByLabel('金額', { exact: true }).fill(amount)
+}
+const send = phone => phone.page.getByRole('button', { name: '新增費用' }).click()
+const listed = (phone, title) => phone.page.getByRole('button', { name: new RegExp(title) }).first().waitFor({ timeout: 8_000 })
+const isWrite = (request, name) => request.method() === 'POST' && (request.postData() ?? '').includes(name)
+
+// ---------- Tests ----------
+
+const TESTS = {
+  async 'the same amounts as on the website: foreign, not divisible, repaid'(browser) {
+    const words = text => text.replace(/\s+/g, '')
+    await Promise.all(Object.values(PEOPLE).map(async who => {
+      const phone = await iphone(browser)
+      await signIn(phone, who)
+      const web = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'zh-TW', timezoneId: 'Asia/Taipei' })
+      const login = await openSession(who.id, { secret: server.secret, seconds: 3600 })
+      await web.addCookies([{ name: 'sb-localhost-auth-token', value: `base64-${Buffer.from(JSON.stringify(login)).toString('base64url')}`, url: server.site }])
+      const site = await web.newPage()
+      for (const name of ['京都五天', '室友日常', '週五聚餐']) {
+        await openLedger(phone, name)
+        const id = phone.page.url().split('/').at(-1), summary = phone.page.locator('[data-settlement]')
+        const inApp = words(await summary.locator('> button').innerText())
+        await site.goto(`${server.site}/trips/${id}`)
+        check(inApp === words(await site.locator(`a[href="/trips/${id}/balance"]`).innerText()), `${who.name} ${name}: the line says ${inApp}`)
+        await site.goto(`${server.site}/trips/${id}/balance`)
+        await summary.locator('> button').click()
+        const amounts = locator => locator.evaluate(box => { box.querySelectorAll('details').forEach(d => { d.open = true }); return box.innerText.match(/NT\$\s*-?[\d,.]+|[¥￥]\s*[\d,.]+/g).map(a => a.replace(/\s/g, '')) })
+        const [mine, theirs] = [await amounts(summary.locator('xpath=./div')), await amounts(site.locator('main'))]
+        check(mine.length > 5 && mine.join() === theirs.join(), `${who.name} ${name}:\n  app     ${mine}\n  website ${theirs}`)
+        if (who === PEOPLE.hua && name === '京都五天') await phone.shot('ledger-settlement')
+        check(await summary.getByText('NT$', { exact: true }).evaluateAll(all => all.every(e => e.getBoundingClientRect().width > 0)), 'an amount without NT$')
+        await phone.swift('left', {})
+        await phone.page.getByText('登出').waitFor()
+      }
+    }))
+  },
+  async 'recorded once, and on the page at once'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), title = `章魚燒${scheme}`
+      await signIn(phone)
+      await phone.page.getByText('京都五天').waitFor()
+      check(phone.bar.title === '我的帳本' && !phone.bar.swipe, JSON.stringify(phone.bar))
+      await phone.shot('trips')
+      await openLedger(phone, '京都五天')
+      await until('the bar of the ledger', () => phone.bar.title === '京都五天' && phone.bar.swipe && phone.bar.left)
+      await phone.shot('ledger')
+      await fill(phone, title, '1000')
+      await until('the bar of the form', () => phone.bar.title === '記一筆' && phone.bar.left === '取消' && !phone.bar.swipe)
+      await phone.shot('form')
+      await send(phone)
+      await listed(phone, title)
+      await phone.page.getByRole('dialog').waitFor({ state: 'detached', timeout: 2_000 })
+      check(await rows(title) === 1, 'rows')
+      await phone.shot('saved')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  async 'no answer, the app is ended, sent again: one expense'(browser) {
+    await Promise.all(['light', 'dark'].map(async scheme => {
+      const phone = await iphone(browser, { scheme }), title = `逾時${scheme}`
+      await signIn(phone)
+      await openLedger(phone, '室友日常')
+      phone.onSite = async ({ request, send }) => { if (!isWrite(request, 'createExpense')) return false; await send(); return true }
+      await fill(phone, title)
+      await send(phone)
+      await phone.page.getByText(UNSURE).waitFor({ timeout: 25_000 })
+      await phone.shot('timeout')
+      check(await rows(title) === 1, 'it had arrived')
+      await phone.kill()
+      phone.onSite = async ({ request, route }) => { if (!isWrite(request, 'wasRecorded')) return false; await route.abort(); return true }
+      await phone.open()
+      await openLedger(phone, '室友日常')
+      await phone.page.getByRole('button', { name: '記一筆' }).click()
+      check(await phone.page.getByLabel('費用名稱').inputValue() === title, 'what was sent is back')
+      await phone.page.getByText(UNSURE).waitFor()
+      await send(phone)
+      await listed(phone, title)
+      check(await rows(title) === 1, `${await rows(title)} rows`)
+    }))
+  },
+  async 'saved, but the page cannot be loaded: says so and catches up'(browser) {
+    const phone = await iphone(browser), title = '沒更新'
+    await signIn(phone)
+    await openLedger(phone, '室友日常')
+    let down = false
+    phone.onSite = async ({ request, route, url, cors }) => {
+      if (isWrite(request, 'createExpense')) down = true
+      if (!down || !url.pathname.startsWith('/api/app/')) return false
+      await route.fulfill({ status: 503, headers: cors, json: { result: { error: 'x', access: 'unknown' } } })
+      return true
+    }
+    await fill(phone, title)
+    await send(phone)
+    await phone.page.getByText('已經記到了，但畫面還沒更新').first().waitFor()
+    await phone.shot('saved-not-shown')
+    phone.onSite = null
+    await phone.page.getByRole('button', { name: '再試一次' }).first().click()
+    await listed(phone, title)
+    check(await phone.page.getByText('畫面還沒更新').count() === 0, 'the note stays')
+    check(await rows(title) === 1, 'rows')
+  },
+  async 'data from before saving never replaces what was saved'(browser) {
+    const phone = await iphone(browser), title = '晚到的'
+    await signIn(phone)
+    await openLedger(phone, '室友日常')
+    let old = null
+    phone.onSite = async ({ url, send, route }) => {
+      if (old || !url.pathname.startsWith('/api/app/trips/')) return false
+      const answer = await send()
+      old = () => route.fulfill(answer)
+      return true
+    }
+    await phone.page.evaluate(() => { const real = Date.now; Date.now = () => real() + 60_000; window.dispatchEvent(new Event('focus')) })
+    await until('the old request', () => old)
+    await fill(phone, title)
+    await send(phone)
+    await until('it is saved', () => rows(title).then(n => n === 1))
+    await old()
+    await listed(phone, title)
+    await new Promise(done => setTimeout(done, 700))
+    await listed(phone, title)
+  },
+  async 'the login ends while typing: signed out of notices, nothing lost, one expense'(browser) {
+    await Promise.all(['light', 'dark'].map(async scheme => {
+      const phone = await iphone(browser, { scheme }), title = `登入失效${scheme}`
+      phone.permission = 'granted'
+      await signIn(phone)
+      await phone.page.getByText('通知已開啟').waitFor()
+      check(phone.registered, 'registered with iOS')
+      await openLedger(phone, '室友日常')
+      await fill(phone, title)
+      await sql(`DELETE FROM auth.sessions WHERE id = :'id';`, { id: phone.session() })
+      await send(phone)
+      await phone.page.getByText('登入已經失效', { exact: true }).waitFor()
+      await until('unregistered', () => !phone.registered)
+      check(await rows(title) === 0, 'nothing was saved')
+      await phone.shot('expired')
+      await signIn(phone)
+      await phone.page.getByText('登入已經失效', { exact: true }).waitFor({ state: 'detached' })
+      check(await phone.page.getByLabel('費用名稱').inputValue() === title, 'what was typed is gone')
+      await until('registered again', () => phone.registered)
+      await send(phone)
+      await listed(phone, title)
+      check(await rows(title) === 1, 'rows')
+    }))
+  },
+  async 'a token that runs out is renewed without a word'(browser) {
+    const phone = await iphone(browser)
+    await signIn(phone)
+    await openLedger(phone, '週五聚餐')
+    const login = JSON.parse(phone.keychain.get('login'))
+    phone.keychain.set('login', JSON.stringify({ ...login, expiresAt: 0 }))
+    await phone.kill()
+    await phone.open()
+    await phone.page.getByText('京都五天').waitFor()
+    const next = JSON.parse(phone.keychain.get('login'))
+    check(next.refresh !== login.refresh && next.expiresAt > Date.now() && next.id === login.id, 'renewed, the same login')
+  },
+  async 'somebody else on the same phone sees nothing of the one before'(browser) {
+    const phone = await iphone(browser)
+    await signIn(phone)
+    await openLedger(phone, '京都五天')
+    await phone.swift('left', {})
+    phone.onSite = async ({ url, route }) => { if (url.pathname !== '/auth/v1/logout') return false; await route.abort(); return true }
+    const first = phone.session()
+    await phone.page.getByRole('button', { name: '登出' }).click()
+    await phone.page.getByLabel('信箱').waitFor()
+    check(!phone.registered && !phone.keychain.has('login') && phone.keychain.has('leaving'), 'signed out here, still to be told')
+    phone.onSite = null
+    await signIn(phone, PEOPLE.mei)
+    await phone.page.getByText('京都五天').waitFor()
+    check(await sql(`SELECT count(*) FROM auth.sessions WHERE id = :'first';`, { first }) === '0', 'the login before has ended')
+    await openLedger(phone, '京都五天')
+    check((await phone.page.locator('[data-settlement] > button').innerText()).includes('要給你'), 'seen as 張小美')
+  },
+  async 'repayments cannot be removed here'(browser) {
+    const phone = await iphone(browser)
+    await signIn(phone, PEOPLE.mei)
+    await openLedger(phone, '室友日常')
+    await phone.page.getByRole('button', { name: /你還給林小華/ }).click()
+    await phone.page.getByText('收款人').waitFor()
+    check(await phone.page.getByRole('button', { name: /刪除/ }).count() === 0, 'there is a way to remove it')
+    await until('a way to close it', () => phone.bar.left === '關閉')
+    await phone.swift('left', {})
+    await phone.page.getByRole('dialog').waitFor({ state: 'detached' })
+  },
+  async 'without a connection from the start: words and a way on, no white page'(browser) {
+    const phone = await iphone(browser)
+    await signIn(phone)
+    await phone.page.getByText('京都五天').waitFor()
+    await phone.kill()
+    phone.onSite = async ({ route }) => { await route.abort(); return true }
+    await phone.open()
+    await phone.page.getByText('現在連不上').waitFor()
+    phone.onSite = null
+    await phone.page.getByRole('main').getByRole('button', { name: '再試一次' }).click()
+    await phone.page.getByText('京都五天').waitFor()
+  },
+}
+
+// ---------- Run ----------
+
+let server, failures = 0
+try {
+  const [started, browser] = await Promise.all([start({ host: 'localhost', fresh: true }), webkit.launch()])
+  server = started
+  const wanted = Object.entries(TESTS).filter(([name]) => !ONLY || new RegExp(ONLY).test(name))
+  // The amounts first: the others add expenses.
+  const run = async ([name, test]) => {
+    try { await test(browser); console.log(`PASS ${name}`) } catch (error) { failures++; console.log(`FAIL ${name}\n     ${error.message}`) }
+  }
+  if (wanted[0]?.[1] === Object.values(TESTS)[0]) await run(wanted.shift())
+  for (let i = 0; i < wanted.length; i += 3) await Promise.all(wanted.slice(i, i + 3).map(run))
+  await browser.close()
+} catch (error) { failures++; console.error(error) }
+stop()
+process.exit(failures ? 1 : 0)

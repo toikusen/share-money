@@ -57,3 +57,8 @@ next-env.d.ts
 # Android TWA (keep only twa-manifest.json; bubblewrap regenerates the rest)
 android-twa/*
 !android-twa/twa-manifest.json
+
+# iPhone app (ios-app/ios has an ignore file of its own)
+/ios-app/node_modules/
+/ios-app/dist/
+/ios-app/.trial/
