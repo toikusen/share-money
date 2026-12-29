@@ -218,7 +218,7 @@ process.once('exit', stop)
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(1))
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const host = `${hostname().replace(/\.local$/, '')}.local`
+  const host = process.env.TRIAL_HOST ?? `${hostname().replace(/\.local$/, '')}.local`
   const { site, password } = await start({ host, fresh: process.argv.includes('--fresh') })
   console.log(`\nReady: ${site}\nSign in with ${Object.values(PEOPLE).map(p => p.email).join(' or ')}, password ${password}\nLeave this window open; Ctrl-C stops everything.`)
 }
