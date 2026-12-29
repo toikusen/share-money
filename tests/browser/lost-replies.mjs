@@ -50,6 +50,7 @@ const repay = (t, a) => t.rows.push(row('settlement', '還款', a.p_from_user, a
 
 /** Writes over the expense, whoever asks and however late: change_expense of 0034 */
 function change(row, a) {
+  if (!row) return null
   const before = structuredClone(row)
   Object.assign(row, { title: a.p_title, amount: a.p_amount, paid_by: a.p_paid_by, paid_at: a.p_paid_at, note: a.p_note, version: row.version + 2 })
   row.expense_splits = a.p_splits.map(s => ({ ...s, expense_id: row.id, approval_status: 'approved' }))
@@ -421,7 +422,9 @@ const TESTS = {
     // 爸爸 was merged into 張小美
     trip.left = 'dad'; row.version = 7; row.expense_splits[1].user_id = 'mei'
     await update(page).click()
-    await page.getByRole('alert').filter({ hasText: '不一樣的有：金額、分擔' }).waitFor(); await page.waitForTimeout(1500)
+    const blocked = page.getByRole('alert').filter({ hasText: '不一樣的有' })
+    await blocked.waitFor(); await page.waitForTimeout(1500)
+    check(/不一樣的有：金額、分擔。/.test(await blocked.innerText()), await blocked.innerText())
     await update(page).click()
     await page.getByRole('alert').filter({ hasText: '有人已經不在帳本成員裡' }).waitFor()
     await shot(page, 'member-left'); one(trip)

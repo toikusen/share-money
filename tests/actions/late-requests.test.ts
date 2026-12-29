@@ -52,8 +52,10 @@ describe('an edit', () => {
     expect(background).not.toHaveBeenCalled()
   })
   it('blocked, but it already says the same: done, nobody is told', async () => {
-    says({ status: 'conflict', was_saved: false, current: now })
-    expect(await updateExpenseAction(edit)).toEqual({ success: true })
+    for (const paid_at of [now.paid_at, '2026-01-01T00:00:31.5+00:00']) {
+      says({ status: 'conflict', was_saved: false, current: { ...now, paid_at } })
+      expect(await updateExpenseAction(edit)).toEqual({ success: true })
+    }
     expect(background).not.toHaveBeenCalled()
   })
   it('does not call it unsaved when it was saved before the other change', async () => {

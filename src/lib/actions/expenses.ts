@@ -93,11 +93,13 @@ const nowReads = (now: ExpenseNow) => `現在是「${now.title}」${formatAmount
 function differences(now: ExpenseNow, sent: ExpenseContent): string[] {
   const shares = (splits: { user_id: string; amount: number }[]) =>
     JSON.stringify(splits.map(s => [s.user_id, Number(s.amount)]).sort(([a], [b]) => String(a).localeCompare(String(b))))
+  // The form knows no seconds, so they are no difference anybody could see.
+  const minute = (time: string) => Math.floor(new Date(time).getTime() / 60_000)
   return Object.entries({
     名稱: now.title !== sent.title,
     金額: Number(now.amount) !== sent.amount || now.currency !== sent.currency,
     付款人: now.paid_by !== sent.paidBy,
-    付款時間: new Date(now.paid_at).getTime() !== new Date(sent.paidAt).getTime(),
+    付款時間: minute(now.paid_at) !== minute(sent.paidAt),
     分擔: shares(now.expense_splits) !== shares(sent.splits),
     備註: (now.note ?? '').trim() !== sent.note.trim(),
   }).filter(([, differs]) => differs).map(([field]) => field)
@@ -316,7 +318,7 @@ async function notifyRejected(supabase: SupabaseClient, settlementId: string, st
 type Answer = { status?: unknown; changed?: boolean } & Partial<Counted>
 
 const NOT_WAITING = '這筆還款已經不在了，可能被刪除了，這次沒有變更。'
-const ALREADY_CONFIRMED = '這筆還款已經確認收款，沒有改成拒絕。如果其實沒收到，請和對方說好，再記一筆由對方全部分擔的費用補回來。'
+const ALREADY_CONFIRMED = '這筆還款已經確認收款，沒有改成拒絕。如果其實沒收到，請和對方說好，再記一筆由你付款、對方全部分擔的費用補回來。'
 const ALREADY_REJECTED = '這筆還款已經被拒絕，沒有改成確認。如果真的有收到，請對方刪除那一筆，再重新記錄。'
 
 /** What a settlement turned out to be when it is not what was asked for; null when it is. */
