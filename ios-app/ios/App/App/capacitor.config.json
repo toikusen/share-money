@@ -1,0 +1,8 @@
+{
+	"appId": "com.tuyucheng.sharemoney",
+	"appName": "ShareMoney",
+	"webDir": "public",
+	"loggingBehavior": "none",
+	"ios": { "contentInset": "never" },
+	"packageClassList": []
+}

@@ -1,0 +1,191 @@
+import Capacitor
+import GoogleSignIn
+import Security
+import UIKit
+import UserNotifications
+
+/// What the page needs from the iPhone; its other half is src/native.ts.
+@objc(ShellPlugin)
+class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
+    let identifier = "ShellPlugin"
+    let jsName = "Shell"
+    let pluginMethods: [CAPPluginMethod] = [
+        "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices",
+        "registerForNotices", "unregisterForNotices", "signInWithGoogle"
+    ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+
+    struct Bar {
+        let title: String
+        let left: String
+        let arrow: Bool
+        let swipe: Bool
+    }
+    var show: ((Bar) -> Void)?
+
+    override func load() {
+        bridge?.notificationRouter.pushNotificationHandler = self
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(registered), name: .capacitorDidRegisterForRemoteNotifications, object: nil)
+        center.addObserver(self, selector: #selector(notRegistered), name: .capacitorDidFailToRegisterForRemoteNotifications, object: nil)
+    }
+
+    @objc func setBar(_ call: CAPPluginCall) {
+        let bar = Bar(title: call.getString("title") ?? "", left: call.getString("left") ?? "",
+                      arrow: call.getBool("arrow") ?? false, swipe: call.getBool("swipe") ?? false)
+        DispatchQueue.main.async {
+            self.show?(bar)
+            call.resolve()
+        }
+    }
+
+    // MARK: - Keychain
+
+    private func item(_ call: CAPPluginCall) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword,
+         kSecAttrService: Bundle.main.bundleIdentifier ?? "",
+         kSecAttrAccount: call.getString("key") ?? ""]
+    }
+
+    /// The Keychain outlives the app. After deleting it and installing it again,
+    /// perhaps by somebody else, nobody is signed in.
+    private static let clearedAfterInstall: Void = {
+        guard !UserDefaults.standard.bool(forKey: "installed") else { return }
+        let status = SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: Bundle.main.bundleIdentifier ?? ""] as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound { UserDefaults.standard.set(true, forKey: "installed") }
+    }()
+
+    @objc func read(_ call: CAPPluginCall) {
+        _ = Self.clearedAfterInstall
+        var query = item(call)
+        query[kSecReturnData] = true
+        var found: CFTypeRef?
+        switch SecItemCopyMatching(query as CFDictionary, &found) {
+        case errSecSuccess:
+            guard let data = found as? Data, let value = String(data: data, encoding: .utf8) else { return call.reject("unreadable") }
+            call.resolve(["value": value])
+        case errSecItemNotFound: call.resolve()
+        // Not the same as nothing there: the phone may just be locked.
+        case let status: call.reject("Keychain \(status)")
+        }
+    }
+
+    @objc func write(_ call: CAPPluginCall) {
+        _ = Self.clearedAfterInstall
+        guard let data = call.getString("value")?.data(using: .utf8) else { return call.reject("nothing to write") }
+        let kept: [CFString: Any] = [kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var status = SecItemUpdate(item(call) as CFDictionary, kept as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(item(call).merging(kept) { $1 } as CFDictionary, nil) }
+        status == errSecSuccess ? call.resolve() : call.reject("Keychain \(status)")
+    }
+
+    @objc func erase(_ call: CAPPluginCall) {
+        let status = SecItemDelete(item(call) as CFDictionary)
+        status == errSecSuccess || status == errSecItemNotFound ? call.resolve() : call.reject("Keychain \(status)")
+    }
+
+    // MARK: - Notices
+
+    private var waiting: [CAPPluginCall] = []
+
+    /// Which of Apple's two services knows this phone. Only an app signed for
+    /// development carries a profile that says so; TestFlight and the store have none.
+    private var environment: String {
+        #if targetEnvironment(simulator)
+        return "sandbox"
+        #else
+        guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+              let profile = try? String(contentsOfFile: path, encoding: .isoLatin1) else { return "production" }
+        let development = "<key>aps-environment</key>\\s*<string>development</string>"
+        return profile.range(of: development, options: .regularExpression) == nil ? "production" : "sandbox"
+        #endif
+    }
+
+    private func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
+
+    @objc func phone(_ call: CAPPluginCall) {
+        call.resolve([
+            "version": "\(info("CFBundleShortVersionString")) (\(info("CFBundleVersion")))",
+            "environment": environment,
+            "google": !info("GIDClientID").isEmpty
+        ])
+    }
+
+    @objc func noticePermission(_ call: CAPPluginCall) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .notDetermined: call.resolve(["state": "prompt"])
+            case .denied: call.resolve(["state": "denied"])
+            default: call.resolve(["state": "granted"])
+            }
+        }
+    }
+
+    @objc func askForNotices(_ call: CAPPluginCall) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            call.resolve(["state": granted ? "granted" : "denied"])
+        }
+    }
+
+    @objc func registerForNotices(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.waiting.append(call)
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+    }
+
+    @objc func unregisterForNotices(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            UIApplication.shared.unregisterForRemoteNotifications()
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            call.resolve()
+        }
+    }
+
+    @objc private func registered(_ notification: Notification) {
+        guard let data = notification.object as? Data else { return }
+        let token = data.map { String(format: "%02x", $0) }.joined()
+        waiting.forEach { $0.resolve(["token": token]) }
+        waiting = []
+    }
+
+    @objc private func notRegistered(_ notification: Notification) {
+        waiting.forEach { $0.reject("not registered") }
+        waiting = []
+    }
+
+    /// The app is open: the page loads its data again instead of showing a banner.
+    func willPresent(notification: UNNotification) -> UNNotificationPresentationOptions {
+        tell(notification, opened: false)
+        return []
+    }
+
+    func didReceive(response: UNNotificationResponse) {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        tell(response.notification, opened: true)
+    }
+
+    private func tell(_ notification: UNNotification, opened: Bool) {
+        let url = notification.request.content.userInfo["url"] as? String ?? ""
+        // Kept until the page listens: a tap may have started the app.
+        notifyListeners("notice", data: ["url": url, "opened": opened], retainUntilConsumed: true)
+    }
+
+    // MARK: - Google
+
+    @objc func signInWithGoogle(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard !self.info("GIDClientID").isEmpty, let nonce = call.getString("nonce"), let screen = self.bridge?.viewController else {
+                return call.reject("Google is not set up", "NOT_SET_UP")
+            }
+            GIDSignIn.sharedInstance.signIn(withPresenting: screen, hint: nil, additionalScopes: nil, nonce: nonce) { result, error in
+                if let token = result?.user.idToken?.tokenString {
+                    call.resolve(["idToken": token])
+                } else {
+                    call.reject("not signed in", (error as? GIDSignInError)?.code == .canceled ? "CANCELLED" : "FAILED")
+                }
+                // Our own login is all that is kept.
+                GIDSignIn.sharedInstance.signOut()
+            }
+        }
+    }
+}

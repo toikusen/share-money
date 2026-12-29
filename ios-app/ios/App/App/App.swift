@@ -1,20 +1,24 @@
 import SwiftUI
-import Capacitor
+import GoogleSignIn
 
 @main
-struct CapacitorApp: App {
+struct ShareMoneyApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {
         WindowGroup {
-            CapacitorView()
+            Screen()
                 .ignoresSafeArea()
-                .onOpenURL { url in
-                    SceneDelegateProxy.shared.handle(openURL: url)
-                }
-                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-                    SceneDelegateProxy.shared.handle(userActivity: activity)
-                }
+                // The way back from signing in with Google. No other links open the app.
+                .onOpenURL { _ = GIDSignIn.sharedInstance.handle($0) }
         }
     }
+}
+
+private struct Screen: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UINavigationController {
+        UINavigationController(rootViewController: ShellViewController())
+    }
+
+    func updateUIViewController(_ controller: UINavigationController, context: Context) {}
 }

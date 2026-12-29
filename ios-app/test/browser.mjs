@@ -259,6 +259,24 @@ const TESTS = {
     const next = JSON.parse(phone.keychain.get('login'))
     check(next.refresh !== login.refresh && next.expiresAt > Date.now() && next.id === login.id, 'renewed, the same login')
   },
+  async 'no new token to be had: not sent, says so, and can be sent later'(browser) {
+    const phone = await iphone(browser), title = '沒有送出'
+    server.settings.seconds = 62
+    await signIn(phone)
+    await openLedger(phone, '室友日常')
+    server.settings.seconds = 3600
+    let asked = 0
+    phone.onSite = async ({ url, route }) => { if (url.pathname !== '/auth/v1/token') return false; asked++; await route.abort(); return true }
+    await fill(phone, title)
+    await new Promise(done => setTimeout(done, 2_500))
+    await send(phone)
+    await phone.page.getByText('現在連不上，沒有存').waitFor()
+    check(asked > 0 && await rows(title) === 0 && phone.keychain.has('login'), 'nothing sent, still signed in')
+    phone.onSite = null
+    await send(phone)
+    await listed(phone, title)
+    check(await rows(title) === 1, 'rows')
+  },
   async 'somebody else on the same phone sees nothing of the one before'(browser) {
     const phone = await iphone(browser)
     await signIn(phone)

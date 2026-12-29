@@ -9,6 +9,7 @@
     "build:trial": "vite build --mode trial",
     "build:release": "vite build --mode release",
     "test:browser": "node test/browser.mjs",
+    "test:release": "node test/release.mjs",
     "trial": "node trial/server.mjs"
   },
   "devDependencies": {
