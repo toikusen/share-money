@@ -15,6 +15,29 @@ export type NoticeRecord = LedgerRecord & { trip_id: string; created_by: string 
 /** A whole trip, as it was right after a repayment was confirmed (0034). */
 export type NoticeLedger = { name: string; foreign_currency: Currency | null; exchange_rate: number | null; records: LedgerRecord[] }
 
+/**
+ * What the iPhone app shows instead of the website's text: no amounts and nothing
+ * that people typed, names included (App Store 4.5.4). By title, which is a fixed text.
+ */
+const APP_BODIES = new Map([
+  ['你被加進一筆帳', '有一筆新的費用和你有關，已計入結算。'],
+  ['費用有更動', '和你有關的一筆費用改過了，打開看看改了什麼。'],
+  ['費用已刪除', '和你有關的一筆費用被刪除了。'],
+  ['還款紀錄已刪除', '和你有關的一筆還款紀錄被刪除了。'],
+  ['有還款等你確認', '有人記錄了給你的還款，請確認有沒有收到。'],
+  ['還款已確認', '對方確認收到你的還款，已計入結算。'],
+  ['還款被拒絕', '對方拒絕了一筆還款，請和對方確認。'],
+  ['全部結清', '有一本帳沒有未付或待確認的款項了。'],
+  ['成員已綁定', '有成員接手了臨時成員的帳，打開看看是不是本人。'],
+  ['成員帳目已合併', '有成員的帳目合併了，你要付或要收的金額可能有變。'],
+  ['成員合併已復原', '合併過的成員已經分開，你要付或要收的金額可能有變。'],
+])
+
+export function appMessage({ title, url }: NotificationPayload): NotificationPayload {
+  const body = APP_BODIES.get(title)
+  return body ? { title, body, url } : { title: '帳本有更新', body: '打開看看有什麼變動。', url }
+}
+
 /** Who is in the trip now; `reachable` = has an account that is not deleted. */
 export type NoticeMembers = Map<string, { name: string; reachable: boolean }>
 
