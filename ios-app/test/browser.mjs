@@ -48,7 +48,7 @@ async function iphone(browser, { scheme = 'light' } = {}) {
   const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, calls: [], onSite: null, errors: [] }
   const swift = {
     setBar: bar => { phone.bar = bar },
-    read: ({ key }) => ({ value: phone.keychain.get(key) }),
+    read: ({ key }) => phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {},
     write: ({ key, value }) => { phone.keychain.set(key, value) },
     erase: ({ key }) => { phone.keychain.delete(key) },
     phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: false }),

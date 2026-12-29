@@ -13,6 +13,7 @@ extension UIColor {
 /// The native bar at the top, and the page between it and the keyboard.
 class ShellViewController: UIViewController {
     private let page = PageViewController()
+    private let edge = UIScreenEdgePanGestureRecognizer()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -34,11 +35,38 @@ class ShellViewController: UIViewController {
         ])
         page.didMove(toParent: self)
         page.shell.show = { [weak self] bar in self?.show(bar) }
+
+        edge.edges = .left
+        edge.isEnabled = false
+        edge.addTarget(self, action: #selector(swipeBack))
+        view.addGestureRecognizer(edge)
+        page.webView?.scrollView.panGestureRecognizer.require(toFail: edge)
+    }
+
+    /// Back with the finger, the same way as the button. The gesture of the web view
+    /// itself slides the page away but never goes back to an address with only another #.
+    @objc private func swipeBack() {
+        let width = view.bounds.width, moved = max(0, edge.translation(in: view).x)
+        switch edge.state {
+        case .changed:
+            page.view.transform = CGAffineTransform(translationX: moved, y: 0)
+        case .ended where moved + edge.velocity(in: view).x * 0.2 > width / 2:
+            UIView.animate(withDuration: 0.2, animations: { self.page.view.transform = CGAffineTransform(translationX: width, y: 0) }, completion: { _ in
+                self.page.shell.notifyListeners("left", data: [:])
+                self.page.view.alpha = 0
+                self.page.view.transform = .identity
+                // By now the page shows where it went.
+                UIView.animate(withDuration: 0.2, delay: 0.1) { self.page.view.alpha = 1 }
+            })
+        case .ended, .cancelled, .failed:
+            UIView.animate(withDuration: 0.2) { self.page.view.transform = .identity }
+        default: break
+        }
     }
 
     private func show(_ bar: ShellPlugin.Bar) {
         navigationItem.title = bar.title
-        page.webView?.allowsBackForwardNavigationGestures = bar.swipe
+        edge.isEnabled = bar.swipe
         guard !bar.left.isEmpty else { navigationItem.leftBarButtonItem = nil; return }
         let press = UIAction { [weak self] _ in self?.page.shell.notifyListeners("left", data: [:]) }
         let button = UIBarButtonItem(title: bar.arrow ? nil : bar.left, primaryAction: press)
