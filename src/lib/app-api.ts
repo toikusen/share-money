@@ -8,7 +8,7 @@ const APP_ORIGIN = 'capacitor://localhost'
 
 /**
  * Which writes the app may ask for. A write that is not listed does not compile.
- * `open`: its two screens need it. `never`: bank accounts stay out of the app
+ * `open`: its two screens or its notices need it. `never`: bank accounts stay out of the app
  * (App Store 5.1.1(ix)), and it ends its own login, there is none here to end.
  * `later`: no screen of the app has it yet; refused until one does.
  */
@@ -17,6 +17,8 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never' | 'later'> = {
   updateExpense: 'open',
   deleteExpense: 'open',
   wasRecorded: 'open',
+  saveDevice: 'open',
+  forgetDevice: 'open',
   upsertPaymentAccount: 'never',
   deletePaymentAccount: 'never',
   signOut: 'never',

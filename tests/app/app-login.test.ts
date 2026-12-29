@@ -28,6 +28,8 @@ let auth: (who: string | undefined) => Response | Promise<Response>
 let tables: Record<string, unknown[]>
 let total: Record<string, number>
 let recorded: Map<unknown, string>
+/** What the database answers to save_device_token and forget_device_token */
+let devices: () => Response
 
 const json = (value: unknown, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } })
 const toDatabase = () => calls.filter(c => c.path.startsWith('/rest/'))
@@ -46,6 +48,7 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     recorded.set(body.p_request_id, JSON.stringify(body))
     return json(before === undefined ? 'created' : before === JSON.stringify(body) ? 'already_done' : 'changed')
   }
+  if (name.endsWith('_device_token')) return devices()
   if (name === 'rpc/get_avatar_image') return json(who ? [{ mime: 'image/png', image: 'AAEC' }] : [])
   if (name.startsWith('rpc/')) return json([])
   if (name !== 'trips') return json([])
@@ -65,7 +68,7 @@ const spent = (id: string, by: string, amount: number, currency: string, shares:
 })
 
 beforeEach(() => {
-  calls = []; selects = []; total = {}; recorded = new Map()
+  calls = []; selects = []; total = {}; recorded = new Map(); devices = () => new Response(null, { status: 204 })
   sendPush.mockReset(); notices.mockReset()
   auth = who => who ? json({ id: who, aud: 'authenticated', email: `${who}@example.com` }) : json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT' }, 403)
   tables = {
@@ -189,12 +192,50 @@ describe('without a token', () => {
   })
 })
 
+describe('the phone that notices go to', () => {
+  const token = 'Ab'.repeat(32)
+  const phone = { token, environment: 'sandbox', appVersion: '1.0 (3)' }
+  const refusal = (message: string, code = 'P0001', status = 400) => () => json({ message, code }, status)
+
+  it('is saved and removed as the owner of the token, not of the cookie', async () => {
+    expect(await result(await post('saveDevice', [phone], bearer(B)))).toEqual({ success: true })
+    expect(await result(await post('forgetDevice', [token], bearer(B)))).toEqual({ success: true })
+    expect(toDatabase()).toEqual([
+      { path: '/rest/v1/rpc/save_device_token', who: 'user-b', body: { p_token: token, p_environment: 'sandbox', p_app_version: '1.0 (3)' } },
+      { path: '/rest/v1/rpc/forget_device_token', who: 'user-b', body: { p_token: token } },
+    ])
+  })
+  it('is nothing for the website', async () => {
+    for (const [name, arg] of [['saveDevice', phone], ['forgetDevice', token]] as const) expect(await result(await post(name, [arg], {}))).toEqual({ error: expect.stringContaining('只有 App') })
+    expect(toDatabase()).toEqual([])
+  })
+  it.each([
+    [undefined], [null], [{}], [{ ...phone, token: '' }], [{ ...phone, token: 'xyz' }], [{ ...phone, token: 'a'.repeat(33) }], [{ ...phone, token: 7 }],
+    [{ ...phone, environment: 'test' }], [{ ...phone, environment: undefined }], [{ ...phone, appVersion: undefined }], [{ ...phone, appVersion: '<b>' }], [{ ...phone, appVersion: 'x'.repeat(41) }],
+  ])('is not saved from %j', async bad => {
+    expect(await result(await post('saveDevice', [bad], bearer(B)))).toEqual({ error: expect.any(String) })
+    expect(toDatabase()).toEqual([])
+  })
+  it('says what went wrong, and never that it worked', async () => {
+    devices = refusal('SIGNED_OUT')
+    expect(await result(await post('saveDevice', [phone], bearer(B)))).toMatchObject({ access: 'login' })
+    devices = refusal('NEWER_LOGIN')
+    expect(await result(await post('saveDevice', [phone], bearer(B)))).toEqual({ error: expect.stringContaining('重新登入過') })
+    // 0037 is missing
+    devices = refusal('Could not find the function', 'PGRST202', 404)
+    for (const [name, arg] of [['saveDevice', phone], ['forgetDevice', token]] as const) expect(await result(await post(name, [arg], bearer(B)))).toEqual({ error: expect.stringContaining('請稍後再試') })
+    devices = () => new Response('busy', { status: 503 })
+    for (const [name, arg] of [['saveDevice', phone], ['forgetDevice', token]] as const) expect(await result(await post(name, [arg], bearer(B)))).toMatchObject({ unsure: true })
+    expect(await result(await post('forgetDevice', [''], bearer(B)))).toEqual({ error: expect.any(String) })
+  })
+})
+
 describe('which writes the app may ask for', () => {
-  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded']
+  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice']
   const refused = ['createSettlement', 'confirmSettlement', 'rejectSettlement', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
     'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'createTrip', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip',
     'updateDisplayName', 'upsertPaymentAccount', 'deletePaymentAccount', 'deleteAccount', 'signOut', 'switchAvatar', 'uploadAvatar']
-  it('counts all 27', () => expect(open.length + refused.length).toBe(27))
+  it('counts all 29', () => expect(open.length + refused.length).toBe(29))
   it.each(refused)('%s: refused, and says so', async name => {
     const reply = await post(name, [], bearer(B))
     expect(reply.status).toBe(200)

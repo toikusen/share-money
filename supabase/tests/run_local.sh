@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the SQL smoke tests against a throwaway local Postgres, without Docker.
 # Starts a temp cluster, adds the small slice of Supabase the migrations use
-# (auth.users, auth.uid(), anon/authenticated roles, the realtime publication),
+# (auth.users, auth.sessions, auth.uid(), anon/authenticated roles, the realtime publication),
 # applies every migration in order, then runs each smoke file.
 #
 #   supabase/tests/run_local.sh                 # all *_smoke.sql
@@ -13,6 +13,7 @@
 #   supabase/tests/run_local.sh notice_functions # 0034: what the writes answer, two connections, its rollback
 #   supabase/tests/run_local.sh late_requests # 0035: late requests, two connections, its rollback
 #   supabase/tests/run_local.sh late_settings # 0036: late settings, two connections, its rollback
+#   supabase/tests/run_local.sh device_tokens # 0037: whose phone it is, one provider token, two connections, its rollback
 #   KEEP=1 supabase/tests/run_local.sh          # leave the cluster running
 #
 # Needs initdb/pg_ctl/psql on PATH (e.g. brew install postgresql@17).
@@ -47,6 +48,11 @@ CREATE TABLE auth.users (
   email text,
   raw_user_meta_data jsonb DEFAULT '{}'::jsonb
 );
+CREATE TABLE auth.sessions (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  created_at timestamptz
+);
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
   SELECT nullif(current_setting('request.jwt.claims', true)::jsonb ->> 'sub', '')::uuid
 $$;
@@ -69,15 +75,17 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   [[ "$f" == */0035_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0035 TEMPLATE postgres"
   # and for late_settings.sh and 0036
   [[ "$f" == */0036_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0036 TEMPLATE postgres"
+  # and for device_tokens.sh and 0037
+  [[ "$f" == */0037_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0037 TEMPLATE postgres"
   psql -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>"$DATA/err" || { echo "MIGRATION FAILED: $f"; cat "$DATA/err"; exit 1; }
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l | tr -d ' ')"
 
-race=0 avatars=0 managers=0 writes=0 notices=0 late=0 settings=0
+race=0 avatars=0 managers=0 writes=0 notices=0 late=0 settings=0 devices=0
 if [[ $# -gt 0 ]]; then
   files=()
-  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; elif [[ "$a" == notice_functions ]]; then notices=1; elif [[ "$a" == late_requests ]]; then late=1; elif [[ "$a" == late_settings ]]; then settings=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
-else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1 notices=1 late=1 settings=1; fi
+  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; elif [[ "$a" == notice_functions ]]; then notices=1; elif [[ "$a" == late_requests ]]; then late=1; elif [[ "$a" == late_settings ]]; then settings=1; elif [[ "$a" == device_tokens ]]; then devices=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
+else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1 notices=1 late=1 settings=1 devices=1; fi
 
 fail=0
 for f in ${files[@]+"${files[@]}"}; do
@@ -127,5 +135,10 @@ if [[ $settings == 1 ]]; then
   if out="$("$ROOT/supabase/tests/late_settings.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
     echo "PASS  late_settings ($(grep -c '^ok' <<<"$out") checks)"
   else echo "FAIL  late_settings"; echo "$out"; fail=1; fi
+fi
+if [[ $devices == 1 ]]; then
+  if out="$("$ROOT/supabase/tests/device_tokens.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
+    echo "PASS  device_tokens ($(grep -c '^ok' <<<"$out") checks)"
+  else echo "FAIL  device_tokens"; echo "$out"; fail=1; fi
 fi
 exit $fail

@@ -8,6 +8,7 @@ import {
   removeOfflineMemberAction, renameOfflineMemberAction, setTripManagerAction, unbindMemberAction,
 } from '@/lib/actions/members'
 import { deleteAccountAction, deletePaymentAccountAction, signOutAction, updateDisplayNameAction, upsertPaymentAccountAction } from '@/lib/actions/profile'
+import { forgetDeviceAction, saveDeviceAction } from '@/lib/actions/push'
 import { createClient } from '@/lib/supabase/server'
 import { getCaller } from '@/lib/supabase/caller'
 import { NOT_ALLOWED } from '@/lib/utils/access'
@@ -43,6 +44,8 @@ const WRITES = {
   signOut: signOutAction,
   switchAvatar: switchAvatarAction,
   uploadAvatar: uploadAvatarAction,
+  saveDevice: saveDeviceAction,
+  forgetDevice: forgetDeviceAction,
 }
 export type Writes = typeof WRITES
 
