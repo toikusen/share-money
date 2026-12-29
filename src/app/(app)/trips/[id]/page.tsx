@@ -93,16 +93,16 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   // The one line about me comes from the same view the balance page shows.
   // Unreadable amounts must not turn into a wrong one, or into 已結清.
   const nameOf = (userId: string) => members.find(m => m.id === userId)?.display_name ?? '未知成員'
-  let settlement: { line: SettlementLine; leftoverText: string | null } | null = null
+  let settlement: { line: SettlementLine } | null = null
   try {
-    const { mine, leftoverText } = buildSettlementView({
+    const { mine } = buildSettlementView({
       records: (expenses ?? []) as unknown as LedgerRecord[],
       memberIds: members.map(m => m.id),
       meId: user!.id,
       foreignCurrency: trip.foreign_currency,
       exchangeRate: trip.exchange_rate,
     })
-    settlement = { line: settlementLine(mine, user!.id, nameOf), leftoverText }
+    settlement = { line: settlementLine(mine, user!.id, nameOf) }
   } catch (error) {
     console.error('Failed to work out the settlement', { tripId: id, error })
   }
@@ -181,7 +181,6 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
                 {note.amountTWD !== null && <Amount rem={.9375} share={76} className="ml-auto">{formatTWD(note.amountTWD)}</Amount>}
               </span>
             ))}
-            {settlement?.leftoverText && <span className="block text-[.9375rem] text-ink-2">{settlement.leftoverText}</span>}
           </span>
           <span className="sr-only">，看結算</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4 shrink-0 text-accent-deep">

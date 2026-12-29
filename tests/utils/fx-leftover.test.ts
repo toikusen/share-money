@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 import { calculateNetBalances, minimizeTransfers } from '@/lib/utils/balance'
 import { countsTowardBalance } from '@/lib/utils/expenses'
-import { CURRENCIES, FOREIGN_CURRENCIES, leftoverLimit, splitEqually } from '@/lib/utils/currency'
-import type { ApprovalStatus, Currency, ForeignCurrency } from '@/types/database'
+import { CURRENCIES, splitEqually } from '@/lib/utils/currency'
+import type { ApprovalStatus, Currency } from '@/types/database'
 
 const cents = (n: number) => Math.round(n * 100)
 let seq = 0
@@ -32,29 +32,28 @@ describe('what counts as a conversion leftover', () => {
     view([spend('b', { a: Math.round((paidTWD + leftover) * 100) / 100 }), repay('a', 'b', paid, currency)], currency, rate)
 
   it.each([
-    ['JPY', 0.2187, 1000, 218.7, 0.22],
-    ['USD', 32.15, 10, 321.5, 0.32],
-    // Their unit is worth a cent or two, less than the rounding of the records themselves
-    ['KRW', 0.0235, 10000, 235, 0.1],
-    ['VND', 0.0012, 100000, 120, 0.1],
-  ] as [Currency, number, number, number, number][])('%s: below the threshold is dropped, the threshold itself still shows', (currency, rate, paid, paidTWD, limit) => {
-    expect(after(currency, rate, paid, paidTWD, limit - 0.01).status).toBe('allSettled')
-    expect(after(currency, rate, paid, paidTWD, limit).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: limit }])
-    expect(after(currency, rate, paid, paidTWD, limit + 0.01).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: limit + 0.01 }])
+    ['JPY', 0.2187, 1000, 218.7],
+    ['USD', 32.15, 10, 321.5],
+    ['KRW', 0.0235, 10000, 235],
+    ['VND', 0.0012, 100000, 120],
+  ] as [Currency, number, number, number][])('%s: below one dollar is dropped, a dollar itself still shows', (currency, rate, paid, paidTWD) => {
+    expect(after(currency, rate, paid, paidTWD, 0.99).status).toBe('allSettled')
+    expect(after(currency, rate, paid, paidTWD, 1).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: 1 }])
+    expect(after(currency, rate, paid, paidTWD, 1.01).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: 1 }])
   })
 
-  it('leaves a small debt alone when neither side repaid in foreign currency', () => {
+  it('still asks for a small debt when neither side repaid anything', () => {
     const records = [
       spend('b', { a: 321.6 }), repay('a', 'b', 10, 'USD'),
-      spend('d', { c: 0.3 }),
+      spend('d', { c: 0.6 }),
     ]
-    expect(view(records, 'USD', 32.15).transfers).toEqual([{ from: 'c', to: 'd', amountTWD: 0.3 }])
+    expect(view(records, 'USD', 32.15).transfers).toEqual([{ from: 'c', to: 'd', amountTWD: 1 }])
   })
 
   it('only a confirmed repayment counts, never a pending or rejected one', () => {
     const rows = (status: ApprovalStatus) => view([spend('b', { a: 218.8 }), repay('a', 'b', 1000, 'JPY', status)], 'JPY', 0.2187)
     expect(rows('approved').transfers).toEqual([])
-    for (const status of ['pending', 'rejected'] as const) expect(rows(status).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: 218.8 }])
+    for (const status of ['pending', 'rejected'] as const) expect(rows(status).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: 219 }])
     expect(rows('pending').status).toBe('open')
   })
 
@@ -77,7 +76,7 @@ describe('what counts as a conversion leftover', () => {
   })
 
   it('pairs equal balances alike whatever order the page loaded the records in', () => {
-    const records = [spend('a', { c: 0.3, d: 0.3 }), spend('b', { a: 0.2 }), repay('c', 'd', 10, 'JPY'), repay('d', 'c', 10, 'JPY')]
+    const records = [spend('a', { c: 30, d: 30 }), spend('b', { a: 20 }), repay('c', 'd', 10, 'JPY'), repay('d', 'c', 10, 'JPY')]
     const [loaded, reversed] = [records, [...records].reverse()].map(r => view(r, 'JPY', 0.2187))
     expect(reversed.transfers).toEqual(loaded.transfers)
     expect(loaded.transfers.length).toBeGreaterThan(0)
@@ -116,13 +115,6 @@ describe('what counts as a conversion leftover', () => {
     expect(view(records, 'JPY', 21.87).transfers).toEqual([{ from: 'a', to: 'b', amountTWD: 20 }])
     const one = (owed: number) => view([spend('b', { a: owed }), spend('b', { a: 100 }, 'JPY'), repay('a', 'b', 100, 'JPY')], 'JPY', 21.87).status
     expect([one(0.99), one(1)]).toEqual(['allSettled', 'open'])
-  })
-
-  it('the NT$1 cap does not reach any supported currency at a normal rate', () => {
-    // Market rates of 2026-12-28, tw.rter.info
-    const market: Record<ForeignCurrency, number> = { JPY: 0.2039, KRW: 0.0248, VND: 0.0013, USD: 33.075, HKD: 4.2197, CNY: 4.9487, EUR: 35.3479, THB: 0.9711, GBP: 42.2301 }
-    expect(Object.keys(market).sort()).toEqual([...FOREIGN_CURRENCIES].sort())
-    for (const c of FOREIGN_CURRENCIES) expect(leftoverLimit(c, market[c]), c).toBeLessThan(0.5)
   })
 })
 
@@ -178,19 +170,20 @@ describe('a pending repayment against the transfer it pays', () => {
     view([spend('b', { a: owed }), repay('a', 'b', paid, currency, 'pending')], 'JPY', 0.2187).mine[0]
 
   it('ignores a difference below the threshold, both ways', () => {
-    expect(mine(457)).toMatchObject({ amountTWD: 99.9, pendingTWD: 99.95, remainingTWD: 0, overTWD: 0 })
-    expect(mine(456)).toMatchObject({ amountTWD: 99.9, pendingTWD: 99.73, remainingTWD: 0, overTWD: 0 })
+    expect(mine(457)).toMatchObject({ amountTWD: 100, pendingTWD: 100, remainingTWD: 0, overTWD: 0 })
+    expect(mine(456)).toMatchObject({ amountTWD: 100, pendingTWD: 100, remainingTWD: 0, overTWD: 0 })
   })
 
   it('still reports a real difference', () => {
-    // ¥300 = 66.00 at 0.22: exactly one unit over, which floating point would call less
-    const exact = view([spend('b', { a: 65.78 }), repay('a', 'b', 300, 'JPY', 'pending')], 'JPY', 0.22).mine[0]
-    expect(exact.overTWD).toBe(0.22)
-    expect(mine(460).overTWD).toBe(0.7)
-    expect(mine(450).remainingTWD).toBe(1.48)
-    // TWD needs no rounding
-    expect(mine(99.8, 'TWD')).toMatchObject({ remainingTWD: 0.1, overTWD: 0 })
-    expect(mine(100, 'TWD').overTWD).toBe(0.1)
+    // ¥300 = 66.00 at 0.22: exactly NT$1 over what is asked
+    const exact = view([spend('b', { a: 65 }), repay('a', 'b', 300, 'JPY', 'pending')], 'JPY', 0.22).mine[0]
+    expect(exact.overTWD).toBe(1)
+    expect(mine(465).overTWD).toBe(2)
+    expect(mine(450).remainingTWD).toBe(2)
+    // Typed with cents: shown as typed
+    expect(mine(99.8, 'TWD')).toMatchObject({ pendingTWD: 99.8, remainingTWD: 0, overTWD: 0 })
+    expect(mine(98.8, 'TWD')).toMatchObject({ pendingTWD: 98.8, remainingTWD: 1, overTWD: 0 })
+    expect(mine(101, 'TWD').overTWD).toBe(1)
   })
 })
 
@@ -212,8 +205,8 @@ describe('random ledgers', () => {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
-  it('every net is unchanged; without a foreign currency so is every transfer', () => {
-    let dropped = 0
+  it('every net is unchanged, every transfer whole, and nobody NT$1 off', () => {
+    let settled = 0
     for (let seed = 1; seed <= 1500; seed++) {
       const rnd = prng(seed)
       const int = (n: number) => Math.floor(rnd() * n)
@@ -245,18 +238,10 @@ describe('random ledgers', () => {
         transfers: v.transfers, mine: v.mine, leftoverText: v.leftoverText,
         breakdowns: v.breakdowns.map(b => ({ userId: b.userId, netTWD: b.netTWD })),
       })
-      if (!currency) {
-        expect(v.transfers).toEqual(before.transfers)
-        expect(v.leftoverText).toBeNull()
-      } else {
-        // Nothing but small transfers may disappear, and what stays is untouched
-        const kept = new Set(v.transfers.map(t => JSON.stringify(t)))
-        const gone = before.transfers.filter(t => !kept.has(JSON.stringify(t)))
-        expect(before.transfers.length - gone.length).toBe(v.transfers.length)
-        for (const t of gone) expect(t.amountTWD).toBeLessThan(0.33)
-        dropped += gone.length
-      }
+      for (const t of v.transfers) expect(Number.isInteger(t.amountTWD) && t.amountTWD > 0).toBe(true)
+      for (const b of v.breakdowns) expect(Math.abs(cents(b.tailTWD)), `seed ${seed} ${b.userId}`).toBeLessThan(100)
+      if (before.transfers.length > 0 && v.transfers.length === 0) settled++
     }
-    expect(dropped).toBeGreaterThan(200)
+    expect(settled).toBeGreaterThan(100)
   })
 })

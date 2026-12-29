@@ -163,7 +163,7 @@ const FLOWS = {
     const closed = await whenClosed
     check(/剩餘/.test(closed) && /1,500/.test(closed) && /待確認/.test(closed), `form closed before the new amounts: ${closed}`)
     await page.getByRole('button', { name: '記錄我已付款' }).click()
-    check(await page.inputValue('#settle-amount') === '1500.00', 'the button suggests the remaining amount')
+    check(await page.inputValue('#settle-amount') === '1500', 'the button suggests the remaining amount')
     return page
   },
 

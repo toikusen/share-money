@@ -61,6 +61,7 @@ const inputClass =
 /** 依幣別小數位把建議金額轉成輸入框預設值字串 */
 function suggestedFor(currency: Currency, suggestedTWD: number, exchangeRate: number): string {
   const raw = currency === 'TWD' ? suggestedTWD : suggestedTWD / exchangeRate
+  if (currency === 'TWD' && Number.isInteger(raw)) return String(raw)
   return CURRENCIES[currency].decimals === 0 ? String(Math.round(raw)) : raw.toFixed(2)
 }
 

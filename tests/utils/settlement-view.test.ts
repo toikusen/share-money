@@ -37,8 +37,8 @@ const view = (records: LedgerRecord[], meId = 'me', rate = 1, memberIds = ['me',
 const of = (v: SettlementView, userId: string) => v.breakdowns.find(b => b.userId === userId)!
 
 /**
- * The balance page's transfers before this change, copied verbatim (algorithm
- * included) so any later change to who pays whom shows up here.
+ * The balance page's transfers before amounts were made whole, copied verbatim
+ * (algorithm included) so any later change to who pays whom shows up here.
  */
 function legacyTransfers(records: LedgerRecord[], rate: number) {
   const counted = records.filter(countsTowardBalance)
@@ -86,21 +86,22 @@ function expectConsistent(records: LedgerRecord[], v: SettlementView, rate = 1, 
     const terms = repaymentTerms(b)
     const shown = terms.slice(0, -1).reduce((sum, t) => sum + (t.sign === '−' ? -1 : 1) * cents(t.amountTWD), 0)
     expect(Math.abs(shown)).toBe(cents(terms.at(-1)!.amountTWD))
-    expect(cents(terms.at(-1)!.amountTWD)).toBe(Math.abs(cents(b.netTWD)))
     // Listed expenses add up to 該分攤的費用
     expect(b.shares.reduce((sum, s) => sum + cents(s.shareTWD), 0)).toBe(cents(b.shareTWD))
-    // Net = this person's transfers; only a conversion tail may be left over
+    // Net = this person's transfers and less than NT$1, more only for what conversion made up
     const moved = v.transfers.reduce((sum, t) => sum
       + (t.to === b.userId ? cents(t.amountTWD) : 0) - (t.from === b.userId ? cents(t.amountTWD) : 0), 0)
-    const left = Math.abs(cents(b.netTWD)) - Math.abs(moved)
+    const left = cents(b.netTWD) - moved
     expect(left).toBe(cents(b.tailTWD) + 0)
-    expect(left).toBeGreaterThanOrEqual(0)
-    expect(left).toBeLessThanOrEqual(tailCents)
+    expect(cents(terms.at(-1)!.amountTWD)).toBe(Math.abs(moved === 0 ? cents(b.netTWD) : moved))
+    expect(Math.abs(left)).toBeLessThan(100 + tailCents)
   }
   const total = v.breakdowns.reduce((sum, b) => sum + cents(b.netTWD), 0)
   expect(Math.abs(total)).toBeLessThanOrEqual(tailCents)
 
-  // Same algorithm as before; only equal amounts now pair in a fixed order (splits by member)
+  for (const t of v.transfers) expect(Number.isInteger(t.amountTWD) && t.amountTWD > 0).toBe(true)
+  if ([...existing.values()].some(n => cents(n) % 100 !== 0)) return
+  // Nothing to round: same algorithm as before; only equal amounts now pair in a fixed order (splits by member)
   const ordered = records.map(r => ({ ...r, expense_splits: [...r.expense_splits].sort((x, y) => x.user_id.localeCompare(y.user_id)) }))
   expect(v.transfers).toEqual(legacyTransfers(ordered, rate))
 }
@@ -218,9 +219,10 @@ describe('settlement view: who gives whom', () => {
     const v = view(records, 'me', 0.2187)
     expect(of(v, 'me').paidTWD).toBe(218.7)
     expectConsistent(records, v, 0.2187, 2)
-    // Tail on the side that is left over, never silently dropped
-    const tail = v.breakdowns.reduce((sum, b) => sum + cents(b.tailTWD), 0)
-    expect(tail).toBe(Math.abs(v.breakdowns.reduce((sum, b) => sum + cents(b.netTWD), 0)))
+    // What rounding leaves adds up to it, never silently dropped
+    const sum = (key: 'tailTWD' | 'netTWD') => v.breakdowns.reduce((total, b) => total + cents(b[key]), 0)
+    expect(sum('netTWD')).toBe(-1)
+    expect(sum('tailTWD')).toBe(-1)
   })
 
   it('no expenses at all is not "everyone settled"', () => {
@@ -300,7 +302,7 @@ describe('settlement view: details', () => {
   })
 })
 
-describe('random ledgers: transfers identical to before', () => {
+describe('random ledgers', () => {
   // Deterministic PRNG (mulberry32) so a failure can be replayed
   const prng = (seed: number) => () => {
     seed = (seed + 0x6d2b79f5) | 0
@@ -349,7 +351,7 @@ describe('random ledgers: transfers identical to before', () => {
       let conversions = 0
       const records = Array.from({ length: int(25) }, () => {
         const currency: Currency = foreign && rnd() < 0.7 ? (seed % 4 === 0 ? 'JPY' : 'USD') : 'TWD'
-        const amount = currency === 'JPY' ? 1 + int(90000) : (1 + int(900000)) / 100
+        const amount = currency === 'JPY' ? 1 + int(90000) : seed % 8 === 1 ? 1 + int(9000) : (1 + int(900000)) / 100
         const status = statuses[int(statuses.length)]
         if (rnd() < 0.25) {
           const from = int(ids.length)

@@ -35,17 +35,6 @@ export const usableRate = (rate: number | null): number => (isRate(rate) ? rate 
 
 export const isRate = (rate: number | null): rate is number => Number.isFinite(rate) && rate! > 0
 
-/**
- * In TWD, how much less than this is a leftover of converting a repayment: one
- * smallest unit of the ledger's foreign currency, at least NT$0.10 because each
- * record is itself rounded to a cent, and at most NT$1 so a mistyped rate cannot
- * hide a debt. 0 (nothing is a leftover) without a foreign currency or a usable rate.
- */
-export function leftoverLimit(currency: Currency | null, rate: number | null): number {
-  if (!currency || currency === 'TWD' || !CURRENCIES[currency] || !isRate(rate)) return 0
-  return Math.min(1, Math.max(0.1, convertToTWD(10 ** -CURRENCIES[currency].decimals, currency, rate)))
-}
-
 /** 2837 → "2,837"; 333.3 → "333.30". Decimals appear only when there are any, so sums on screen add up. */
 function digits(amount: number, decimals: number): string {
   if (!Number.isFinite(amount)) return '—'
