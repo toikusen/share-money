@@ -17,7 +17,6 @@ class ShellViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .surface
-        edgesForExtendedLayout = [.left, .right, .bottom]
         navigationItem.largeTitleDisplayMode = .never
 
         addChild(page)

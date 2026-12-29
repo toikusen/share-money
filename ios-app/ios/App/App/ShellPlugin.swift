@@ -63,7 +63,8 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         case errSecSuccess:
             guard let data = found as? Data, let value = String(data: data, encoding: .utf8) else { return call.reject("unreadable") }
             call.resolve(["value": value])
-        case errSecItemNotFound: call.resolve()
+        // With nothing in it, not nothing at all: `resolve()` is undefined for the page.
+        case errSecItemNotFound: call.resolve([:])
         // Not the same as nothing there: the phone may just be locked.
         case let status: call.reject("Keychain \(status)")
         }
