@@ -32,7 +32,8 @@ export type MergePreview = {
   expenses: MergeExpense[]
   settlements: {
     expense_id: string; amount: number; currency: Currency; from_user: string; to_user: string
-    status: ApprovalStatus
+    /** null when the repayment lost its receiver */
+    status: ApprovalStatus | null
     /** Between the two: payer and receiver are one person after the merge */
     becomes_self: boolean
     becomes_locked: boolean
@@ -171,9 +172,10 @@ function isReopened(nets: MergeNet[], exchangeRate: number | null): boolean {
 /**
  * What becomes of `count` repayments between the 臨時成員 and the account, once
  * both are `who`. Only a confirmed one is counted, so only that can cancel out;
- * the others keep their state, and a waiting one keeps asking `who`.
+ * the others keep their state, and a waiting one keeps asking `who`. A state
+ * this version does not know (null) gets no claim about the balance.
  */
-export function selfRepaymentText(status: ApprovalStatus, count: number, who: string, offlineName: string): string {
+export function selfRepaymentText(status: ApprovalStatus | null, count: number, who: string, offlineName: string): string {
   const between = `${who}和「${offlineName}」之間`
   switch (status) {
     case 'approved':
@@ -182,6 +184,8 @@ export function selfRepaymentText(status: ApprovalStatus, count: number, who: st
       return `${between}有 ${count} 筆還款還沒確認，本來就沒算進來。合併後會變成自己還自己，還是會等${who}確認，但確不確認都不影響任何人的欠款。原本是：`
     case 'rejected':
       return `${between}有 ${count} 筆還款被拒絕過，本來就沒算進來，合併後也不影響任何人的欠款。原本是：`
+    default:
+      return `${between}有 ${count} 筆還款，合併後會變成自己還自己。原本是：`
   }
 }
 
