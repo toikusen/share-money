@@ -8,6 +8,7 @@ import { MemberAvatar } from '@/components/MemberAvatar'
 import { RateWarning } from '@/components/balance/RateWarning'
 import { TripMembers } from '@/components/trips/TripMembers'
 import { fetchForeignRates } from '@/lib/actions/trips'
+import type { Versions } from '@/lib/utils/setting'
 import type { ForeignCurrency } from '@/types/database'
 import { TripSettings } from '@/components/trips/TripSettings'
 import { getRequestSiteUrl } from '@/lib/site-url'
@@ -19,8 +20,8 @@ import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
 
-type Membership = { is_manager?: boolean; profiles: MemberProfile | null }
-type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id: string | null; deleted_at: string | null }
+type Membership = { is_manager?: boolean; setting_versions?: Versions; profiles: MemberProfile | null }
+type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id: string | null; deleted_at: string | null; setting_versions?: Versions }
 
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -40,9 +41,10 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
     supabase.from('trips').select('*').eq('id', id).single(),
     supabase
       .from('trip_members')
-      .select('*, profiles(id, display_name, created_at, offline_trip_id, deleted_at)')
+      .select('*, profiles(*)')
       .eq('trip_id', id)
-      // '*': a database without is_manager (0032) then simply has no managers.
+      // '*': a database without is_manager (0032) then simply has no managers,
+      // and without setting_versions (0036) nothing that can be saved.
       // Fixed order: the first one pays the odd cents of a new equal split.
       .order('joined_at')
       .order('user_id'),
@@ -67,7 +69,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   }
 
   const members = ((memberships ?? []) as unknown as Membership[]).flatMap(m =>
-    m.profiles ? [{ ...m.profiles, is_manager: m.is_manager === true && !m.profiles.deleted_at }] : [])
+    m.profiles ? [{ ...m.profiles, is_manager: m.is_manager === true && !m.profiles.deleted_at, manager_versions: m.setting_versions }] : [])
 
   if (expensesError) {
     console.error('Failed to load trip expenses', { tripId: id, error: expensesError })
@@ -147,7 +149,8 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
               exchangeRate={trip.exchange_rate}
               rates={foreignRates}
               accounts={members.filter(m => m.id !== trip.created_by && !m.offline_trip_id && !m.deleted_at)
-                .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager }))}
+                .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager, versions: m.manager_versions }))}
+              versions={trip.setting_versions}
             />
           </div>
         </header>

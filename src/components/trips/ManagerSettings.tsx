@@ -1,16 +1,18 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { TroubleNote } from '@/components/TroubleNote'
+import { newAttempt, type Attempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
+import type { Versions } from '@/lib/utils/setting'
 import { MemberSheet, primaryClass } from './MemberSheet'
 
 type Props = {
   tripId: string
   /** Everyone who can be a manager: has an account, is not the creator */
-  members: { id: string; name: string; photo?: string; manager: boolean }[]
+  members: { id: string; name: string; photo?: string; manager: boolean; versions?: Versions }[]
   onClose: () => void
 }
 
@@ -19,10 +21,16 @@ export function ManagerSettings({ tripId, members, onClose }: Props) {
   const [saving, setSaving] = useState<string | null>(null)
   const { run, busy: isPending, trouble, setTrouble } = useWrite()
 
-  function toggle(id: string, manager: boolean) {
+  /** One for each switch as it was shown: pressing it again after a lost reply is the same request */
+  const attempts = useRef(new Map<string, Attempt>())
+
+  function toggle({ id, versions }: Props['members'][number], manager: boolean) {
     setSaving(id)
+    const shown = `${id} ${versions?.manager}`
+    const attempt = attempts.current.get(shown) ?? newAttempt(versions)
+    attempts.current.set(shown, attempt)
     // The switch moves with the refreshed page.
-    void run(() => write('setTripManager', tripId, id, manager))
+    void run(() => attempt(manager, stamp => write('setTripManager', stamp, tripId, id, manager)))
   }
 
   return (
@@ -41,7 +49,7 @@ export function ManagerSettings({ tripId, members, onClose }: Props) {
                   <span className="text-base text-ink-2">{isPending && saving === m.id ? '儲存中…' : m.manager ? '管理者' : '一般成員'}</span>
                 </span>
                 <input type="checkbox" role="switch" checked={m.manager} disabled={isPending}
-                  onChange={e => toggle(m.id, e.target.checked)} className="size-6 shrink-0 accent-accent outline-none" />
+                  onChange={e => toggle(m, e.target.checked)} className="size-6 shrink-0 accent-accent outline-none" />
               </label>
             </li>
           ))}

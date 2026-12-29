@@ -2,17 +2,20 @@
 
 import { useState } from 'react'
 import { TroubleNote } from '@/components/TroubleNote'
+import { useAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { DISPLAY_NAME_MAX_LENGTH } from '@/lib/utils/profile'
+import type { Versions } from '@/lib/utils/setting'
 
-export function DisplayNameForm({ initialName }: { initialName: string }) {
+export function DisplayNameForm({ userId, initialName, versions }: { userId: string; initialName: string; versions: Versions | undefined }) {
   const { run, busy: isPending, trouble, setTrouble } = useWrite()
+  const attempt = useAttempt(versions)
   const [saved, setSaved] = useState(false)
 
   function handleSubmit(formData: FormData) {
     setSaved(false)
-    void run(() => write('updateDisplayName', formData), () => setSaved(true))
+    void run(() => attempt(formData.get('display_name'), stamp => write('updateDisplayName', stamp, userId, formData)), () => setSaved(true))
   }
 
   return (

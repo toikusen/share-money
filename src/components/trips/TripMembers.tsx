@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { TroubleNote } from '@/components/TroubleNote'
+import { newAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { MemberAvatar } from '@/components/MemberAvatar'
@@ -13,8 +14,9 @@ import { MergeMember, type MergeCandidate } from './MergeMember'
 import { MemberSheet } from './MemberSheet'
 import { AskToMerge, PickOffline, whoCanMerge } from './MergeStart'
 import { releaseBlock } from '@/lib/utils/member-merge'
+import type { Versions } from '@/lib/utils/setting'
 
-type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean }
+type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean; setting_versions?: Versions; manager_versions?: Versions }
 
 type Props = {
   tripId: string
@@ -62,6 +64,8 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [claim, setClaim] = useState<{ url: string; copied: boolean } | null>(null)
   const { run: send, busy: isPending, trouble, setTrouble } = useWrite()
+  /** Of the name in the open dialog */
+  const rename = useRef(newAttempt(undefined))
   const addButton = useRef<HTMLButtonElement>(null)
   /** What opened the dialog. A merge or undo may remove it, then 「＋ 成員」 takes the focus. */
   const opener = useRef<HTMLElement | null>(null)
@@ -105,6 +109,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
     setConfirmRemove(false)
     setClaim(null)
     setName(next?.kind === 'member' ? next.member.display_name : '')
+    if (next?.kind === 'member') rename.current = newAttempt(next.member.setting_versions)
     setDialog(next)
   }
 
@@ -252,7 +257,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
         <ManagerSettings
           tripId={tripId}
           members={members.filter(m => m.id !== creatorId && !m.offline_trip_id && !m.deleted_at)
-            .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager === true }))}
+            .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager === true, versions: m.manager_versions }))}
           onClose={() => setDialog(null)}
         />
       )}
@@ -283,7 +288,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
             onSubmit={e => {
               e.preventDefault()
               run(() => member
-                ? write('renameOfflineMember', tripId, member.id, name)
+                ? rename.current(name, stamp => write('renameOfflineMember', stamp, tripId, member.id, name))
                 : write('addOfflineMember', tripId, name))
             }}
           >
@@ -324,7 +329,7 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
 
             <button
               type="submit"
-              disabled={isPending || !name.trim() || (!!member && name.trim() === member.display_name)}
+              disabled={isPending || !name.trim() || (!!member && !trouble && name.trim() === member.display_name)}
               className="w-full rounded-xl bg-accent text-white text-sm font-semibold py-3 hover:bg-accent-deep transition-colors disabled:opacity-50"
             >
               {isPending ? '處理中…' : member ? '儲存名字' : '新增'}

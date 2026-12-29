@@ -2,20 +2,25 @@
 
 import { useState } from 'react'
 import { TroubleNote } from '@/components/TroubleNote'
+import { useAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { BANKS, bankName, resolveBankCode } from '@/lib/utils/banks'
 import { ACCOUNT_HOLDER_MAX_LENGTH } from '@/lib/utils/payment-account'
+import type { Versions } from '@/lib/utils/setting'
 
 type Props = {
+  userId: string
   initial: { bank_code: string; account_number: string; account_holder: string | null } | null
+  versions: Versions | undefined
 }
 
 const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
 
-export function PaymentAccountForm({ initial }: Props) {
+export function PaymentAccountForm({ userId, initial, versions }: Props) {
   const { run, busy: isPending, trouble, setTrouble } = useWrite()
+  const attempt = useAttempt(versions)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [deleted, setDeleted] = useState(false)
@@ -31,13 +36,13 @@ export function PaymentAccountForm({ initial }: Props) {
     const code = resolveBankCode(String(formData.get('bank') ?? ''))
     if (!code) { setError('找不到符合的銀行,請輸入代號或名稱後從清單選擇'); return }
     formData.set('bank_code', code)
-    void run(() => write('upsertPaymentAccount', formData), () => setSaved(true))
+    void run(() => attempt([...formData], stamp => write('upsertPaymentAccount', stamp, userId, formData)), () => setSaved(true))
   }
 
   function handleDelete() {
     setError(null)
     setSaved(false)
-    void run(() => write('deletePaymentAccount'), () => setDeleted(true))
+    void run(() => attempt('delete', stamp => write('deletePaymentAccount', stamp, userId)), () => setDeleted(true))
   }
 
   if (deleted) {

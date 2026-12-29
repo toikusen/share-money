@@ -46,15 +46,15 @@ const expenses = (title, owed) => [{
 function answer(world, table, single) {
   switch (table) {
     case 'trips': {
-      const trip = { id: 't1', name: '測試帳本', type: 'travel', created_by: 'me', foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null }
+      const trip = { id: 't1', name: '測試帳本', type: 'travel', created_by: 'me', foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null, setting_versions: { rate: 0, name: 0, type: 0, dates: 0 } }
       return single ? trip : [trip]
     }
-    case 'trip_members': return Object.keys(NAMES).map(id => ({ user_id: id, profiles: { id, display_name: NAMES[id], offline_trip_id: id === 'guest' ? 't1' : null } }))
+    case 'trip_members': return Object.keys(NAMES).map(id => ({ user_id: id, setting_versions: { manager: 0 }, profiles: { id, display_name: NAMES[id], offline_trip_id: id === 'guest' ? 't1' : null } }))
     case 'expenses': return single ? { amount: 1, currency: 'TWD', trip_id: 't1', created_by: 'me' } : expenses(world.lunchTitle, world.owed)
-    case 'profiles': return single ? { display_name: NAMES.me } : []
+    case 'profiles': return single ? { display_name: NAMES.me, setting_versions: { name: 0 } } : []
     case 'rpc/trip_member_bindings': return world.bindings
     case 'rpc/unbind_member':
-    case 'rpc/set_trip_manager':
+    case 'rpc/save_trip_manager':
     case 'rpc/preview_member_merge': return { failure: 'MEMBER_UNAVAILABLE' }
     case 'rpc/record_settlement': world.writes++; return { status: 'created', actor: 'me' }
     default: return []

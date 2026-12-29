@@ -11,6 +11,7 @@ import { inBackground } from '@/lib/background'
 import { sendPushToUsers } from '@/lib/push'
 import { memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
 import { writeError } from '@/lib/utils/rpc-outcome'
+import { howToGoOn, isStamp, OLD_PAGE, settingReply, stampParams, type SettingReply, type Stamp } from '@/lib/utils/setting'
 import { mergeError, type MergeChoices, type MergeError, type MergePreview, type UndoResult } from '@/lib/utils/member-merge'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
@@ -101,12 +102,13 @@ export async function addOfflineMemberAction(tripId: string, name: string) {
   return { success: true }
 }
 
-export async function renameOfflineMemberAction(tripId: string, offlineId: string, name: string) {
+export async function renameOfflineMemberAction(stamp: Stamp, tripId: string, offlineId: string, name: string): Promise<SettingReply | ReturnType<typeof writeError>> {
+  if (!isStamp(stamp)) return { error: OLD_PAGE }
   const supabase = await createClient()
-  const { error } = await supabase.rpc('rename_offline_member', { p_offline_id: offlineId, p_name: name })
+  const { data, error } = await supabase.rpc('save_profile_name', { ...stampParams(stamp), p_user_id: offlineId, p_name: name })
   if (error) return writeError(error, offlineMemberErrorMessage(error.message, name.trim()))
   revalidatePath(`/trips/${tripId}`)
-  return { success: true }
+  return settingReply<{ name: string }>(data, '名字', ({ current }) => `現在是「${current.name}」。${howToGoOn('儲存名字', '請按「取消」')}`)
 }
 
 export async function removeOfflineMemberAction(tripId: string, offlineId: string, name: string) {
@@ -194,9 +196,10 @@ export async function unbindMemberAction(tripId: string, userId: string): Promis
 }
 
 /** Trip creator only (RPC enforces). */
-export async function setTripManagerAction(tripId: string, userId: string, manager: boolean): Promise<{ success: true } | { error: string; unsure?: true }> {
+export async function setTripManagerAction(stamp: Stamp, tripId: string, userId: string, manager: boolean): Promise<SettingReply | ReturnType<typeof writeError>> {
+  if (!isStamp(stamp)) return { error: OLD_PAGE }
   const supabase = await createClient()
-  const { error } = await supabase.rpc('set_trip_manager', { p_trip_id: tripId, p_user_id: userId, p_manager: manager })
+  const { data, error } = await supabase.rpc('save_trip_manager', { ...stampParams(stamp), p_trip_id: tripId, p_user_id: userId, p_manager: manager })
   if (error) {
     const known: Record<string, string> = {
       NOT_MEMBER: '你已經不在這個帳本裡。',
@@ -208,7 +211,8 @@ export async function setTripManagerAction(tripId: string, userId: string, manag
     return writeError(error, '沒有設定成功，請再試一次。')
   }
   revalidatePath(`/trips/${tripId}`)
-  return { success: true }
+  return settingReply<{ manager: boolean }>(data, '這位的設定', ({ current }) =>
+    `現在是${current.manager ? '管理者' : '一般成員'}，所以這次沒有變更。還是要${manager ? '設成管理者' : '取消管理者'}的話，請再按一次。`)
 }
 
 function reportMergeError(what: string, error: { message: string; code?: string } | null, sent: boolean): MergeError {

@@ -6,6 +6,8 @@ import { PaymentAccountForm } from '@/components/settings/PaymentAccountForm'
 import { SignOutButton } from '@/components/settings/SignOutButton'
 import { DeleteAccountButton } from '@/components/settings/DeleteAccountButton'
 import { NotificationToggle } from '@/components/notifications/NotificationToggle'
+import type { PaymentAccountInput } from '@/lib/utils/payment-account'
+import type { Versions } from '@/lib/utils/setting'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 
@@ -14,13 +16,10 @@ export default async function SettingsPage() {
   const user = await getAuthUser()
   if (!user) redirect('/login')
 
-  const [{ data: profile, error }, { data: paymentAccount }, { data: avatars, error: avatarError }] = await Promise.all([
-    supabase.from('profiles').select('display_name').eq('id', user.id).single(),
-    supabase
-      .from('payment_accounts')
-      .select('bank_code, account_number, account_holder')
-      .eq('user_id', user.id)
-      .maybeSingle(),
+  const [{ data: profile, error }, { data: payment, error: paymentError }, { data: avatars, error: avatarError }] = await Promise.all([
+    // '*': the name and its version from the same moment; a database without 0036 has none
+    supabase.from('profiles').select('*').eq('id', user.id).single(),
+    supabase.rpc('my_payment_account'),
     supabase.rpc('get_my_avatar'),
   ])
 
@@ -28,6 +27,10 @@ export default async function SettingsPage() {
     console.error('Failed to load profile', error)
     throw new Error('無法載入個人設定')
   }
+
+  if (paymentError) console.error('Failed to load my payment account', paymentError.code)
+  const { account: paymentAccount = null, versions: paymentVersions } =
+    (payment ?? {}) as { account?: PaymentAccountInput | null; versions?: Versions }
 
   // 讀不到照片就顯示文字頭像,其他設定照常可用
   if (avatarError) console.error('Failed to load my avatar', avatarError)
@@ -57,7 +60,7 @@ export default async function SettingsPage() {
         <section>
           <p className="text-xs font-semibold text-ink-3 mb-2 px-1">顯示名稱</p>
           <div className="bg-white rounded-2xl shadow-card p-5">
-            <DisplayNameForm initialName={profile.display_name} />
+            <DisplayNameForm userId={user.id} initialName={profile.display_name} versions={profile.setting_versions} />
           </div>
         </section>
 
@@ -78,7 +81,9 @@ export default async function SettingsPage() {
         <section>
           <p className="text-xs font-semibold text-ink-3 mb-2 px-1">收款帳戶</p>
           <div className="bg-white rounded-2xl shadow-card p-5">
-            <PaymentAccountForm initial={paymentAccount} />
+            {paymentError
+              ? <p className="text-sm text-ink-2">現在讀不到收款帳戶，請稍後重新整理。</p>
+              : <PaymentAccountForm userId={user.id} initial={paymentAccount} versions={paymentVersions} />}
           </div>
         </section>
 

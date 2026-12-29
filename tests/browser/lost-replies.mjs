@@ -3,12 +3,13 @@
  * no answer at all and a 500 while saving, in Chromium and WebKit. The page and
  * the input stay, the words are right, and one form gives at most one row.
  * SHARE-LATE-1: what arrives late does not replace what was saved after it.
+ * SHARE-RATE-1: neither does a setting, the exchange rate above all.
  *
  *   node tests/browser/lost-replies.mjs [chromium|webkit]
  *
  * Headless, with its own in-memory Supabase, on the same stand-in build as
- * settlement-refresh.mjs: SKIP_BUILD=1 reuses one. ONLY=<text> runs the tests
- * whose name contains it. SHOTS=<existing folder> saves screenshots.
+ * settlement-refresh.mjs: SKIP_BUILD=1 reuses one. ONLY=<pattern> runs the tests
+ * whose name matches it. SHOTS=<existing folder> saves screenshots.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -36,7 +37,8 @@ const row = (kind, title, from, to, amount, status = 'approved') => {
   const at = new Date().toISOString()
   return { id, kind, title, amount, currency: 'TWD', paid_by: from, created_by: 'me', note: null, version: 1, paid_at: at, created_at: at, payer: { id: from, display_name: NAMES[from] }, expense_splits: [{ expense_id: id, user_id: to, amount, approval_status: status }] }
 }
-const newTrip = () => ({ rows: [row('expense', '住宿', 'mei', 'me', 2000)], pending: [row('settlement', '還款', 'mei', 'me', 100, 'pending')], ids: new Map(), ledgers: [], down: false })
+const newTrip = () => ({ rows: [row('expense', '住宿', 'mei', 'me', 2000)], pending: [row('settlement', '還款', 'mei', 'me', 100, 'pending')], ids: new Map(), ledgers: [], down: false, versions: {}, writes: 0,
+  ledger: { name: '測試帳本', type: 'travel', start_date: null, end_date: null, foreign_currency: null, exchange_rate: null }, managers: new Set(), names: { ...NAMES }, account: null })
 
 /** Same rules as migration 0033 */
 function onceOnly(trip, { p_request_id: id, ...content }, add) {
@@ -83,14 +85,54 @@ function ledger(t, id, { p_request_id, ...a }) {
   return { trip_id, status: 'created' }
 }
 
-function answer(id, table, a, single) {
+/** A new version for what was written, with whatever function */
+const touch = (t, ...keys) => { t.writes++; for (const key of keys) t.versions[key] = ++seq }
+/**
+ * Same rules as migration 0036. `now` and `sent`: value by setting; `scope`: whose, when not the ledger's.
+ */
+function setting(t, { p_request_id: id, p_versions, p_earlier }, now, sent, current, write, scope = '') {
+  const known = t.ids.get(id), version = f => t.versions[f + scope] ?? 0
+  const pick = fields => Object.fromEntries(fields.map(f => [f, version(f)]))
+  const blocked = Object.keys(sent).filter(f => JSON.stringify(now[f]) !== JSON.stringify(sent[f])
+    && (known || !(p_versions[f] === version(f) || p_earlier.some(e => t.ids.get(e)?.[f + scope] === version(f)))))
+  if (blocked.length) return { status: 'conflict', fields: blocked, versions: pick(blocked), was_saved: !!known, current: structuredClone(current) }
+  if (known) return { status: 'already_done', versions: pick(Object.keys(sent)) }
+  write(); touch(t, ...Object.keys(sent).map(f => f + scope))
+  t.ids.set(id, Object.fromEntries(Object.keys(sent).map(f => [f + scope, version(f)])))
+  return { status: 'saved', versions: pick(Object.keys(sent)) }
+}
+const ledgerNow = t => ({ name: t.ledger.name, type: t.ledger.type, start: t.ledger.start_date, end: t.ledger.end_date, currency: t.ledger.foreign_currency, rate: t.ledger.exchange_rate, has_expenses: t.rows.length > 0 })
+const setRate = (t, a) => setting(t, a, { rate: [t.ledger.foreign_currency, t.ledger.exchange_rate] }, { rate: [a.p_currency, a.p_rate] }, ledgerNow(t), () => Object.assign(t.ledger, { foreign_currency: a.p_currency, exchange_rate: a.p_rate }))
+
+function answer(id, table, a, single, method) {
   const t = trips.get(id)
   switch (table) {
-    case 'trips': return { id, name: '測試帳本', type: 'travel', created_by: 'me', foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null }
-    case 'trip_members': return Object.keys(NAMES).filter(user => user !== t.left).map(user => ({ trip_id: id, user_id: user, joined_at: '2026-01-01T00:00:00Z', is_manager: false, profiles: { id: user, display_name: NAMES[user], offline_trip_id: user === 'dad' ? id : null, deleted_at: null } }))
+    case 'rpc/save_trip_rate': case 'rpc/save_trip_currency': return setRate(t, a)
+    case 'rpc/save_trip_info': {
+      const { name, type, start_date: start, end_date: end } = t.ledger
+      return setting(t, a, { name, type, dates: { start, end } }, a.p_changes, ledgerNow(t), () => {
+        const { dates, ...rest } = a.p_changes
+        Object.assign(t.ledger, rest, dates && { start_date: dates.start, end_date: dates.end })
+      })
+    }
+    case 'rpc/save_trip_manager': return setting(t, a, { manager: t.managers.has(a.p_user_id) }, { manager: a.p_manager }, { manager: t.managers.has(a.p_user_id) }, () => t.managers[a.p_manager ? 'add' : 'delete'](a.p_user_id), a.p_user_id)
+    case 'rpc/save_profile_name': return setting(t, a, { name: t.names[a.p_user_id] }, { name: a.p_name }, { name: t.names[a.p_user_id] }, () => { t.names[a.p_user_id] = a.p_name }, a.p_user_id)
+    case 'rpc/my_payment_account': return { account: t.account, versions: { payment: t.versions.payment ?? 0 } }
+    case 'rpc/save_payment_account': return setting(t, a, { payment: t.account }, { payment: a.p_account }, t.account, () => { t.account = a.p_account })
+    case 'rpc/drop_payment_account': return setting(t, a, { payment: t.account }, { payment: null }, t.account, () => { t.account = null })
+    // What the website used before 0036: whatever arrives last wins
+    case 'rpc/update_trip_exchange_rate': t.ledger.exchange_rate = a.p_rate; touch(t, 'rate'); return null
+    case 'rpc/update_trip_currency': Object.assign(t.ledger, { foreign_currency: a.p_foreign_currency, exchange_rate: a.p_rate }); touch(t, 'rate'); return null
+    case 'rpc/update_trip_info': Object.assign(t.ledger, { name: a.p_name, type: a.p_type, start_date: a.p_start_date, end_date: a.p_end_date }); touch(t, 'name', 'type', 'dates'); return null
+    case 'rpc/set_trip_manager': t.managers[a.p_manager ? 'add' : 'delete'](a.p_user_id); touch(t, `manager${a.p_user_id}`); return null
+    case 'rpc/rename_offline_member': t.names[a.p_offline_id] = a.p_name; touch(t, `name${a.p_offline_id}`); return null
+    case 'trips': return { id, created_by: 'me', invite_token: 'x', ...t.ledger, setting_versions: { rate: 0, name: 0, type: 0, dates: 0, ...t.versions } }
+    case 'trip_members': return Object.keys(NAMES).filter(user => user !== t.left).map(user => ({ trip_id: id, user_id: user, joined_at: '2026-01-01T00:00:00Z', is_manager: t.managers.has(user), setting_versions: { manager: t.versions[`manager${user}`] ?? 0 }, profiles: { id: user, display_name: t.names[user], offline_trip_id: user === 'dad' ? id : null, deleted_at: null, setting_versions: { name: t.versions[`name${user}`] ?? 0 } } }))
     case 'expenses': return single ? { amount: 1, currency: 'TWD', trip_id: id, created_by: 'me' } : t.rows
     case 'expense_splits': return t.pending.filter(r => r.expense_splits[0].approval_status === 'pending').map(r => ({ settlement: { ...r, trip_id: id, trip: { name: '測試帳本' }, payer: { display_name: NAMES.mei } } }))
-    case 'profiles': return single ? { display_name: NAMES.me } : []
+    case 'profiles':
+      if (method === 'PATCH') { t.names.me = a.display_name; touch(t, 'nameme'); return null }
+      return single ? { display_name: t.names.me, setting_versions: { name: t.versions.nameme ?? 0 } } : []
     case 'rpc/create_expense_with_splits': spend(t, a); return 'new'
     case 'rpc/create_settlement': repay(t, a); return 'new'
     case 'rpc/create_expense_once': return onceOnly(t, a, () => spend(t, a))
@@ -117,7 +159,11 @@ function answer(id, table, a, single) {
     case 'rpc/create_trip_once': return ledger(t, id, a)
     case 'rpc/create_trip': return ledger(t, id, a).trip_id
     case 'rpc/add_offline_member': return 'new'
-    case 'payment_accounts': return null
+    case 'payment_accounts':
+      if (method === 'GET') return t.account
+      t.account = method === 'DELETE' ? null : { bank_code: a.bank_code, account_number: a.account_number, account_holder: a.account_holder }
+      touch(t, 'payment')
+      return null
     default: return []
   }
 }
@@ -128,7 +174,7 @@ const api = http.createServer(async (req, res) => {
   if (!pathname.startsWith('/rest/') && !pathname.startsWith('/auth/')) { res.writeHead(404).end(); return }
   const { email } = JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url'))
   const result = pathname.startsWith('/auth/') ? { id: 'me', aud: 'authenticated', role: 'authenticated', email }
-    : answer(email.split('@')[0], pathname.replace('/rest/v1/', ''), raw ? JSON.parse(raw) : {}, (req.headers.accept ?? '').includes('pgrst.object'))
+    : answer(email.split('@')[0], pathname.replace('/rest/v1/', ''), raw ? JSON.parse(raw) : {}, (req.headers.accept ?? '').includes('pgrst.object'), req.method)
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result))
 })
 function sessionCookie(id) {
@@ -147,9 +193,10 @@ const FATES = {
   error: route => route.fulfill({ status: 500, contentType: 'text/html', body: 'Internal Server Error' }),
   silent: () => {},
 }
-async function open(browser, where = '') {
+async function open(browser, where = '', prepare = () => {}) {
   const id = `t${++seq}`
   trips.set(id, newTrip())
+  prepare(trips.get(id))
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' })
   await context.addCookies([{ name: 'sb-localhost-auth-token', value: sessionCookie(id), domain: 'localhost', path: '/' }])
   await context.addInitScript(() => localStorage.setItem('push-prompt-dismissed', '1'))
@@ -230,9 +277,166 @@ async function nameLedger(page) {
   if (await page.locator('#new-trip-rate').count()) await page.fill('#new-trip-rate', '0.2')
 }
 
+const ledgerSettings = page => page.getByRole('button', { name: '設定', exact: true }).click()
+const yen = trip => { Object.assign(trip.ledger, { foreign_currency: 'JPY', exchange_rate: 0.2 }); trip.rows.push({ ...row('expense', '壽司', 'mei', 'me', 1000), currency: 'JPY' }) }
+async function sendRate(page, rate) {
+  await page.fill('#trip-rate', rate)
+  await page.getByRole('button', { name: '更新匯率' }).click()
+}
+const blocked = (page, text) => page.getByRole('alert').filter({ hasText: text }).filter({ hasText: '剛剛被改過（也可能是你先前送出的那次）' }).waitFor()
+const refused = reply => check(reply.changed === true && /剛剛被改過/.test(reply.error), `the late one was told ${JSON.stringify(reply)}`)
+const same = (is, want, what) => check(JSON.stringify(is) === JSON.stringify(want), `${what}: ${JSON.stringify(is)}`)
+/** Somebody else, or my other phone, writes meanwhile. */
+const elsewhere = (trip, change, ...keys) => { change(trip); touch(trip, ...keys) }
+
 // ---------- Tests ----------
 
 const TESTS = {
+  async 'rate: the first request arrives after the second: the amounts stay'(browser) {
+    const { page, trip, id } = await open(browser, '', yen)
+    await ledgerSettings(page)
+    const deliver = late(page, id)
+    await sendRate(page, '0.3'); await unsure(page)
+    await sendRate(page, '0.25'); await page.getByText('已更新匯率').waitFor()
+    refused(await deliver())
+    same(trip.ledger.exchange_rate, 0.25, 'rate')
+    await page.goto(`${APP}/trips/${id}/balance`); await page.waitForLoadState('networkidle')
+    // 2000 + 1000 yen at 0.25; it would be 2300 at the late rate
+    await page.getByText('NT$2,250').first().waitFor()
+    check(await page.getByText('NT$2,300').count() === 0, 'the late rate counts'); await shot(page, 'late-rate-balance')
+  },
+  async 'rate: put back to what it was, then the change arrives'(browser) {
+    const { page, trip, id } = await open(browser, '', yen)
+    await ledgerSettings(page)
+    const deliver = late(page, id)
+    await sendRate(page, '0.3'); await unsure(page)
+    await sendRate(page, '0.2'); await page.getByText('已更新匯率').waitFor()
+    refused(await deliver()); same(trip.ledger.exchange_rate, 0.2, 'rate')
+  },
+  async 'rate: reply lost, sent again, then another one'(browser) {
+    const { page, trip } = await open(browser, '', yen)
+    await ledgerSettings(page)
+    page.fates.push('lost')
+    await sendRate(page, '0.3'); await unsure(page)
+    await sendRate(page, '0.3'); await page.getByText('已更新匯率').waitFor()
+    same([trip.ledger.exchange_rate, trip.writes], [0.3, 1], 'written once')
+    page.fates.push('lost')
+    await sendRate(page, '0.31'); await unsure(page)
+    await sendRate(page, '0.32'); await page.getByText('已更新匯率').waitFor()
+    same(trip.ledger.exchange_rate, 0.32, 'rate')
+  },
+  async 'rate: changed by somebody else while the form is open'(browser) {
+    const { page, trip } = await open(browser, '', yen)
+    await ledgerSettings(page)
+    elsewhere(trip, t => { t.ledger.exchange_rate = 0.22 }, 'rate')
+    await sendRate(page, '0.3'); await blocked(page, '現在是 1 JPY = 0.22 TWD')
+    await shot(page, 'rate-blocked')
+    check(await page.inputValue('#trip-rate') === '0.3', 'the input is gone'); same(trip.ledger.exchange_rate, 0.22, 'rate')
+    await page.getByRole('button', { name: '更新匯率' }).click(); await page.getByText('已更新匯率').waitFor()
+    same(trip.ledger.exchange_rate, 0.3, 'rate'); await stayed(page)
+  },
+  async 'currency: the first request arrives after the second'(browser) {
+    const { page, trip, id } = await open(browser, '', t => { t.rows = []; Object.assign(t.ledger, { foreign_currency: 'JPY', exchange_rate: 0.2 }) })
+    await ledgerSettings(page)
+    const choose = async (currency, rate) => {
+      await page.getByLabel('外幣幣別').selectOption(currency); await page.getByLabel('匯率', { exact: true }).fill(rate)
+      await page.getByRole('button', { name: '更新匯率' }).click()
+    }
+    const deliver = late(page, id)
+    await choose('USD', '32'); await unsure(page)
+    await choose('KRW', '0.02'); await page.getByText(/1 .+ = NT\$0\.02/).first().waitFor()
+    refused(await deliver()); same([trip.ledger.foreign_currency, trip.ledger.exchange_rate], ['KRW', 0.02], 'currency')
+  },
+  async 'currency: somebody else started another one: the form and the message stay'(browser) {
+    const { page, trip } = await open(browser)
+    await ledgerSettings(page)
+    await page.getByRole('button', { name: '＋ 開啟外幣記帳' }).click()
+    await page.getByLabel('外幣幣別').selectOption('USD'); await page.getByLabel('匯率', { exact: true }).fill('32')
+    elsewhere(trip, t => Object.assign(t.ledger, { foreign_currency: 'JPY', exchange_rate: 0.2 }), 'rate')
+    await page.getByRole('button', { name: '開啟', exact: true }).click()
+    await blocked(page, '現在是 1 JPY = 0.2 TWD，而且已經有費用，不能再換幣別'); await page.waitForTimeout(1500)
+    await shot(page, 'currency-blocked')
+    check(await page.getByLabel('匯率', { exact: true }).inputValue() === '32', 'the input is gone'); same(trip.ledger.foreign_currency, 'JPY', 'currency')
+  },
+  async 'managers: the first request arrives after the second'(browser) {
+    const { page, trip, id } = await open(browser)
+    await ledgerSettings(page); await page.getByRole('button', { name: '設定管理者' }).click()
+    const mei = page.getByRole('switch', { name: /張小美/ })
+    const deliver = late(page, id)
+    await mei.click(); await unsure(page)
+    page.fates.push('lost')
+    await mei.click(); await unsure(page)
+    same([[...trip.managers], trip.writes], [['mei'], 1], 'manager')
+    await mei.click(); await page.getByRole('switch', { name: /張小美/, checked: true }).waitFor(); same(trip.writes, 1, 'written once')
+    await mei.click(); await page.getByRole('switch', { name: /張小美/, checked: false }).waitFor()
+    const { success } = await deliver()
+    check(!success, 'the late one was accepted'); same([...trip.managers], [], 'managers')
+  },
+  async 'managers: changed on another phone: says what it is, pressing again does it'(browser) {
+    const { page, trip } = await open(browser)
+    await ledgerSettings(page); await page.getByRole('button', { name: '設定管理者' }).click()
+    elsewhere(trip, () => {}, 'managermei')
+    await page.getByRole('switch', { name: /張小美/ }).click(); await blocked(page, '現在是一般成員，所以這次沒有變更')
+    await shot(page, 'manager-blocked'); same([...trip.managers], [], 'managers')
+    await page.getByRole('switch', { name: /張小美/ }).click(); await page.getByRole('switch', { name: /張小美/, checked: true }).waitFor()
+  },
+  async 'payment account: a late one and a late deletion change nothing'(browser) {
+    const { page, trip, id } = await open(browser, '/settings')
+    const form = page.locator('form', { has: page.locator('#account_number') })
+    const store = async number => { await page.fill('#bank', '700'); await page.fill('#account_number', number); await form.getByRole('button', { name: '儲存' }).click() }
+    const first = late(page, id)
+    await store('111111'); await unsure(page)
+    await store('222222'); await form.getByText('已更新').waitFor()
+    refused(await first()); same(trip.account.account_number, '222222', 'account')
+    const deletion = late(page, id)
+    await form.getByRole('button', { name: '刪除帳戶' }).click(); await unsure(page)
+    await store('333333'); await form.getByText('已更新').waitFor()
+    refused(await deletion()); same(trip.account.account_number, '333333', 'account')
+  },
+  async 'payment account: changed on another phone while the form is open'(browser) {
+    const { page, trip } = await open(browser, '/settings')
+    elsewhere(trip, t => { t.account = { bank_code: '808', account_number: '999999', account_holder: null } }, 'payment')
+    const form = page.locator('form', { has: page.locator('#account_number') })
+    await page.fill('#bank', '700'); await page.fill('#account_number', '111111')
+    await form.getByRole('button', { name: '儲存' }).click(); await blocked(page, /現在是 808 .*999999。你填的還沒有存進去/)
+    await shot(page, 'account-blocked')
+    check(await page.inputValue('#account_number') === '111111', 'the input is gone'); same(trip.account.account_number, '999999', 'account')
+    await form.getByRole('button', { name: '儲存' }).click(); await form.getByText('已更新').waitFor(); same(trip.account.account_number, '111111', 'account')
+  },
+  async 'names: the first request arrives after the second'(browser) {
+    const mine = await open(browser, '/settings')
+    const save = async name => { await mine.page.fill('#display_name', name); await mine.page.locator('form', { has: mine.page.locator('#display_name') }).getByRole('button', { name: '儲存' }).click() }
+    const first = late(mine.page, mine.id)
+    await save('舊的'); await unsure(mine.page); await save('新的'); await mine.page.getByText('已更新').waitFor()
+    refused(await first()); same(mine.trip.names.me, '新的', 'my name')
+
+    const { page, trip, id } = await open(browser)
+    await page.getByRole('button', { name: /^3 人/ }).click(); await page.getByRole('button', { name: /爸爸/ }).click()
+    const rename = async name => { await page.fill('#member-name', name); await page.getByRole('button', { name: '儲存名字' }).click() }
+    const second = late(page, id)
+    await rename('阿爸'); await unsure(page); await rename('老爸'); await page.locator('#member-name').waitFor({ state: 'detached' })
+    refused(await second()); same(trip.names.dad, '老爸', 'their name')
+  },
+  async 'ledger: a name from one phone, dates from another, both stay'(browser) {
+    const { page, trip, id } = await open(browser)
+    await ledgerSettings(page)
+    elsewhere(trip, t => { t.ledger.name = '東京' }, 'name')
+    await page.getByRole('button', { name: '單日' }).click(); await page.getByLabel('日期', { exact: true }).fill('2026-03-01')
+    const deliver = late(page, id)
+    await page.getByRole('button', { name: '儲存名稱和日期' }).click(); await unsure(page)
+    await page.getByLabel('日期', { exact: true }).fill('2026-03-02')
+    await page.getByRole('button', { name: '儲存名稱和日期' }).click(); await page.getByRole('heading', { name: '帳本設定' }).waitFor({ state: 'detached' })
+    refused(await deliver()); same([trip.ledger.name, trip.ledger.start_date, trip.ledger.end_date], ['東京', '2026-03-02', '2026-03-02'], 'ledger')
+
+    await ledgerSettings(page)
+    elsewhere(trip, t => { t.ledger.name = '大阪' }, 'name')
+    await page.fill('#edit-trip-name', '京都')
+    await page.getByRole('button', { name: '儲存名稱和日期' }).click(); await blocked(page, '現在是「大阪」')
+    await shot(page, 'ledger-blocked')
+    check(await page.inputValue('#edit-trip-name') === '京都', 'the input is gone')
+    await page.getByRole('button', { name: '儲存名稱和日期' }).click(); await page.getByRole('heading', { name: '帳本設定' }).waitFor({ state: 'detached' })
+    same(trip.ledger.name, '京都', 'name')
+  },
   async 'expense: no connection before sending'(browser) {
     const { page, context, trip } = await open(browser)
     await fill(page)
@@ -870,7 +1074,7 @@ try {
   exited.catch(() => {})
   app.stdout.resume()
   const browsers = Object.fromEntries(await Promise.all(ENGINES.map(async ([engine, type]) => [engine, await type.launch({ headless: true })])))
-  const jobs = ENGINES.flatMap(([engine]) => Object.keys(TESTS).filter(name => !ONLY || name.includes(ONLY)).map(name => ({ engine, name })))
+  const jobs = ENGINES.flatMap(([engine]) => Object.keys(TESTS).filter(name => !ONLY || new RegExp(ONLY).test(name)).map(name => ({ engine, name })))
   await Promise.all(Array.from({ length: Number(process.env.WORKERS ?? 8) }, async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
       const { engine, name } = job

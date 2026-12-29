@@ -105,7 +105,7 @@ describe('POST /api/write', () => {
       ['no connection', { name: 'AuthRetryableFetchError', status: 0 }], ['a 500', { name: 'AuthApiError', status: 500 }], ['a 429', { name: 'AuthApiError', status: 429 }],
     ]
     // Refused by the database, and asked before anything is written
-    const asks: [string, unknown[]][] = [['deleteExpense', ['e1', 't1', 1]], ['createExpense', [expense]], ['deleteTrip', ['t1']], ['deletePaymentAccount', []], ['switchAvatar', [null, 'text']]]
+    const asks: [string, unknown[]][] = [['deleteExpense', ['e1', 't1', 1]], ['createExpense', [expense]], ['deleteTrip', ['t1']], ['deletePaymentAccount', [{ requestId: 'q1', versions: { payment: 1 }, earlier: [] }, 'me']], ['switchAvatar', [null, 'text']]]
     it.each(signedOut)('%s: sign in again', async (_, error) => {
       rpc.mockResolvedValue(denied)
       getUser.mockResolvedValue({ data: { user: null }, error })

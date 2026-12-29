@@ -3,8 +3,10 @@
 import { useState } from 'react'
 import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
 import { TroubleNote } from '@/components/TroubleNote'
+import { useAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
+import type { Versions } from '@/lib/utils/setting'
 import type { ForeignCurrency } from '@/types/database'
 
 type Props = {
@@ -13,6 +15,8 @@ type Props = {
   currency: ForeignCurrency | null
   rate: number | null
   rates: Record<ForeignCurrency, number | null>
+  versions: Versions | undefined
+  onSaved: () => void
 }
 
 const DEFAULT_CURRENCY: ForeignCurrency = 'JPY'
@@ -25,11 +29,13 @@ const DEFAULT_CURRENCY: ForeignCurrency = 'JPY'
  * - currency set: the trip has no expenses yet, so the currency can still change.
  * Once a foreign ledger has expenses only the rate can change (TripSettings).
  */
-export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: initialRate, rates }: Props) {
+export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: initialRate, rates, versions, onSaved }: Props) {
   const [open, setOpen] = useState(initialCurrency != null)
   const [currency, setCurrency] = useState<ForeignCurrency>(initialCurrency ?? DEFAULT_CURRENCY)
   const [rate, setRate] = useState(String(initialRate ?? rates[DEFAULT_CURRENCY] ?? ''))
   const { run, busy: pending, trouble, setTrouble } = useWrite()
+  const attempt = useAttempt(versions)
+  const button = initialCurrency == null ? '開啟' : '更新匯率'
 
   function onCurrencyChange(next: ForeignCurrency) {
     setCurrency(next)
@@ -39,7 +45,8 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault()
-    void run(() => write('updateTripCurrency', tripId, currency, parseFloat(rate)))
+    const next = parseFloat(rate)
+    void run(() => attempt([currency, next], stamp => write('updateTripCurrency', stamp, tripId, currency, next, button)), onSaved)
   }
 
   if (!open) {
@@ -83,7 +90,7 @@ export function TripCurrencyEditor({ tripId, currency: initialCurrency, rate: in
         disabled={pending}
         className="min-h-11 rounded-xl bg-accent/10 px-4 font-semibold text-accent-deep hover:bg-accent/15 transition-colors disabled:opacity-50"
       >
-        {initialCurrency == null ? '開啟' : '更新匯率'}
+        {button}
       </button>
       {initialCurrency == null && (
         <p className="w-full text-ink-2">已記錄的台幣支出維持台幣，不會被換算</p>
