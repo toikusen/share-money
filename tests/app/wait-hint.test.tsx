@@ -15,14 +15,12 @@ vi.mock('@/components/balance/RecordSettlementButton', async importActual => {
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: db.me }),
   createClient: async () => ({
-    from(table: string) {
-      const query = { select: () => query, eq: () => query, single: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve({ data: db.tables[table], error: null }).then(ok) }
-      return query
-    },
+    from: () => ledgerQuery({ trip: db.tables.trips, members: db.tables.trip_members as unknown[], expenses: db.tables.expenses as unknown[] }),
     rpc: async () => ({ data: [], error: null }),
   }),
 }))
 
+import { ledgerQuery } from '../fake-ledger.mjs'
 import BalancePage from '@/app/(app)/trips/[id]/balance/page'
 import { settlementLine } from '@/lib/utils/settlement-line'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'

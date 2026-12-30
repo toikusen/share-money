@@ -1,4 +1,5 @@
 import { loadTripPhotos } from '@/lib/avatars'
+import { readLedger } from '@/lib/ledger'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { needsRate } from '@/lib/utils/daily-spend'
@@ -53,38 +54,19 @@ export async function loadAppTrips(): Promise<AppTrips> {
   return { me: user.id, trips: rows }
 }
 
-type LedgerRow = AppTrip & {
-  members: { user_id: string; profiles: Member | null }[]
-  member_count: { count: number }[]
-  expenses: AppLedger['expenses']
-  expense_count: { count: number }[]
-}
-
 /** null: there is none, or the caller is not in it. Bank accounts are not even asked for. */
 export async function loadAppLedger(tripId: string): Promise<AppLedger | null> {
   if (!UUID.test(tripId)) return null
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
 
-  // One question, so one moment: read apart, somebody removed in between would
-  // get their ledger without its expenses, and a new rate the old amounts.
-  const [{ data, error }, photos] = await Promise.all([
-    supabase
-      .from('trips')
-      .select(`${TRIP}, members:trip_members(${MEMBER}), member_count:trip_members(count), expenses(${EXPENSE}), expense_count:expenses(count)`)
-      .eq('id', tripId)
-      .order('joined_at', { referencedTable: 'members' })
-      .order('user_id', { referencedTable: 'members' })
-      .order('paid_at', { referencedTable: 'expenses', ascending: false })
-      .order('created_at', { referencedTable: 'expenses', ascending: false })
-      .maybeSingle(),
+  const [ledger, photos] = await Promise.all([
+    readLedger<AppTrip, { user_id: string; profiles: Member | null }, AppLedger['expenses'][number]>(supabase, tripId, { trip: TRIP, members: MEMBER, expenses: EXPENSE }),
     loadTripPhotos(supabase, tripId),
   ])
-  if (error) throw error
-  if (!data) return null
-  const { members: memberships, member_count, expenses: records, expense_count, ...trip } = data as unknown as LedgerRow
-  const members = allRows('members', memberships, member_count?.[0]?.count).flatMap(m => (m.profiles ? [m.profiles] : []))
-  const expenses = allRows('expenses', records, expense_count?.[0]?.count)
+  if (!ledger) return null
+  const { trip, members: memberships, expenses } = ledger
+  const members = memberships.flatMap(m => (m.profiles ? [m.profiles] : []))
   // Row security hides the ledger from everybody else already.
   if (!memberships.some(m => m.user_id === user.id)) return null
 

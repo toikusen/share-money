@@ -2,6 +2,7 @@ import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { loadTripPhotos } from '@/lib/avatars'
+import { readLedger } from '@/lib/ledger'
 import { approxForeign, usableRate } from '@/lib/utils/currency'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { buildSettlementView, type LedgerRecord, type SettlementRow } from '@/lib/utils/settlement-view'
@@ -12,22 +13,27 @@ import { RateWarning } from '@/components/balance/RateWarning'
 import { CalculationSection, PaymentHistorySection } from '@/components/balance/SettlementDetails'
 import { RecordSettlementButton } from '@/components/balance/RecordSettlementButton'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
+import type { Trip } from '@/types/database'
 
 type MemberProfile = { id: string; display_name: string; offline_trip_id: string | null }
+
+const COLUMNS = {
+  trip: '*',
+  members: 'user_id, profiles(id, display_name, offline_trip_id)',
+  expenses: 'id, title, amount, currency, paid_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)',
+}
 
 export default async function BalancePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const supabase = await createClient()
 
-  const [user, { data: trip, error: tripError }, { data: memberships, error: membershipsError }, { data: expenseRecords, error: expensesError }, { data: paymentAccounts }, photos] =
+  const [user, ledger, { data: paymentAccounts }, photos] =
     await Promise.all([
       getAuthUser(),
-      supabase.from('trips').select('*').eq('id', id).single(),
-      supabase.from('trip_members').select('user_id, profiles(id, display_name, offline_trip_id)').eq('trip_id', id),
-      supabase
-        .from('expenses')
-        .select('id, title, amount, currency, paid_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)')
-        .eq('trip_id', id),
+      readLedger<Trip, { profiles: MemberProfile }, LedgerRecord>(supabase, id, COLUMNS).catch(error => {
+        console.error('Failed to load the ledger for balance', { tripId: id, error })
+        throw new Error('無法載入帳本')
+      }),
       supabase.rpc('get_trip_payment_accounts', { p_trip_id: id }),
       loadTripPhotos(supabase, id),
     ])
@@ -39,25 +45,10 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
       .map(a => [a.user_id, a])
   )
 
-  if (tripError && tripError.code !== 'PGRST116') {
-    console.error('Failed to load trip for balance', { tripId: id, error: tripError })
-    throw new Error('無法載入帳本')
-  }
-  if (!trip) notFound()
+  if (!ledger) notFound()
+  const { trip, members, expenses: records } = ledger
 
-  if (membershipsError) {
-    console.error('Failed to load trip members for balance', { tripId: id, error: membershipsError })
-    throw new Error('無法載入帳本成員')
-  }
-
-  if (expensesError) {
-    console.error('Failed to load expenses for balance', { tripId: id, error: expensesError })
-    throw new Error('無法載入費用明細')
-  }
-
-  const profiles = new Map(
-    (memberships ?? []).map(m => m.profiles as unknown as MemberProfile).map(p => [p.id, p])
-  )
+  const profiles = new Map(members.map(m => [m.profiles.id, m.profiles]))
   const personOf = (userId: string): Person => ({
     id: userId,
     name: profiles.get(userId)?.display_name ?? '未知成員',
@@ -69,7 +60,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
   // 純 TWD 帳本沒有匯率;用 1 數學上等價(金額本來就是 TWD)
   const exchangeRate = usableRate(trip.exchange_rate)
   const view = buildSettlementView({
-    records: (expenseRecords ?? []) as LedgerRecord[],
+    records,
     memberIds: [...profiles.keys()],
     meId,
     foreignCurrency: trip.foreign_currency,
@@ -126,7 +117,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
       </div>
 
       <h1 className="pt-2.5 pb-3 text-[1.45rem] font-bold leading-normal">結算</h1>
-      {needsRate((expenseRecords ?? []) as LedgerRecord[], trip.exchange_rate) && <RateWarning />}
+      {needsRate(records, trip.exchange_rate) && <RateWarning />}
 
       <SettlementResult view={view} meId={meId} everyone={[...profiles.keys()]} personOf={personOf} estimate={estimate} action={recordButton} />
 

@@ -11,6 +11,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import http from 'node:http'
+import { ledgerRow } from '../fake-ledger.mjs'
 import { endWithMe } from './leave-nothing.mjs'
 
 const APP_PORT = Number(process.env.APP_PORT ?? 3277)
@@ -44,7 +45,7 @@ const api = http.createServer(async (req, res) => {
   if (!pathname.endsWith('/trips')) return reply([])
   const trip = { id: TRIP, name: who, type: 'other', created_by: who, created_at: '2026-01-01', start_date: null, end_date: null, foreign_currency: null, exchange_rate: null }
   const row = searchParams.has('id')
-    ? { ...trip, members: [{ user_id: who, profiles: { id: who, display_name: who } }], member_count: [{ count: 1 }], expenses: [], expense_count: [{ count: 0 }] }
+    ? ledgerRow(searchParams, { trip, members: [{ user_id: who, profiles: { id: who, display_name: who } }], expenses: [] })
     : { ...trip, mine: [{ user_id: who }], members: [{ count: 1 }] }
   return reply([row], 200, { 'content-range': '0-0/1' })
 })

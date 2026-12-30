@@ -16,6 +16,7 @@ import { once } from 'node:events'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium, webkit } from 'playwright-core'
+import { countOf, restAnswer } from '../fake-ledger.mjs'
 import { endWithMe } from './leave-nothing.mjs'
 
 const APP_PORT = Number(process.env.APP_PORT ?? 3277)
@@ -170,12 +171,12 @@ function answer(id, table, a, single, method) {
 const api = http.createServer(async (req, res) => {
   let raw = ''
   for await (const chunk of req) raw += chunk
-  const { pathname } = new URL(req.url, 'http://api')
+  const url = new URL(req.url, 'http://api'), { pathname } = url
   if (!pathname.startsWith('/rest/') && !pathname.startsWith('/auth/')) { res.writeHead(404).end(); return }
   const { email } = JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url'))
   const result = pathname.startsWith('/auth/') ? { id: 'me', aud: 'authenticated', role: 'authenticated', email }
-    : answer(email.split('@')[0], pathname.replace('/rest/v1/', ''), raw ? JSON.parse(raw) : {}, (req.headers.accept ?? '').includes('pgrst.object'), req.method)
-  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result))
+    : restAnswer(url, table => answer(email.split('@')[0], table, raw ? JSON.parse(raw) : {}, (req.headers.accept ?? '').includes('pgrst.object'), req.method))
+  res.writeHead(200, { 'content-type': 'application/json', ...countOf(result) }).end(JSON.stringify(result))
 })
 function sessionCookie(id) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')

@@ -32,8 +32,9 @@ export function calculateMemberStats(
     entry(expense.paid_by).paid += convertToTWD(expense.amount, expense.currency, exchangeRate)
   }
 
+  const byId = new Map(expenses.map(e => [e.id, e]))
   for (const split of splits) {
-    const expense = expenses.find(e => e.id === split.expense_id)!
+    const expense = byId.get(split.expense_id)!
     entry(split.user_id).owed += convertToTWD(split.amount, expense.currency, exchangeRate)
   }
 
@@ -57,8 +58,9 @@ export function calculateNetBalances(
     netMap.set(expense.paid_by, (netMap.get(expense.paid_by) ?? 0) + paid)
   }
 
+  const byId = new Map(expenses.map(e => [e.id, e]))
   for (const split of splits) {
-    const expense = expenses.find(e => e.id === split.expense_id)!
+    const expense = byId.get(split.expense_id)!
     const owed = convertToTWD(split.amount, expense.currency, exchangeRate)
     netMap.set(split.user_id, (netMap.get(split.user_id) ?? 0) - owed)
   }

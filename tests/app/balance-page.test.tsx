@@ -9,15 +9,12 @@ vi.mock('@/lib/actions/expenses', () => ({ createSettlementAction: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: 'me' }),
   createClient: async () => ({
-    from(table: string) {
-      const result = { data: db.tables[table], error: null }
-      const query = { select: () => query, eq: () => query, single: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve(result).then(ok) }
-      return query
-    },
+    from: () => ledgerQuery({ trip: db.tables.trips, members: db.tables.trip_members as unknown[], expenses: db.tables.expenses as unknown[] }),
     rpc: async (name: string) => (name === 'get_trip_avatars' ? db.photos : { data: [], error: null }),
   }),
 }))
 
+import { ledgerQuery } from '../fake-ledger.mjs'
 import BalancePage from '@/app/(app)/trips/[id]/balance/page'
 
 let seq = 0

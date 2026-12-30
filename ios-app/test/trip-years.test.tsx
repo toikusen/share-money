@@ -16,14 +16,15 @@ vi.mock('@/components/expenses/ExpenseList', () => ({ ExpenseList: () => null })
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: 'me' }),
   createClient: async () => ({
-    from(table: string) {
-      const query = { select: () => query, eq: () => query, order: () => query, single: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve({ data: table === 'trips' ? db.trips : [], error: null }).then(ok) }
-      return query
+    from() {
+      const list = { eq: () => list, order: () => list, then: (ok: (r: unknown) => unknown) => Promise.resolve({ data: db.trips, error: null }).then(ok) }
+      return { select: (columns: string) => (columns.includes('expenses_count') ? ledgerQuery({ trip: db.trips, members: [], expenses: [] }).select(columns) : list) }
     },
     rpc: async () => ({ data: [], error: null }),
   }),
 }))
 
+import { ledgerQuery } from '../../tests/fake-ledger.mjs'
 import TripsPage from '@/app/(app)/trips/page'
 import TripPage from '@/app/(app)/trips/[id]/page'
 import { Trips } from '../src/Trips'

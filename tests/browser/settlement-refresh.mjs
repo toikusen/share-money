@@ -15,6 +15,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import http from 'node:http'
 import { chromium } from 'playwright-core'
+import { countOf, restAnswer } from '../fake-ledger.mjs'
 import { endWithMe } from './leave-nothing.mjs'
 
 const ROUNDS = Number(process.argv[2] ?? 10)
@@ -67,8 +68,7 @@ const WRITES = {
   },
 }
 
-function answer(req, url, body) {
-  const table = url.pathname.replace('/rest/v1/', '')
+function answer(req, url, body, table) {
   const single = (req.headers.accept ?? '').includes('vnd.pgrst.object')
   // The session's email carries the ledger id, so rounds never share data.
   const tripId = JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url')).email.split('@')[0]
@@ -103,9 +103,9 @@ const api = http.createServer(async (req, res) => {
   if (!url.pathname.startsWith('/rest/') && !url.pathname.startsWith('/auth/')) { res.writeHead(404).end(); return }
   const isWrite = Object.keys(WRITES).some(name => url.pathname.endsWith(`/${name}`))
   if (isWrite) await new Promise(resolve => setTimeout(resolve, 250))
-  const result = answer(req, url, raw ? JSON.parse(raw) : {})
+  const result = restAnswer(url, table => answer(req, url, raw ? JSON.parse(raw) : {}, table))
   const failed = result?.failure === true
-  res.writeHead(failed ? 400 : 200, { 'content-type': 'application/json' })
+  res.writeHead(failed ? 400 : 200, { 'content-type': 'application/json', ...countOf(result) })
   res.end(JSON.stringify(failed ? { code: 'P0001', message: 'write refused' } : result))
 })
 
