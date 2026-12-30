@@ -11,32 +11,31 @@
     "preview": "opennextjs-cloudflare build && wrangler dev",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:browser": "node tests/browser/app-update.mjs && node tests/browser/trip-managers.mjs && SKIP_BUILD=1 node tests/browser/settlement-refresh.mjs && SKIP_BUILD=1 node tests/browser/ledger-ui.mjs && SKIP_BUILD=1 node tests/browser/lost-replies.mjs && SKIP_BUILD=1 node tests/browser/app-login.mjs && node tests/browser/notices.mjs",
-    "postinstall": "node scripts/patch-next-react.mjs"
+    "test:browser": "node tests/browser/app-update.mjs && node tests/browser/trip-managers.mjs && SKIP_BUILD=1 node tests/browser/settlement-refresh.mjs && SKIP_BUILD=1 node tests/browser/ledger-ui.mjs && SKIP_BUILD=1 node tests/browser/lost-replies.mjs && SKIP_BUILD=1 node tests/browser/app-login.mjs && node tests/browser/notices.mjs"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "^1.0.2",
     "@supabase/ssr": "^0.12.0",
     "@supabase/supabase-js": "^2.108.1",
     "lucide-react": "^1.24.0",
-    "next": "16.2.9",
+    "next": "16.5.3",
     "nextjs-toploader": "^3.9.17",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "server-only": "^0.0.1"
   },
   "devDependencies": {
-    "@opennextjs/cloudflare": "^1.19.11",
+    "@opennextjs/cloudflare": "1.21.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.9",
+    "eslint-config-next": "16.5.3",
     "playwright-core": "1.65.2",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^4.1.8",
-    "wrangler": "^4.100.0"
+    "wrangler": "4.177.0"
   }
 }
