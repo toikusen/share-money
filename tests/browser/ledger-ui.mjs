@@ -421,19 +421,22 @@ const TESTS = {
   async 'while a repayment waits: what I am owed stays in sight, and the form says to wait'(browser) {
     const { page: owed } = await open(browser, 'owed')
     await shot(owed, 'wait-1-owed')
-    const line = (await owed.locator('a[href$="/balance"]').first().innerText()).replace(/\s+/g, ' ')
-    check(/張小美要給你 NT\$1,000 已付給陳志明，等對方確認 NT\$300 確認後會重新計算/.test(line), line)
-
+    const forms = []
     for (const [ledger, hint] of [['waiting', true], ['five', false]]) {
       const { page } = await open(browser, ledger, { page: '/balance' })
       await page.getByRole('button', { name: '記錄我已付款' }).first().click()
-      const form = page.getByRole('dialog')
       await shot(page, `wait-2-form-${ledger}`)
+      forms.push([page.getByRole('dialog'), hint])
+    }
+
+    const line = (await owed.locator('a[href$="/balance"]').first().innerText()).replace(/\s+/g, ' ')
+    check(/張小美要給你 NT\$1,000 已付給陳志明，等對方確認 NT\$300 確認後會重新計算/.test(line), line)
+    for (const [form, hint] of forms) {
       const words = await form.innerText()
-      check(words.includes('先等許家豪確認，再看這筆要不要付。現在付可能會多付。') === hint, `${ledger}: ${words}`)
-      check(hint || !/先等|多付/.test(words), `${ledger}: ${words}`)
+      check(words.includes('先等許家豪確認，再看這筆要不要付。現在付可能會多付。') === hint, words)
+      check(hint || !/先等|多付/.test(words), words)
+      check(await form.evaluate(el => el.scrollWidth <= el.clientWidth), 'the form scrolls sideways')
       check(await form.locator('button[type=submit]').isEnabled(), 'it only reminds')
-      await checkLayout(page, `form ${ledger}`)
     }
   },
 

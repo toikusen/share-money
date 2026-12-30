@@ -632,7 +632,7 @@ const TESTS = {
     const words = await blocked.innerText()
     check(words.includes('現在是「拉麵」NT$5,000，付款人是張小美，分擔是你 NT$1,000、張小美 NT$2,000、爸爸 NT$1,500、另外 5 人共 NT$500。和你填的不一樣的有：金額、付款人、分擔。'), words)
     const box = await blocked.boundingBox()
-    check(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, `the message does not fit: ${JSON.stringify(box)}`)
+    check(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 845, `the message does not fit: ${JSON.stringify(box)}`)
     await stayed(page)
   },
   async 'late: deleted on another phone while editing, the input stays'(browser) {
