@@ -1,6 +1,6 @@
 import { convertToTWD, formatAmount, formatTWD } from '@/lib/utils/currency'
 import { accessError, type AccessError } from '@/lib/utils/access'
-import type { Currency } from '@/types/database'
+import type { ApprovalStatus, Currency } from '@/types/database'
 
 // Merging a 臨時成員 (offline member) into the account of the same person:
 // what the RPCs of migration 0030 return, and how it reads on screen.
@@ -32,7 +32,11 @@ export type MergePreview = {
   expenses: MergeExpense[]
   settlements: {
     expense_id: string; amount: number; currency: Currency; from_user: string; to_user: string
-    becomes_self: boolean; becomes_locked: boolean
+    /** null when the repayment lost its receiver */
+    status: ApprovalStatus | null
+    /** Between the two: payer and receiver are one person after the merge */
+    becomes_self: boolean
+    becomes_locked: boolean
   }[]
   nets: MergeNet[]
   expense_count: number
@@ -163,6 +167,26 @@ function isReopened(nets: MergeNet[], exchangeRate: number | null): boolean {
   if (!exchangeRate && nets.some(n => n.currency !== 'TWD')) return nets.every(n => isZero(n.before)) && nets.some(n => !isZero(n.after))
   const total = (key: 'before' | 'after') => Math.abs(nets.reduce((sum, n) => sum + convertToTWD(n[key], n.currency, exchangeRate ?? 1), 0))
   return total('before') < 1 && total('after') >= 1
+}
+
+/**
+ * What becomes of `count` repayments between the 臨時成員 and the account, once
+ * both are `who`. Only a confirmed one is counted, so only that can cancel out;
+ * the others keep their state, and a waiting one keeps asking `who`. A state
+ * this version does not know (null) gets no claim about the balance.
+ */
+export function selfRepaymentText(status: ApprovalStatus | null, count: number, who: string, offlineName: string): string {
+  const between = `${who}和「${offlineName}」之間`
+  switch (status) {
+    case 'approved':
+      return `${between}的 ${count} 筆還款，合併後會變成自己還自己，互相抵銷，不影響任何人的欠款，也不能再刪除。原本是：`
+    case 'pending':
+      return `${between}有 ${count} 筆還款還沒確認，本來就沒算進來。合併後會變成自己還自己，還是會等${who}確認，但確不確認都不影響任何人的欠款。原本是：`
+    case 'rejected':
+      return `${between}有 ${count} 筆還款被拒絕過，本來就沒算進來，合併後也不影響任何人的欠款。原本是：`
+    default:
+      return `${between}有 ${count} 筆還款，合併後會變成自己還自己。原本是：`
+  }
 }
 
 /** One choice in this expense's own amounts, e.g. 「王大明付 NT$134，另外 2 人各付 NT$133」. */

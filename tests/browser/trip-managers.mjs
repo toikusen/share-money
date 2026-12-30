@@ -63,7 +63,9 @@ function answer(tripId, table, body) {
           expense_id: 'e1', title: '晚餐', amount: 1200, currency: 'TWD', paid_by: 'me', paid_at: '2026-01-02T00:00:00Z', counted: true, is_equal: true,
           shares: [['me', 300, 400, 300], ['friend', 300, 400, 300], ['dad', 300, 0, 0], ['wang', 300, 400, 600]].map(([user_id, before, resplit, add]) => ({ user_id, before, resplit, add })),
         }],
-        settlements: [{ expense_id: 's1', amount: 1000, currency: 'TWD', from_user: 'me', to_user: 'dad', status: 'approved', becomes_self: false, becomes_locked: true }],
+        settlements: [{ expense_id: 's1', amount: 1000, currency: 'TWD', from_user: 'me', to_user: 'dad', status: 'approved', becomes_self: false, becomes_locked: true },
+          { expense_id: 's2', amount: 500, currency: 'TWD', from_user: 'dad', to_user: 'wang', status: 'approved', becomes_self: true, becomes_locked: true },
+          { expense_id: 's3', amount: 80, currency: 'TWD', from_user: 'dad', to_user: 'wang', status: 'pending', becomes_self: true, becomes_locked: false }],
         nets: [['me', -100, -200], ['friend', -300, -400], ['dad', 700, 0], ['wang', -300, 600]].map(([user_id, before, after]) => ({ user_id, currency: 'TWD', before, after })),
       }
     case 'rpc/merge_offline_member':
@@ -150,6 +152,9 @@ async function merge({ page, step, menu, openMembers, dialog, trip }) {
   await step('preview', dialog)
   await dialog.getByText('你還給王大明').scrollIntoViewIfNeeded()
   await step('preview-repayments', dialog)
+  await dialog.getByText('「爸爸」還給王大明').last().scrollIntoViewIfNeeded()
+  check(await dialog.getByText('「爸爸」還給王大明').count() === 2 && await dialog.getByText('王大明還給王大明').count() === 0, 'a repayment between the two names both')
+  await step('preview-self-repayments', dialog)
   await dialog.getByRole('button', { name: /把「爸爸」合併到/ }).click()
   await dialog.getByRole('heading', { name: '合併好了' }).waitFor()
   await step('done', dialog)
