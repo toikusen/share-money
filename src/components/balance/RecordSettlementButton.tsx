@@ -32,6 +32,8 @@ type Props = {
   fromName?: string
   /** 有一方是臨時成員:不需對方確認,送出即計入 */
   autoApproved?: boolean
+  /** 結算頁同一句「先等某某確認」;只提醒,不擋。null = 沒有要等的人 */
+  waitFirst: string | null
   /** 觸發按鈕的樣式 */
   className: string
 }
@@ -96,7 +98,8 @@ export function RecordSettlementButton({ className, ...props }: Props) {
 
 type FormProps = Omit<Props, 'className'> & { storageKey: string; onClose: () => void; onStartOver: () => void }
 
-function SettlementForm({ tripId, currentUserId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount, fromUserId, fromName, autoApproved = false, storageKey, onClose, onStartOver }: FormProps) {
+/** The open dialog; exported for the tests. */
+export function SettlementForm({ tripId, currentUserId, toUserId, toName, suggestedTWD, foreignCurrency, exchangeRate, recipientAccount, fromUserId, fromName, autoApproved = false, waitFirst, storageKey, onClose, onStartOver }: FormProps) {
   const { restored, submit, refresh, busy, trouble, setTrouble } = useSubmission<Values>({
     storageKey,
     send: (requestId, values) => write('createSettlement', { requestId, userId: currentUserId, tripId, toUser: toUserId, fromUser: fromUserId, ...values }),
@@ -147,6 +150,8 @@ function SettlementForm({ tripId, currentUserId, toUserId, toName, suggestedTWD,
         </div>
 
         <StaleNoteInForm />
+
+        {waitFirst && <p className="text-base font-semibold text-amber-800 text-pretty wrap-anywhere">{waitFirst}現在付可能會多付。</p>}
 
         {autoApproved ? null : recipientAccount ? (
           <div className="bg-fill rounded-xl p-3.5 flex flex-col gap-2">

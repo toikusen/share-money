@@ -5,7 +5,7 @@ import { loadTripPhotos } from '@/lib/avatars'
 import { approxForeign, usableRate } from '@/lib/utils/currency'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { buildSettlementView, type LedgerRecord, type SettlementRow } from '@/lib/utils/settlement-view'
-import { actionClass, type Person } from '@/components/balance/SettlementCards'
+import { actionClass, waitFirstText, type Person } from '@/components/balance/SettlementCards'
 import { SettlementResult, waitingFor } from '@/components/balance/SettlementResult'
 import { FlowSection } from '@/components/balance/FlowSection'
 import { RateWarning } from '@/components/balance/RateWarning'
@@ -98,6 +98,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
         exchangeRate={exchangeRate}
         recipientAccount={from.self ? accountOf.get(to.id) ?? null : null}
         autoApproved={from.guest || to.guest}
+        waitFirst={waitFirstText(row, personOf)}
         className={actionClass}
       />
     )

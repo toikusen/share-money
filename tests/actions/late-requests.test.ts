@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { rpc, background, getUser } = vi.hoisted(() => ({ rpc: vi.fn(), background: vi.fn(), getUser: vi.fn() }))
+const { rpc, background, getUser, members } = vi.hoisted(() => ({ rpc: vi.fn(), background: vi.fn(), getUser: vi.fn(), members: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/background', () => ({ inBackground: background }))
 vi.mock('@/lib/push', () => ({ sendNotices: vi.fn(), sendPushToUsers: vi.fn() }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser }, rpc }) }))
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser }, rpc, from: (table: string) => ({ select: () => ({ eq: (_: string, id: string) => members(table, id) }) }) }) }))
 
 import { confirmSettlementAction, deleteExpenseAction, rejectSettlementAction, updateExpenseAction } from '@/lib/actions/expenses'
 import { createTripAction } from '@/lib/actions/trips'
@@ -16,9 +16,12 @@ const edit = {
 }
 /** The same as `edit`, the way the database writes it */
 const now = {
-  title: '拉麵', amount: 300, currency: 'TWD', paid_by: 'me', paid_at: '2026-01-01T00:00:00+00:00', note: null, version: 8,
+  trip_id: 't1', created_by: 'me', title: '拉麵', amount: 300, currency: 'TWD', paid_by: 'me', paid_at: '2026-01-01T00:00:00+00:00', note: null, version: 8,
   expense_splits: [{ user_id: 'mei', amount: 200 }, { user_id: 'me', amount: 100 }],
 }
+/** Who the caller can read in the trip; null = no name comes with them */
+const inTrip = (names: Record<string, string | null>) =>
+  members.mockReset().mockResolvedValue({ data: Object.entries(names).map(([user_id, display_name]) => ({ user_id, profiles: display_name && { display_name } })), error: null })
 const newTrip = (more: Record<string, string> = { request_id: 'q1', user_id: 'me' }) => {
   const form = new FormData()
   for (const [name, value] of Object.entries({ name: '東京', type: 'travel', date_mode: 'none', ...more })) form.set(name, value)
@@ -27,6 +30,7 @@ const newTrip = (more: Record<string, string> = { request_id: 'q1', user_id: 'me
 
 beforeEach(() => {
   rpc.mockReset(); background.mockReset()
+  inTrip({ me: '林小華', mei: '張小美' })
   getUser.mockReset().mockResolvedValue({ data: { user: { id: 'me' } }, error: null })
 })
 
@@ -50,6 +54,44 @@ describe('an edit', () => {
     const reply = await updateExpenseAction(edit)
     expect(reply).toEqual({ changed: true, version: 8, error: expect.stringContaining(`不一樣的有：${field}。你填的還沒有存進去`) })
     expect(background).not.toHaveBeenCalled()
+  })
+  describe('blocked: who paid and who shares it now', () => {
+    const told = async (current: object) => {
+      says({ status: 'conflict', was_saved: false, current: { ...now, ...current } })
+      return ((await updateExpenseAction(edit)) as { error: string }).error
+    }
+    const shares = (amounts: Record<string, number>) => ({ expense_splits: Object.entries(amounts).map(([user_id, amount]) => ({ user_id, amount })) })
+
+    it('me first, then the others', async () => {
+      expect(await told({ paid_by: 'mei' })).toBe('這筆費用剛剛被改過（也可能是你先前送出的那次），現在是「拉麵」NT$300，付款人是張小美，分擔是你 NT$100、張小美 NT$200。和你填的不一樣的有：付款人。你填的還沒有存進去：要改用你填的，請再按一次「儲存變更」；要留著現在的，請按「取消」。')
+      expect(members).toHaveBeenCalledWith('trip_members', 't1')
+    })
+    it('in the currency of the expense; a share of 0 takes no part', async () => {
+      expect(await told({ amount: 1000, currency: 'JPY', ...shares({ me: 1000, mei: 0 }) })).toContain('「拉麵」¥1,000，付款人是你，分擔是你 ¥1,000。和你填的')
+    })
+    it('many: at most three, those that differ from mine before the rest, the others together', async () => {
+      inTrip({ me: '林小華', mei: '張小美', a: '甲', b: '乙', c: '丙', guest: '周子晴' })
+      expect(await told(shares({ a: 50, b: 40, c: 30, guest: 60, mei: 200, me: 100 })))
+        .toContain('分擔是你 NT$100、周子晴 NT$60、甲 NT$50、另外 3 人共 NT$270。')
+    })
+    it('a name that cannot be read is not guessed', async () => {
+      inTrip({ me: '林小華', mei: null })
+      const error = await told({ paid_by: 'gone', ...shares({ me: 100, mei: 150, gone: 50 }) })
+      expect(error).toContain('「拉麵」NT$300，分擔是你 NT$100、另外 2 人共 NT$200。')
+      expect(error).not.toMatch(/付款人是|成員|undefined|null/)
+    })
+    it.each([
+      ['no longer in the trip', { data: [], error: null }],
+      ['the members cannot be read', { data: null, error: { message: 'down' } }],
+    ])('%s: neither names nor shares, the rest as before', async (_, answer) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      members.mockResolvedValue(answer)
+      expect(await told({ paid_by: 'mei' })).toBe('這筆費用剛剛被改過（也可能是你先前送出的那次），現在是「拉麵」NT$300，和你填的不一樣的有：付款人。你填的還沒有存進去：要改用你填的，請再按一次「儲存變更」；要留著現在的，請按「取消」。')
+      log.mockRestore()
+    })
+    it('nobody can be named: no shares either', async () => {
+      expect(await told({ paid_by: 'x', ...shares({ x: 300 }) })).toContain('「拉麵」NT$300，和你填的')
+    })
   })
   it('blocked, but it already says the same: done, nobody is told', async () => {
     for (const paid_at of [now.paid_at, '2026-01-01T00:00:31.5+00:00']) {

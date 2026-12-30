@@ -20,18 +20,24 @@ export type SettlementLine = {
  * to be paid; it is named together with who has to confirm it. What goes out
  * and what comes in is never added together. While a repayment that changes the
  * pairing is waiting (SettlementRow.waitFor, recount), it asks for no payment
- * and names no total that will turn out wrong.
+ * and names no total that will turn out wrong. Only when I am the one who sent
+ * it does it still say what others owe me, with a note that it will change.
  */
 export function settlementLine(mine: SettlementRow[], meId: string, nameOf: (userId: string) => string): SettlementLine {
   const other = (r: SettlementRow) => (r.from === meId ? r.to : r.from)
   const people = (rows: SettlementRow[]) => [...new Set(rows.map(other))]
   const who = (rows: SettlementRow[]) => (people(rows).length === 1 ? nameOf(people(rows)[0]) : ` ${people(rows).length} 人`)
 
+  /** Whom to ask for the confirmation: two still fit by name */
+  const whom = (rows: SettlementRow[]) => (people(rows).length === 2 ? people(rows).map(nameOf).join('、') : who(rows))
+
   const open = mine.filter(r => r.remainingTWD > 0)
   const toPay = open.filter(r => r.from === meId && r.waitFor.length === 0)
   const blocked = open.filter(r => r.from === meId && r.waitFor.length > 0)
+  // Confirming is up to somebody else then, and may take long
+  const iSentMore = mine.some(r => r.from === meId && r.overTWD > 0)
   const recount = mine.some(r => r.to === meId && r.recount)
-  const toGet = open.filter(r => r.to === meId && !r.recount)
+  const toGet = open.filter(r => r.to === meId && (!r.recount || iSentMore))
   const sent = mine.filter(r => r.from === meId && r.pendingTWD > 0)
   const received = mine.filter(r => r.to === meId && r.pendingTWD > 0)
 
@@ -43,8 +49,8 @@ export function settlementLine(mine: SettlementRow[], meId: string, nameOf: (use
   add(toPay, () => `你要給${who(toPay)}`, 'remainingTWD', 'owe')
   add(toGet, () => `${who(toGet)}要給你`, 'remainingTWD', 'gain')
   add(sent, () => blocked.length > 0
-    ? `先等${who(sent)}確認你付的錢`
-    : `已付給${who(sent)}，等${people(sent).length === 1 ? '對方' : '他們'}確認`, 'pendingTWD', 'wait')
+    ? `先等${whom(sent)}確認你付的錢`
+    : `已付給${whom(sent)}，等${people(sent).length === 1 ? '對方' : '他們'}確認`, 'pendingTWD', 'wait')
   add(received, () => `${who(received)}已付給你，等你確認`, 'pendingTWD', 'wait')
 
   const [main, ...rest] = lines

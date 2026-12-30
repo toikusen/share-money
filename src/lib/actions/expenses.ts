@@ -88,6 +88,39 @@ type ExpenseContent = { title: string; amount: number; currency: Currency; paidB
 
 const nowReads = (now: ExpenseNow) => `現在是「${now.title}」${formatAmount(now.amount, now.currency)}`
 
+/** Named one by one in a message; more would not fit on a phone */
+const NAMED_SHARES = 3
+
+/**
+ * Who paid and who shares it now, me first, then the shares that differ from
+ * what was sent. Only the one who recorded an expense gets this far, but they may
+ * have left the trip: then, or when the names cannot be read, this is empty.
+ * Whoever has no name to be read is only counted.
+ */
+async function payerAndShares(supabase: SupabaseClient, now: ExpenseNow, sent: SplitInput[]): Promise<string> {
+  const me = now.created_by
+  const { data, error } = await supabase.from('trip_members').select('user_id, profiles(display_name)').eq('trip_id', now.trip_id)
+  const members = (data ?? []) as unknown as { user_id: string; profiles: { display_name: string } | null }[]
+  if (error) console.error('Failed to load who shares an expense', error)
+  if (error || !members.some(m => m.user_id === me)) return ''
+
+  const nameOf = (id: string) => (id === me ? '你' : members.find(m => m.user_id === id)?.profiles?.display_name)
+  const differs = (s: SplitInput) => Number(sent.find(o => o.user_id === s.user_id)?.amount ?? 0) !== Number(s.amount)
+  const shares = now.expense_splits.filter(s => s.amount > 0).sort((a, b) =>
+    Number(b.user_id === me) - Number(a.user_id === me) || Number(differs(b)) - Number(differs(a)) || b.amount - a.amount)
+  const named = shares.filter(s => nameOf(s.user_id)).slice(0, NAMED_SHARES)
+  const others = shares.filter(s => !named.includes(s))
+  const money = (amount: number) => formatAmount(amount, now.currency)
+  const payer = nameOf(now.paid_by)
+  return [
+    payer && `，付款人是${payer}`,
+    named.length > 0 && `，分擔是${[
+      ...named.map(s => `${nameOf(s.user_id)} ${money(s.amount)}`),
+      ...(others.length > 0 ? [`另外 ${others.length} 人共 ${money(others.reduce((sum, s) => sum + s.amount, 0))}`] : []),
+    ].join('、')}`,
+  ].filter(Boolean).join('')
+}
+
 /** What the expense says otherwise than what was sent, in words. */
 function differences(now: ExpenseNow, sent: ExpenseContent): string[] {
   const shares = (splits: { user_id: string; amount: number }[]) =>
@@ -216,9 +249,10 @@ export async function updateExpenseAction(params: {
     const other = differences(now, { title: title.trim(), amount, currency, paidBy, paidAt: paidAtIso, note: note ?? '', splits })
     if (other.length > 0) {
       const what = answer.was_saved ? '你先前送出的已經存好，之後這筆又被改過' : '這筆費用剛剛被改過（也可能是你先前送出的那次）'
+      const who = await payerAndShares(supabase, now, splits)
       return {
         changed: true, version: now.version,
-        error: `${what}，${nowReads(now)}，和你填的不一樣的有：${other.join('、')}。你填的還沒有存進去：要改用你填的，請再按一次「儲存變更」；要留著現在的，請按「取消」。`,
+        error: `${what}，${nowReads(now)}${who ? `${who}。` : '，'}和你填的不一樣的有：${other.join('、')}。你填的還沒有存進去：要改用你填的，請再按一次「儲存變更」；要留著現在的，請按「取消」。`,
       }
     }
     // It already says what was sent, so there is nothing to save or to tell anybody.

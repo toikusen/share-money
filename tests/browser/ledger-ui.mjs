@@ -123,6 +123,11 @@ const LEDGERS = {
   // `seven` seen by the one who paid somebody the pairing does not name, and by the one who has to confirm that
   waiting: () => unmatched({ ming: 'me', me: 'ming' }),
   waited: () => unmatched({ hao: 'me', me: 'hao' }),
+  // somebody owes me, and what I sent somebody else is not confirmed yet
+  owed: () => ({
+    trip: { name: '有人欠我' },
+    rows: [spend(-2, '民宿', 1000, 'me', { currency: 'TWD', shares: { mei: 1000 } }), repay(0, 'me', 'ming', 300, 'pending')],
+  }),
   // somebody with a very long name, whom I paid in part and who pays somebody else
   names: () => ({
     trip: { name: '長名字' },
@@ -411,6 +416,25 @@ const TESTS = {
     const { page: both } = await open(browser, 'merged', { page: '/balance', change: real })
     await shot(both, 'merged-8-real', true)
     check((await textOf(both)).includes('你付給陳志明的錢還在等確認'), `a real one: ${await textOf(both)}`)
+  },
+
+  async 'while a repayment waits: what I am owed stays in sight, and the form says to wait'(browser) {
+    const { page: owed } = await open(browser, 'owed')
+    await shot(owed, 'wait-1-owed')
+    const line = (await owed.locator('a[href$="/balance"]').first().innerText()).replace(/\s+/g, ' ')
+    check(/張小美要給你 NT\$1,000 已付給陳志明，等對方確認 NT\$300 確認後會重新計算/.test(line), line)
+
+    for (const [ledger, hint] of [['waiting', true], ['five', false]]) {
+      const { page } = await open(browser, ledger, { page: '/balance' })
+      await page.getByRole('button', { name: '記錄我已付款' }).first().click()
+      const form = page.getByRole('dialog')
+      await shot(page, `wait-2-form-${ledger}`)
+      const words = await form.innerText()
+      check(words.includes('先等許家豪確認，再看這筆要不要付。現在付可能會多付。') === hint, `${ledger}: ${words}`)
+      check(hint || !/先等|多付/.test(words), `${ledger}: ${words}`)
+      check(await form.locator('button[type=submit]').isEnabled(), 'it only reminds')
+      await checkLayout(page, `form ${ledger}`)
+    }
   },
 
   async 'thirty days: today at the right edge, half a bar at the left'(browser) {
@@ -845,7 +869,7 @@ for (const size of SIZES) {
     }
   }
 }
-for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'names', 'thirds', 'merged', 'done']) {
+for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'owed', 'names', 'thirds', 'merged', 'done']) {
   for (const size of SIZES) {
     for (const which of ['', '/balance']) {
       const name = `${ledger}${which.replace('/', '-')}-${size.width}${size.text ? '-text200' : ''}`

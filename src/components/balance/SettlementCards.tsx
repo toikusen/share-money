@@ -31,6 +31,10 @@ function BigAmount({ amountTWD }: { amountTWD: number }) {
   )
 }
 
+/** Who has to confirm before this one is paid, or null when nobody has to */
+export const waitFirstText = (row: SettlementRow, personOf: PersonOf): string | null =>
+  row.waitFor.length > 0 ? `先等${row.waitFor.map(id => personOf(id).self ? '你' : personOf(id).name).join('、')}確認，再看這筆要不要付。` : null
+
 /**
  * One transfer I am part of, as a sentence: 你 要給 張小美 NT$2,000.
  * `action` is the button that records a payment; it stays outside the size
@@ -52,6 +56,7 @@ export function MyTransfer({ row, personOf, estimate, action, confirm }: {
   const amount = waiting ? row.pendingTWD : row.remainingTWD
   const tone = waiting || row.waitFor.length > 0 ? 'text-ink-2' : from.self ? 'text-owe' : 'text-gain'
   const approx = estimate(amount)
+  const waitFirst = waitFirstText(row, personOf)
 
   return (
     <li className="border-edge py-[22px] text-center not-first:border-t">
@@ -75,11 +80,7 @@ export function MyTransfer({ row, personOf, estimate, action, confirm }: {
           待確認 <span className={`${mono} text-ink`}>{formatTWD(row.pendingTWD)}</span>
         </p>
       )}
-      {row.waitFor.length > 0 && (
-        <p className="mt-2 text-[1.0625rem] font-semibold text-amber-800 text-pretty wrap-anywhere">
-          先等{row.waitFor.map(id => personOf(id).self ? '你' : personOf(id).name).join('、')}確認，再看這筆要不要付。
-        </p>
-      )}
+      {waitFirst && <p className="mt-2 text-[1.0625rem] font-semibold text-amber-800 text-pretty wrap-anywhere">{waitFirst}</p>}
       <Note row={row} from={from} to={to} waiting={waiting} />
       {to.self && row.pendingTWD > 0 && (confirm ?? <Link href="/review" className={`${actionClass} mt-[15px]`}>查看並確認收款</Link>)}
       {action && <div className="mt-[15px]">{action}</div>}
