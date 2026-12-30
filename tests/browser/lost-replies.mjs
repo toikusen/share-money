@@ -59,12 +59,12 @@ function change(row, a) {
   return { actor: 'me', before, after: structuredClone(row) }
 }
 /** Same rules as migration 0035 */
-function save(t, { p_request_id: id, p_version, p_earlier, ...a }) {
+function save(t, tripId, { p_request_id: id, p_version, p_earlier, ...a }) {
   const row = t.rows.find(r => r.id === a.p_expense_id)
   const known = t.ids.get(id), digest = JSON.stringify(a), was_saved = known?.digest === digest
   if (!row) return { status: 'gone', was_saved }
   if (was_saved && known.version === row.version) return { status: 'already_done' }
-  if (known || !(p_version === row.version || p_earlier.some(e => t.ids.get(e)?.version === row.version))) return { status: 'conflict', was_saved, current: structuredClone(row) }
+  if (known || !(p_version === row.version || p_earlier.some(e => t.ids.get(e)?.version === row.version))) return { status: 'conflict', was_saved, current: { ...structuredClone(row), trip_id: tripId } }
   const done = change(row, a)
   t.ids.set(id, { digest, version: row.version })
   return { status: 'saved', ...done }
@@ -138,7 +138,7 @@ function answer(id, table, a, single, method) {
     case 'rpc/create_expense_once': return onceOnly(t, a, () => spend(t, a))
     case 'rpc/record_settlement': return { status: onceOnly(t, a, () => repay(t, a)), actor: 'me' }
     case 'rpc/write_request_recorded': return t.ids.has(a.p_request_id)
-    case 'rpc/save_expense': return save(t, a)
+    case 'rpc/save_expense': return save(t, id, a)
     case 'rpc/change_expense': return change(t.rows.find(r => r.id === a.p_expense_id), a)
     case 'rpc/drop_expense': {
       const row = t.rows.find(r => r.id === a.p_expense_id)
@@ -617,6 +617,23 @@ const TESTS = {
     await kept(page, '350'); one(trip, 999); await stayed(page)
     check(await page.getByRole('button', { name: /拉麵.*999/, includeHidden: true }).count() > 0, 'the list behind it is old')
     await update(page).click(); await closed(page); one(trip, 350)
+  },
+  async 'late: paid by somebody else and shared by many since: the message says so and fits the screen'(browser) {
+    const { page, trip } = await open(browser)
+    await fill(page); await send(page).click(); await closed(page)
+    await edit(page, '350')
+    const [row] = ramen(trip)
+    const shares = { me: 1000, mei: 2000, dad: 1500, ...Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(id => [id, 100])) }
+    Object.assign(row, { amount: 5000, paid_by: 'mei', version: 7, expense_splits: Object.entries(shares).map(([user_id, amount]) => ({ expense_id: row.id, user_id, amount, approval_status: 'approved' })) })
+    await update(page).click()
+    const blocked = page.getByRole('alert').filter({ hasText: '不一樣的有' })
+    await blocked.waitFor(); await page.waitForTimeout(1500)
+    await blocked.scrollIntoViewIfNeeded(); await shot(page, 'edit-blocked-many')
+    const words = await blocked.innerText()
+    check(words.includes('現在是「拉麵」NT$5,000，付款人是張小美，分擔是你 NT$1,000、張小美 NT$2,000、爸爸 NT$1,500、另外 5 人共 NT$500。和你填的不一樣的有：金額、付款人、分擔。'), words)
+    const box = await blocked.boundingBox()
+    check(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 845, `the message does not fit: ${JSON.stringify(box)}`)
+    await stayed(page)
   },
   async 'late: deleted on another phone while editing, the input stays'(browser) {
     const { page, trip } = await open(browser)
