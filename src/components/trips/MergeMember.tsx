@@ -8,7 +8,7 @@ import { useShowDone } from '@/lib/use-write'
 import { isTrouble, write, type Trouble } from '@/lib/write'
 import type { MergeError } from '@/lib/utils/member-merge'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
-import { balanceText, choiceText, mergeError, moneyText, summarizeNets, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview } from '@/lib/utils/member-merge'
+import { balanceText, choiceText, mergeError, moneyText, selfRepaymentText, summarizeNets, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview } from '@/lib/utils/member-merge'
 import { createMergeSession, type MergeSession, type MergeState } from '@/lib/utils/merge-session'
 import { refreshInPlace } from '@/lib/utils/refresh'
 import { MemberSheet, MoneyText, primaryClass, quietClass, SheetAlert } from './MemberSheet'
@@ -194,7 +194,14 @@ export function MergeReview({ preview, state, offline, target, members, currentU
   // an account whose records were all kept under the placeholder.
   const reopenedOthers = changes.filter(c => c.reopened && c.userId !== target.id)
   const reopenedTarget = changes.some(c => c.reopened && c.userId === target.id)
-  const locked = preview.settlements.filter(s => s.becomes_locked)
+  const locked = preview.settlements.filter(s => s.becomes_locked && !s.becomes_self)
+  const states = ['approved', 'pending', 'rejected'] as const
+  const knownState = (s: MergePreview['settlements'][number]) => states.find(state => state === s.status) ?? null
+  const between = [...states, null]
+    .map(status => ({ status, rows: preview.settlements.filter(s => s.becomes_self && knownState(s) === status) }))
+    .filter(group => group.rows.length > 0)
+  // Quoted, because the 臨時成員 often has the same name as the account
+  const beforeName = (id: string) => (id === offline.id ? `「${offline.name}」` : nameOf(id))
   const afterName = (id: string) => nameOf(id === offline.id ? target.id : id)
 
   return (
@@ -259,6 +266,16 @@ export function MergeReview({ preview, state, offline, target, members, currentU
             </ul>
           </div>
         )}
+        {between.map(({ status, rows }) => (
+          <div key={status ?? 'other'} className="mt-2 text-ink-2 text-pretty wrap-anywhere">
+            <p>{selfRepaymentText(status, rows.length, nameOf(target.id), offline.name)}</p>
+            <ul className="mt-1 list-disc pl-6">
+              {rows.map(s => (
+                <li key={s.expense_id}><MoneyText>{`${beforeName(s.from_user)}還給${beforeName(s.to_user)} ${moneyText(s.amount, s.currency)}`}</MoneyText></li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </section>
     </>
   )
