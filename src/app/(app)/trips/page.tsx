@@ -1,6 +1,6 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { ForgetLedgerView } from '@/components/expenses/ForgetLedgerView'
-import { TripCard } from '@/components/trips/TripCard'
+import { TripList } from '@/components/trips/TripList'
 import { getPendingSettlementCount } from '@/lib/reviews'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
@@ -91,9 +91,7 @@ export default async function TripsPage() {
       {trips?.length === 0 ? (
         <p className="text-center text-sm text-ink-4 py-16">還沒有帳本，點右上角建立第一個</p>
       ) : (
-        <div className="flex flex-col gap-2.5">
-          {trips?.map(trip => <TripCard key={trip.id} trip={trip} currentUserId={user.id} />)}
-        </div>
+        <TripList trips={trips ?? []} />
       )}
     </main>
   )

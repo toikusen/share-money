@@ -1,8 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { TripCard } from '@/components/trips/TripCard'
+import { TripList } from '@/components/trips/TripList'
 import { ForgetLedgerView } from '@/components/expenses/ForgetLedgerView'
 import type { AppTrips } from '@/lib/app-ledger'
-import type { Trip } from '@/types/database'
 import { device, session } from './boot'
 import { native, type Permission } from './native'
 
@@ -12,7 +11,7 @@ export function Trips({ data }: { data: AppTrips }) {
       <ForgetLedgerView />
       {data.trips.length === 0
         ? <p className="py-16 text-center text-base text-ink-2 text-pretty">還沒有帳本。請先到網站建立，再回來這裡記帳。</p>
-        : <div className="flex flex-col gap-2.5">{data.trips.map(trip => <TripCard key={trip.id} trip={trip as Trip & typeof trip} currentUserId={data.me} />)}</div>}
+        : <TripList trips={data.trips} />}
       <Account />
     </main>
   )

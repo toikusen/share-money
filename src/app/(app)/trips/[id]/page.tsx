@@ -5,6 +5,7 @@ import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/Expen
 import { loadTripPhotos } from '@/lib/avatars'
 import { SettlementLineText } from '@/components/balance/SettlementLineText'
 import { RateWarning } from '@/components/balance/RateWarning'
+import { TripDates } from '@/components/trips/TripDates'
 import { TripMembers } from '@/components/trips/TripMembers'
 import { fetchForeignRates } from '@/lib/actions/trips'
 import type { Versions } from '@/lib/utils/setting'
@@ -15,7 +16,6 @@ import { CURRENCIES, isRate } from '@/lib/utils/currency'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
-import { formatTripDateRange } from '@/lib/utils/datetime'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import Link from 'next/link'
 
@@ -115,23 +115,21 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const pendingReceivers = expenseRows.filter(e => e.kind === 'settlement')
     .flatMap(e => e.expense_splits.filter(s => s.approval_status === 'pending').map(s => s.user_id))
 
-  const meta = [
-    formatTripDateRange(trip.start_date, trip.end_date),
-    trip.foreign_currency && isRate(trip.exchange_rate) ? `1 ${CURRENCIES[trip.foreign_currency as ForeignCurrency].label} = NT$${trip.exchange_rate}` : '',
-  ].filter(Boolean)
+  const hasDates = !!(trip.start_date || trip.end_date)
+  const rate = trip.foreign_currency && isRate(trip.exchange_rate) ? `1 ${CURRENCIES[trip.foreign_currency as ForeignCurrency].label} = NT$${trip.exchange_rate}` : ''
   const line = settlement?.line
 
   return (
     <main className="mx-auto max-w-lg px-[20px] pt-1.5 pb-[calc(var(--dock-height,0px)+1rem)] text-ink">
       <div className="@container">
-        <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 @max-[17rem]:grid-cols-2">
+        <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 @max-[20rem]:grid-cols-2">
           <Link href="/trips" className="-ml-1 inline-flex min-h-11 min-w-11 items-center gap-1.5 justify-self-start whitespace-nowrap rounded-lg px-1 font-semibold text-accent-deep focus-visible:outline-2 focus-visible:outline-accent">
             <svg viewBox="0 0 11 20" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true" className="h-3.5 w-2">
               <path d="M10 1L1 10L10 19" />
             </svg>
             帳本
           </Link>
-          <h1 className="flex min-w-0 items-center justify-center gap-2 py-1 text-xl font-bold leading-snug @max-[17rem]:order-last @max-[17rem]:col-span-2">
+          <h1 className="flex min-w-0 items-center justify-center gap-2 py-1 text-xl font-bold leading-snug @max-[20rem]:order-last @max-[20rem]:col-span-2">
             <LedgerTypeIcon type={trip.type} size={24} />
             <span className="min-w-0 wrap-anywhere">{trip.name}</span>
           </h1>
@@ -153,9 +151,10 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
           </div>
         </header>
       </div>
-      {meta.length > 0 && (
+      {(hasDates || rate) && (
         <p className="flex flex-wrap justify-center gap-x-4 text-center text-[.9375rem] text-ink-2">
-          {meta.map(part => <span key={part}>{part}</span>)}
+          {hasDates && <span><TripDates start={trip.start_date} end={trip.end_date} withYear /></span>}
+          {rate && <span>{rate}</span>}
         </p>
       )}
 
