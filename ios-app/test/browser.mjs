@@ -365,6 +365,73 @@ const TESTS = {
     check(await at() === '#/trips', 'opened for somebody else')
     check(phone.errors.length === 0, phone.errors.join())
   },
+  async 'ledgers by year: headings that stay, and the whole dates and name on the page'(browser) {
+    const LONG = '和大學同學一起去北海道看雪泡溫泉的跨年自由行'
+    const add = (name, start, end) => `SELECT create_trip_once(gen_random_uuid(), '${name}', NULL, ${start}, ${end}, NULL, 'travel');`
+    await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.mei.id}"}', false);
+      ${['墾丁', '阿里山', '小琉球', '蘭嶼'].map(name => add(name, "'2031-06-01'", "'2031-06-07'")).join('')}
+      ${add(LONG, "'2030-12-30'", "'2031-01-03'")}${add('除夕', "'2030-12-31'", "'2030-12-31'")}${add('元旦', "'2031-01-01'", 'NULL')}${add('賞楓', 'NULL', "'2030-11-20'")}`)
+    await Promise.all([['light', 390, 1], ['dark', 390, 1], ['light', 320, 1], ['light', 390, 2], ['light', 320, 2]].map(async ([scheme, width, text]) => {
+      const phone = await iphone(browser, { scheme }), { page } = phone, size = `${width}${text === 2 ? '-text200' : ''}`
+      await page.setViewportSize({ width, height: 600 })
+      await signIn(phone, PEOPLE.mei)
+      await page.getByText('墾丁').waitFor()
+      if (text === 2) await page.addStyleTag({ content: 'html{font-size:200%} .text-xs{font-size:24px!important} .text-\\[15px\\]{font-size:30px!important}' })
+      await phone.shot(`years-${size}`)
+      const headings = await page.getByRole('heading', { level: 2 }).allInnerTexts()
+      check(headings.at(-1) === '沒有日期' && ['2031 年', '2030 年'].every(h => headings.includes(h)), headings.join())
+      check(headings.slice(0, -1).every((h, i, all) => !i || parseInt(h) < parseInt(all[i - 1])), headings.join())
+      const words = (await page.locator('main').innerText()).replace(/\s+/g, ' ')
+      for (const part of ['墾丁 6/1 至 6/7 ·', `${LONG} 12/30 至 2031 年 1/3 ·`, '除夕 12/31 ·', '元旦 1/1 起 ·', '賞楓 至 11/20 ·', '室友日常 長期 ·', '週五聚餐 未設定日期 ·']) check(words.includes(part), `missing ${part} in ${words}`)
+      const bad = await page.evaluate(async () => {
+        const out = [...document.querySelectorAll('section *')].filter(el => !el.closest('svg') && (el.getBoundingClientRect().right > innerWidth + 0.5 || (el.clientWidth && el.scrollWidth > el.clientWidth + 1))).map(el => `${el.textContent.slice(0, 12)} is cut off`)
+        for (let y = 0; y <= document.documentElement.scrollHeight - innerHeight; y += 9) {
+          window.scrollTo(0, y)
+          await new Promise(requestAnimationFrame)
+          const section = [...document.querySelectorAll('section')].find(s => s.querySelector('h2') && s.getBoundingClientRect().top <= 0 && s.getBoundingClientRect().bottom > 0)
+          if (!section) continue
+          const heading = section.querySelector('h2').getBoundingClientRect(), expected = Math.min(0, section.getBoundingClientRect().bottom - heading.height)
+          if (Math.abs(heading.top - expected) > 1) out.push(`at ${y} the heading is at ${heading.top}, not ${expected}`)
+        }
+        if (window.scrollY < 200) out.push('nothing was scrolled')
+        window.scrollTo(0, document.querySelectorAll('section')[1].offsetTop + 40)
+        return out
+      })
+      check(!bad.length, `${size}: ${bad.slice(0, 3).join('; ')}`)
+      await phone.shot(`years-${size}-scrolled`)
+
+      await openLedger(phone, LONG)
+      const text1 = (await page.locator('main').innerText()).replace(/\s+/g, ' ')
+      check(text1.startsWith(`${LONG} 2030 年 12/30 至 2031 年 1/3`), text1.slice(0, 80))
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways')
+      const offCentre = await page.evaluate(() => {
+        const middle = el => { const { left, right } = el.getBoundingClientRect(); return (left + right) / 2 }
+        const [from, to] = document.querySelectorAll('main p > span > span')
+        return from.offsetTop === to.offsetTop ? 0 : Math.max(...[from, to].map(line => Math.abs(middle(line) - middle(from.parentElement))))
+      })
+      check(offCentre <= 1, `${size}: a line of the dates is ${offCentre}px off the centre`)
+      await phone.shot(`years-${size}-page`)
+      await phone.swift('left', {})
+      await openLedger(phone, '除夕')
+      const text2 = (await page.locator('main').innerText()).replace(/\s+/g, ' ')
+      check(text2.startsWith('2030 年 12/31'), `a name that fits is only in the bar: ${text2.slice(0, 40)}`)
+      check(phone.errors.length === 0, phone.errors.join())
+    }))
+  },
+  async 'after signing out the old token opens nothing'(browser) {
+    const phone = await iphone(browser)
+    await signIn(phone)
+    await phone.page.getByText('京都五天').waitFor()
+    const { access } = JSON.parse(phone.keychain.get('login'))
+    const ask = () => fetch(`${server.site}/api/app/trips`, { headers: { authorization: `Bearer ${access}` } }).then(r => r.status)
+    const before = await ask()
+    await phone.page.getByRole('button', { name: '登出' }).click()
+    await phone.page.getByLabel('信箱').waitFor()
+    await until('the server knows', () => !phone.keychain.has('leaving'))
+    const after = await ask()
+    console.log(`     GET /api/app/trips with the same token: ${before} signed in, ${after} signed out`)
+    check(before === 200 && after === 401, `${before}, ${after}`)
+  },
   async 'repayments cannot be removed here'(browser) {
     const phone = await iphone(browser)
     await signIn(phone, PEOPLE.mei)

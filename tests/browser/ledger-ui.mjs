@@ -1,7 +1,8 @@
 /**
  * Browser test for SHARE-LEDGER-UI-1: the ledger page (one-line settlement,
  * scrolling daily chart, 記一筆 at the bottom) and the settlement page (who pays
- * whom, how the amounts come about), in Chromium and WebKit.
+ * whom, how the amounts come about), in Chromium and WebKit. Also the list of
+ * ledgers by year (SHARE-YEAR-1).
  *
  *   node tests/browser/ledger-ui.mjs [chromium|webkit]
  *
@@ -139,6 +140,20 @@ const LEDGERS = {
       spend(-1, '門票', 1000, 'mei', { shares: { mei: 334, me: 333, ming: 333 } }),
     ],
   }),
+  // the list instead of one ledger, in the order the database gives it
+  shelf: () => ({
+    trip: {},
+    all: [
+      ['花東單車旅行', '2027-06-01', '2027-06-07'], ['家用支出', null, null, 'household'], ['北陸跨年溫泉與雪景自由行', '2026-12-30', '2027-01-03'],
+      ['一日健行', '2026-06-01', '2026-06-01'], ['沖繩自由行', null, null], ['部門聚餐', null, '2027-06-07', 'dining'],
+      ['Supercalifragilisticexpialidocious 一二三四五六七八九十一二三四五六七八九十', '2026-06-01', null, 'club'], ['元旦升旗', '2027-01-01', '2027-01-01'],
+      ['除夕圍爐', '2026-12-31', '2026-12-31'], ['花東單車旅行', '2025-06-01', '2025-06-07'], ['京都賞楓', '2025-11-20', '2025-11-25'], ['墾丁', '2025-07-01', '2025-07-03'],
+    ].map(([name, start_date, end_date, type = 'travel'], i) => ({ id: `s${i}`, name, type, start_date, end_date, created_by: 'me', foreign_currency: null, exchange_rate: null, members: [{ count: 4 }] })),
+  }),
+  years2: () => ({ trip: { name: '北陸跨年溫泉與雪景自由行', start_date: '2026-12-30', end_date: '2027-01-03', ...FX }, rows: [] }),
+  day1: () => ({ trip: { name: '一日健行', start_date: '2026-06-01', end_date: '2026-06-01' }, rows: [] }),
+  from: () => ({ trip: { name: '還沒回來', start_date: '2026-06-01', end_date: null }, rows: [] }),
+  until: () => ({ trip: { name: '部門聚餐', start_date: null, end_date: '2027-06-07' }, rows: [] }),
   done: () => ({
     trip: { name: '結清了' },
     rows: [spend(-3, '晚餐', 2000, 'mei', { currency: 'TWD', shares: { me: 1000, fen: 1000 } }), repay(-1, 'me', 'mei', 1000), repay(0, 'fen', 'mei', 1000)],
@@ -154,7 +169,8 @@ function answer(tripId, table, body) {
   const t = trips.get(tripId)
   const trip = { id: tripId, type: 'travel', created_by: t.creator, foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null, ...t.trip }
   switch (table) {
-    case 'trips': return t.list ? [{ ...trip, members: [{ count: t.people.length }] }] : trip
+    case 'trips': if (t.all) return t.all
+      return t.list ? [{ ...trip, members: [{ count: t.people.length }] }] : trip
     case 'trip_members':
       return t.people.map(id => ({
         trip_id: tripId, user_id: id, joined_at: '2026-01-01T00:00:00Z', is_manager: false,
@@ -205,7 +221,7 @@ const doubleText = () => {
 }
 
 let opened = 0
-async function open(browser, ledger, { page: which = '', width = 390, text = 1, creator = 'me', init, timeZone = TIME_ZONE, change } = {}) {
+async function open(browser, ledger, { page: which = '', at, width = 390, text = 1, creator = 'me', init, timeZone = TIME_ZONE, change } = {}) {
   const tripId = `${ledger}-${++opened}`
   trips.set(tripId, { people: ['me', 'mei', 'ming', 'fen'], creator, ...LEDGERS[ledger]() })
   change?.(trips.get(tripId))
@@ -218,7 +234,7 @@ async function open(browser, ledger, { page: which = '', width = 390, text = 1, 
   page.setDefaultTimeout(6000)
   page.problems = []
   page.on('pageerror', error => page.problems.push(error.message))
-  await page.goto(`${APP}/trips/${tripId}${which}`, { timeout: 60_000 })
+  await page.goto(`${APP}${at ?? `/trips/${tripId}${which}`}`, { timeout: 60_000 })
   await page.waitForLoadState('networkidle')
   return { page, trip: trips.get(tripId), tripId }
 }
@@ -685,6 +701,82 @@ async function refresh(page) {
 }
 
 const SIZES = [{ width: 390 }, { width: 320 }, { width: 390, text: 2 }, { width: 320, text: 2 }]
+const sizeName = size => `${size.width}${size.text ? '-text200' : ''}`
+for (const size of SIZES) {
+  TESTS[`by year: the list, scrolled through, ${sizeName(size)}`] = async browser => {
+    const { page } = await open(browser, 'shelf', { ...size, at: '/trips' })
+    const name = `years-list-${sizeName(size)}`
+    await shot(page, name)
+    await shot(page, `${name}-all`, true)
+    check((await page.getByRole('heading', { level: 2 }).allInnerTexts()).join() === '2027 年,2026 年,2025 年,沒有日期', `headings: ${await page.getByRole('heading', { level: 2 }).allInnerTexts()}`)
+    const text = await textOf(page)
+    for (const words of ['花東單車旅行 6/1 至 6/7 ·', '北陸跨年溫泉與雪景自由行 12/30 至 2027 年 1/3 ·', '一日健行 6/1 ·', '部門聚餐 至 6/7 ·', '6/1 起 ·', '元旦升旗 1/1 ·', '除夕圍爐 12/31 ·', '家用支出 長期 ·', '沖繩自由行 未設定日期 ·']) check(text.includes(words), `missing ${words} in ${text}`)
+    const bad = await page.evaluate(() => {
+      const out = []
+      if (document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls sideways')
+      for (const el of document.querySelectorAll('main > div *')) {
+        const r = el.getBoundingClientRect()
+        if (!el.closest('svg') && r.width > 0 && (r.left < -0.5 || r.right > innerWidth + 0.5)) out.push(`${el.tagName} ${el.textContent.slice(0, 12)} sticks out`)
+        if (!el.children.length && el.clientWidth && el.scrollWidth > el.clientWidth + 1) out.push(`${el.textContent.slice(0, 12)} is cut off`)
+      }
+      // one line each: the title, 新帳本, the years
+      const lines = el => { const range = document.createRange(); range.selectNodeContents(el); return new Set([...range.getClientRects()].filter(r => r.width).map(r => Math.round(r.top / 8))).size }
+      for (const el of document.querySelectorAll('h1, h2')) if (lines(el) > 1) out.push(`${el.textContent} is on ${lines(el)} lines`)
+      const add = document.querySelector('a[href="/trips/new"]')
+      if (add.getBoundingClientRect().height > 2.2 * parseFloat(getComputedStyle(add).lineHeight)) out.push('新帳本 is broken')
+      return out
+    })
+    check(!bad.length, bad.slice(0, 4).join('; '))
+
+    // At every place: the heading of the section on screen is at the top, or is being pushed out by the next one
+    const scrolled = await page.evaluate(async () => {
+      const out = [], pushed = []
+      for (let y = 0; y <= document.documentElement.scrollHeight - innerHeight; y += 7) {
+        window.scrollTo(0, y)
+        await new Promise(requestAnimationFrame)
+        const section = [...document.querySelectorAll('section')].find(s => s.getBoundingClientRect().top <= 0 && s.getBoundingClientRect().bottom > 0)
+        if (!section) continue
+        const box = section.getBoundingClientRect(), heading = section.querySelector('h2'), at = heading.getBoundingClientRect()
+        const expected = Math.min(0, box.bottom - at.height)
+        if (Math.abs(at.top - expected) > 1) out.push(`at ${y} ${heading.textContent} is at ${at.top}, not ${expected}`)
+        if (at.bottom > 4) for (const x of [2, innerWidth / 2, innerWidth - 2]) if (document.elementFromPoint(x, at.bottom - 3) !== heading) out.push(`at ${y} something lies over ${heading.textContent}`)
+        if (at.top < -8 && at.bottom > 8) pushed.push(y)
+      }
+      return { out, pushed: pushed[0], end: window.scrollY }
+    })
+    check(!scrolled.out.length, scrolled.out.slice(0, 3).join('; '))
+    check(scrolled.end > 300 && scrolled.pushed, `nothing was scrolled: ${JSON.stringify(scrolled)}`)
+    await page.evaluate(y => window.scrollTo(0, y), scrolled.pushed)
+    await shot(page, `${name}-pushed`)
+    await page.evaluate(() => window.scrollTo(0, document.querySelectorAll('section')[1].offsetTop + 60))
+    await shot(page, `${name}-scrolled`)
+
+    // Going up with the keyboard: no ledger ends up behind the heading
+    const hidden = await page.evaluate(async () => {
+      const out = []
+      for (const card of [...document.querySelectorAll('section a')].reverse()) {
+        card.focus()
+        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame) // WebKit scrolls a little later
+        const heading = card.closest('section').querySelector('h2').getBoundingClientRect(), { top } = card.getBoundingClientRect()
+        if (top < heading.bottom - 0.5 || top > innerHeight) out.push(`${card.textContent} at ${top}`)
+      }
+      return out
+    })
+    check(!hidden.length, `behind the heading: ${hidden}`)
+  }
+  TESTS[`by year: the page of a ledger, ${sizeName(size)}`] = async browser => {
+    for (const [ledger, words] of [['years2', '2026 年 12/30 至 2027 年 1/3'], ['day1', '2026 年 6/1'], ['from', '2026 年 6/1 起'], ['until', '至 2027 年 6/7']]) {
+      const { page } = await open(browser, ledger, size)
+      await shot(page, `years-page-${ledger}-${sizeName(size)}`)
+      check((await textOf(page)).includes(words), `missing ${words} in ${await textOf(page)}`)
+      await checkLayout(page, ledger)
+      const [title, back] = await Promise.all([page.locator('h1').boundingBox(), page.getByRole('link', { name: '帳本', exact: true }).boundingBox()])
+      const below = title.y >= back.y + back.height - 1
+      check(below === (size.width === 320 || !!size.text), `the name is ${below ? 'on a line of its own' : 'between the buttons'}`)
+      await page.context().close()
+    }
+  }
+}
 for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'names', 'thirds', 'done']) {
   for (const size of SIZES) {
     for (const which of ['', '/balance']) {
