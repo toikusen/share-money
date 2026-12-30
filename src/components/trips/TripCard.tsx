@@ -30,7 +30,7 @@ export function TripCard({ trip }: { trip: TripCardData }) {
           {meta.map((part, i) => (
             <span key={i}>
               {i > 0 && <span aria-hidden="true"> · </span>}
-              {part}
+              {typeof part === 'string' ? <span className="whitespace-nowrap">{part}</span> : part}
             </span>
           ))}
         </div>
