@@ -40,7 +40,7 @@ export function Ledger({ data }: { data: AppLedger }) {
   return (
     <main className="mx-auto max-w-lg px-[20px] pt-3 pb-[calc(var(--dock-height,0px)+1rem)]">
       {longName && <h1 className="pb-1 text-center text-xl font-bold leading-snug text-balance wrap-anywhere">{trip.name}</h1>}
-      <p className="flex flex-wrap items-center justify-center gap-x-3 text-[.9375rem] text-ink-2">
+      <p className="flex flex-wrap items-center justify-center gap-x-3 text-center text-[.9375rem] text-ink-2">
         <LedgerTypeIcon type={trip.type} size={24} />
         {(trip.start_date || trip.end_date) && <span><TripDates start={trip.start_date} end={trip.end_date} withYear /></span>}
         {meta.map(part => <span key={part}>{part}</span>)}

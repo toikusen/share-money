@@ -404,6 +404,12 @@ const TESTS = {
       const text1 = (await page.locator('main').innerText()).replace(/\s+/g, ' ')
       check(text1.startsWith(`${LONG} 2030 年 12/30 至 2031 年 1/3`), text1.slice(0, 80))
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways')
+      const offCentre = await page.evaluate(() => {
+        const middle = el => { const { left, right } = el.getBoundingClientRect(); return (left + right) / 2 }
+        const [from, to] = document.querySelectorAll('main p > span > span')
+        return from.offsetTop === to.offsetTop ? 0 : Math.max(...[from, to].map(line => Math.abs(middle(line) - middle(from.parentElement))))
+      })
+      check(offCentre <= 1, `${size}: a line of the dates is ${offCentre}px off the centre`)
       await phone.shot(`years-${size}-page`)
       await phone.swift('left', {})
       await openLedger(phone, '除夕')
