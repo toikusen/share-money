@@ -2,6 +2,7 @@ import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 import { calculateNetBalances, minimizeTransfers, type Transfer } from './balance'
 import { convertToTWD, formatTWD, isRate, usableRate } from './currency'
 import { countsTowardBalance, isRejected } from './expenses'
+import { isSelfRepayment } from './member-merge'
 import { wholeNets } from './whole-amounts'
 
 export type LedgerRecord = {
@@ -198,7 +199,8 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
       }
     }
   }
-  const rows = withWaiting(matched)
+  // Nobody waits for themselves. Left out only here, so that no amount above depends on it.
+  const rows = withWaiting(matched.filter(r => !isSelfRepayment(r.from, r.to)))
 
   const breakdownOf = (userId: string): MemberBreakdown => {
     const sum = (kind: ExpenseKind, side: 'paid' | 'split') => round2(

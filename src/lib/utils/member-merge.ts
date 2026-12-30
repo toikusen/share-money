@@ -189,6 +189,30 @@ export function selfRepaymentText(status: ApprovalStatus | null, count: number, 
   }
 }
 
+/**
+ * A repayment whose payer and receiver are one member, which only a merge leaves
+ * behind. By member id: two people can have the same name, and two ids that
+ * could not be read are not the same person.
+ */
+export const isSelfRepayment = (from: string | null | undefined, to: string | null | undefined): boolean => !!from && from === to
+
+const BECAME_SELF = '合併成員後變成自己還自己'
+/** True in every state: confirmed it cancels itself out, waiting or refused it never counted. */
+export const SELF_REPAYMENT = `${BECAME_SELF}，不影響欠款`
+
+/** Next to a repayment to oneself. The original name is gone; a state this version does not know gets no claim. */
+export function selfRepaymentNote(status: ApprovalStatus | null | undefined): string {
+  switch (status) {
+    case 'approved':
+    case 'rejected':
+      return SELF_REPAYMENT
+    case 'pending':
+      return `${BECAME_SELF}，確不確認都不影響欠款`
+    default:
+      return BECAME_SELF
+  }
+}
+
 /** One choice in this expense's own amounts, e.g. 「王大明付 NT$134，另外 2 人各付 NT$133」. */
 export function choiceText(
   expense: MergeExpense,

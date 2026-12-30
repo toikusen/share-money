@@ -1,4 +1,5 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
+import { isSelfRepayment } from '@/lib/utils/member-merge'
 import type { Currency } from '@/types/database'
 
 export type PendingSettlement = {
@@ -9,6 +10,8 @@ export type PendingSettlement = {
   currency: Currency
   paidAt: string
   payerName: string
+  /** I am the payer as well, since a merge */
+  self: boolean
 }
 
 type Row = {
@@ -18,6 +21,7 @@ type Row = {
     currency: Currency
     paid_at: string
     trip_id: string
+    paid_by: string
     trip: { name: string } | null
     payer: { display_name: string } | null
   } | null
@@ -37,7 +41,7 @@ export async function getPendingSettlements(): Promise<PendingSettlement[]> {
     .from('expense_splits')
     .select(`
       settlement:expenses!inner(
-        id, amount, currency, paid_at, trip_id,
+        id, amount, currency, paid_at, trip_id, paid_by,
         trip:trips!inner(name),
         payer:profiles!paid_by(display_name)
       )
@@ -60,6 +64,7 @@ export async function getPendingSettlements(): Promise<PendingSettlement[]> {
       currency: s.currency,
       paidAt: s.paid_at,
       payerName: s.payer?.display_name ?? '未知',
+      self: isSelfRepayment(s.paid_by, user.id),
     }] : [])
     .sort((a, b) => b.paidAt.localeCompare(a.paidAt))
 }

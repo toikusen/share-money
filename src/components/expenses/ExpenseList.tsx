@@ -12,6 +12,7 @@ import { formatAmount } from '@/lib/utils/currency'
 import { buildDailyChart, countsAsSpend, sumSpend, UNKNOWN_AMOUNT } from '@/lib/utils/daily-spend'
 import { dayKey, formatExpenseDateTime, formatExpenseTime, groupByPaidDate, longDay } from '@/lib/utils/datetime'
 import { countsTowardBalance, isRejected, isSettlementConfirmed, myInvolvement } from '@/lib/utils/expenses'
+import { isSelfRepayment, selfRepaymentNote } from '@/lib/utils/member-merge'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
 type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id?: string | null }
@@ -193,16 +194,19 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
   const settlementRow = (e: ExpenseDisplayRow) => {
     const counts = countsTowardBalance(e)
     const refused = isRejected(e.expense_splits)
+    const [receiver] = e.expense_splits
+    const self = isSelfRepayment(e.paid_by, receiver?.user_id)
     return (
       <li key={e.id} className="border-b border-edge last:border-b-0">
         <button type="button" data-expense={e.id} onClick={event => openDetails(e.id, event.currentTarget)} className={rowClass}>
           <span className="min-w-0 wrap-anywhere text-[1.0625rem] font-semibold text-ink">
-            {nameOf(e.paid_by)}還給{nameOf(e.expense_splits[0]?.user_id)}
+            {nameOf(e.paid_by)}還給{self ? '自己' : nameOf(receiver?.user_id)}
           </span>
           <Amount share={95} className={`ml-auto ${refused ? 'text-ink-3 line-through' : 'text-ink'}`}>{formatAmount(e.amount, e.currency)}</Amount>
           <span className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[.9375rem] text-ink-2">
             <time suppressHydrationWarning dateTime={e.paid_at}>{formatExpenseDateTime(e.paid_at, timeZone)}</time>
             <span className={counts ? '' : `${badgeClass} ${refused ? 'bg-owe/10 text-owe' : 'bg-amber-500/15 text-amber-800'}`}>{settlementStatus(e)}</span>
+            {self && <span className="w-full">{selfRepaymentNote(receiver.approval_status)}</span>}
           </span>
         </button>
       </li>

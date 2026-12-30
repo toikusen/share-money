@@ -154,6 +154,14 @@ const LEDGERS = {
   day1: () => ({ trip: { name: '一日健行', start_date: '2026-06-01', end_date: '2026-06-01' }, rows: [] }),
   from: () => ({ trip: { name: '還沒回來', start_date: '2026-06-01', end_date: null }, rows: [] }),
   until: () => ({ trip: { name: '部門聚餐', start_date: null, end_date: '2027-06-07' }, rows: [] }),
+  // 陳志明 and I each took over a 臨時成員 we had repaid: payer and receiver are one person now
+  merged: () => ({
+    trip: { name: '合併過成員' },
+    rows: [
+      spend(-3, '晚餐', 1000, 'mei', { currency: 'TWD', shares: { me: 1000 } }), repay(-2, 'me', 'mei', 1000),
+      repay(-1, 'me', 'me', 500), repay(-1, 'ming', 'ming', 1200), repay(-1, 'me', 'me', 200, 'rejected'), repay(0, 'me', 'me', 300, 'pending'),
+    ],
+  }),
   done: () => ({
     trip: { name: '結清了' },
     rows: [spend(-3, '晚餐', 2000, 'mei', { currency: 'TWD', shares: { me: 1000, fen: 1000 } }), repay(-1, 'me', 'mei', 1000), repay(0, 'fen', 'mei', 1000)],
@@ -179,6 +187,17 @@ function answer(tripId, table, body) {
     // Newest first, like the ledger page asks for; the settlement page does not care
     case 'expenses': return [...t.rows].sort((a, b) => b.paid_at.localeCompare(a.paid_at))
     case 'profiles': return { display_name: PEOPLE.me }
+    case 'activity_logs': return t.rows.filter(r => r.kind === 'settlement').flatMap(r => {
+      const [{ user_id: to_user, approval_status }] = r.expense_splits
+      const log = (action, actor_id) => ({
+        id: `${r.id}-${action}`, action: `settlement.${action}`, created_at: r.paid_at, actor_id, actor: { display_name: PEOPLE[actor_id] },
+        details: { amount: r.amount, currency: r.currency, title: r.title, from_user: r.paid_by, ...(['created', 'deleted'].includes(action) && { to_user }) },
+      })
+      return [log('created', r.paid_by), ...(approval_status === 'approved' ? [log('confirmed', to_user)] : approval_status === 'rejected' ? [log('rejected', to_user), log('deleted', r.paid_by)] : [])]
+    })
+    // What waits for me, on the page 待確認還款
+    case 'expense_splits': return t.rows.filter(r => r.kind === 'settlement' && r.expense_splits.some(s => s.user_id === 'me' && s.approval_status === 'pending'))
+      .map(r => ({ settlement: { ...r, trip_id: tripId, trip } }))
     case 'rpc/drop_expense': t.rows = t.rows.filter(r => r.id !== body.p_expense_id); return { status: 'gone' }
     default: return []
   }
@@ -343,6 +362,55 @@ const TESTS = {
         await ledger.context().close()
       }
     }
+  },
+
+  async 'a repayment to oneself after a merge: explained everywhere, and nothing waits for it'(browser) {
+    const became = '合併成員後變成自己還自己'
+    const says = async (page, name, words) => {
+      const text = await textOf(page)
+      for (const w of words) check(text.includes(w), `${name}: missing ${w} in ${text}`)
+      check(!/你還給你|你 已還給 你|你已付給你|林小華 表示已還你|(林小華|陳志明) 記錄了還款 NT\$[\d,]+ 給 \1/.test(text), `${name}: ${text}`)
+      await checkLayout(page, name)
+    }
+    const { page } = await open(browser, 'merged')
+    await page.getByText('已處理 4 筆').click()
+    await shot(page, 'merged-1-ledger', true)
+    await says(page, 'ledger', ['你已結清', '你還給自己', '陳志明還給自己', `${became}，不影響欠款`, `${became}，確不確認都不影響欠款`, '你還給張小美'])
+    await page.getByRole('button', { name: /你還給自己.*300/ }).click()
+    await shot(page, 'merged-2-details')
+    check((await page.getByRole('dialog').innerText()).includes(`${became}，確不確認都不影響欠款`), 'the details')
+    await checkLayout(page, 'details')
+
+    const { page: balance } = await open(browser, 'merged', { page: '/balance' })
+    await shot(balance, 'merged-3-balance', true)
+    await says(balance, 'balance', ['大家都結清了'])
+    await balance.getByText('金額怎麼算？').click()
+    await balance.getByText('查看付款紀錄').click()
+    await shot(balance, 'merged-4-payments', true)
+    await says(balance, 'payments', ['你 還給自己 NT$500，已確認', '你 還給自己 NT$300，等你確認', '陳志明 還給自己 NT$1,200，已確認', '你 已還給 張小美'])
+
+    const { page: activity } = await open(browser, 'merged', { page: '/activity' })
+    await shot(activity, 'merged-5-activity', true)
+    const log = await textOf(activity)
+    for (const verb of ['記錄', '確認', '拒絕', '刪除']) check(log.includes(`林小華 ${verb}了一筆還款 NT$${verb === '確認' ? 500 : 200}，${became}，不影響欠款`), `activity ${verb}: ${log}`)
+
+    const { page: review } = await open(browser, 'merged', { at: '/review' })
+    await shot(review, 'merged-6-review')
+    const waiting = await textOf(review)
+    check(waiting.includes(`${became}，確不確認都不影響欠款`) && !waiting.includes('表示已還你'), `review: ${waiting}`)
+    for (const name of ['拒絕', '確認收款']) check(await review.getByRole('button', { name }).isEnabled(), `${name} can be pressed`)
+
+    // I still owe somebody: pay now, nobody has to confirm first
+    const owes = trip => { trip.rows = trip.rows.filter(r => r.expense_splits[0].user_id !== 'mei') }
+    const { page: owing } = await open(browser, 'merged', { page: '/balance', change: owes })
+    await shot(owing, 'merged-7-owing', true)
+    const asked = await textOf(owing)
+    check(/要給 (美 )?張小美 .*記錄我已付款/.test(asked) && !/等確認|待確認|先等/.test(asked), `owing: ${asked}`)
+    // A real one still waits, for the right person
+    const real = trip => { owes(trip); trip.rows.push(repay(0, 'me', 'ming', 400, 'pending')) }
+    const { page: both } = await open(browser, 'merged', { page: '/balance', change: real })
+    await shot(both, 'merged-8-real', true)
+    check((await textOf(both)).includes('你付給陳志明的錢還在等確認'), `a real one: ${await textOf(both)}`)
   },
 
   async 'thirty days: today at the right edge, half a bar at the left'(browser) {
@@ -777,7 +845,7 @@ for (const size of SIZES) {
     }
   }
 }
-for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'names', 'thirds', 'done']) {
+for (const ledger of ['five', 'month', 'plain', 'multi', 'paid', 'zero', 'mixed', 'seven', 'waiting', 'waited', 'names', 'thirds', 'merged', 'done']) {
   for (const size of SIZES) {
     for (const which of ['', '/balance']) {
       const name = `${ledger}${which.replace('/', '-')}-${size.width}${size.text ? '-text200' : ''}`

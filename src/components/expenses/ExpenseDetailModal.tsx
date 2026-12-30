@@ -6,7 +6,8 @@ import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { formatAmount } from '@/lib/utils/currency'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
-import type { Currency, ExpenseKind } from '@/types/database'
+import { isSelfRepayment, selfRepaymentNote } from '@/lib/utils/member-merge'
+import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
 type MemberProfile = { id: string; display_name: string; created_at: string }
 
@@ -23,7 +24,7 @@ type Props = {
     kind: ExpenseKind
     version: number
     payer: MemberProfile | null
-    expense_splits: Array<{ user_id: string; amount: number }>
+    expense_splits: Array<{ user_id: string; amount: number; approval_status: ApprovalStatus }>
   }
   members: MemberProfile[]
   currentUserId: string
@@ -40,9 +41,10 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
   const memberMap = Object.fromEntries(members.map(m => [m.id, m.id === currentUserId ? '你' : m.display_name]))
   const isSettlement = expense.kind === 'settlement'
   const receiverId = expense.expense_splits[0]?.user_id
+  const self = isSettlement && isSelfRepayment(expense.paid_by, receiverId)
   // Reads the same as its row in ExpenseList
   const payerName = memberMap[expense.paid_by] ?? expense.payer?.display_name ?? '成員'
-  const title = isSettlement ? `${payerName}還給${memberMap[receiverId ?? ''] ?? '成員'}` : expense.title
+  const title = isSettlement ? `${payerName}還給${self ? '自己' : memberMap[receiverId ?? ''] ?? '成員'}` : expense.title
   const { run, busy: isDeleting, trouble, setTrouble } = useWrite()
   /** What it was called to be now, when deleting was refused because of a change */
   const told = useRef(0)
@@ -121,6 +123,7 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
             value={formatExpenseDateTime(expense.paid_at, timeZone)}
           />
           {status && <Row label="狀態" value={status} />}
+          {self && <p className="text-[.9375rem] text-ink-2 text-pretty">{selfRepaymentNote(expense.expense_splits[0].approval_status)}</p>}
         </div>
 
         {expense.note && (

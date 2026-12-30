@@ -2,6 +2,7 @@ import { Amount } from '@/components/Amount'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { CURRENCIES, formatAmount, formatTWD } from '@/lib/utils/currency'
 import { formatExpenseDate } from '@/lib/utils/datetime'
+import { isSelfRepayment, selfRepaymentNote } from '@/lib/utils/member-merge'
 import { askedTWD, paidAheadTWD, repaymentTerms, type MemberBreakdown, type PaymentRecord } from '@/lib/utils/settlement-view'
 import type { Currency } from '@/types/database'
 import type { PersonOf } from './SettlementCards'
@@ -173,8 +174,9 @@ export function CalculationSection({ breakdowns, payments, totalSpendTWD, person
           <h3 className="pb-1 text-xl font-bold">已確認的還款</h3>
           {confirmed.map(p => (
             <div key={p.id} className="flex flex-wrap items-baseline justify-between gap-x-2.5 py-[7px]">
-              <span className="min-w-0 wrap-anywhere">{callName(personOf, p.from)}已付給{callName(personOf, p.to)}</span>
+              <span className="min-w-0 wrap-anywhere">{callName(personOf, p.from)}{isSelfRepayment(p.from, p.to) ? '還給自己' : `已付給${callName(personOf, p.to)}`}</span>
               <Amount className="ml-auto">{formatAmount(p.amount, p.currency)}</Amount>
+              {isSelfRepayment(p.from, p.to) && <span className="w-full text-base text-ink-2">{selfRepaymentNote(p.status)}</span>}
             </div>
           ))}
           {me && repaid(me) && <RepaymentMath member={me} />}
@@ -196,8 +198,13 @@ export function PaymentHistorySection({ payments, personOf }: { payments: Paymen
         <ul className="pb-3 text-[1.0625rem]">
           {payments.map(p => (
             <li key={p.id} className="pb-3 wrap-anywhere">
+              {isSelfRepayment(p.from, p.to) ? <>
+                {callName(personOf, p.from)} 還給自己 {formatAmount(p.amount, p.currency)}，{p.status === 'pending' && !personOf(p.to).self ? '還沒確認' : statusOf(p)}。
+                <span className="block">{selfRepaymentNote(p.status)}。</span>
+              </> : <>
               {callName(personOf, p.from)} {p.status === 'approved' ? '已還給' : '登記還給'} {callName(personOf, p.to)}{' '}
               {formatAmount(p.amount, p.currency)}，{statusOf(p)}。
+              </>}
               <span className="block text-base text-ink-2">{formatExpenseDate(p.paidAt)}</span>
             </li>
           ))}

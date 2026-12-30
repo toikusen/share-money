@@ -10,6 +10,8 @@ const world = vi.hoisted(() => ({
   rpc: vi.fn(),
   push: vi.fn(),
   after: vi.fn(),
+  /** Who paid the repayment that is answered */
+  answered: 'mei',
 }))
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
@@ -32,7 +34,7 @@ vi.mock('@/lib/supabase/server', () => ({
     from: (table: string) => ({
       select: () => table === 'trip_members'
         ? { eq: async () => world.members }
-        : { eq: () => ({ single: async () => ({ data: { display_name: '小華', amount: 500, currency: 'TWD', trip_id: 't1', created_by: 'mei' } }) }), in: () => ({ not: async () => ({ data: [{ id: 'mom' }] }) }) },
+        : { eq: () => ({ single: async () => ({ data: { display_name: '小華', amount: 500, currency: 'TWD', trip_id: 't1', created_by: 'mei', paid_by: world.answered } }) }), in: () => ({ not: async () => ({ data: [{ id: 'mom' }] }) }) },
     }),
   }),
 }))
@@ -84,6 +86,7 @@ async function confirm(book: unknown, by = 'mei') {
 
 beforeEach(() => {
   world.jobs = []
+  world.answered = 'mei'
   world.rpc.mockReset()
   world.after.mockReset().mockImplementation(job => { world.jobs.push(job) })
   world.push.mockReset().mockImplementation(async () => new Response(null, { status: 201 }))
@@ -199,6 +202,18 @@ describe('settled', () => {
       await confirm(book())
       expect(sent()).toEqual(plain)
     }
+  })
+  it('answering a repayment to myself tells nobody: it moved no money, and the ledger was settled before', async () => {
+    // Recorded by mei: undoing a binding hands the records over to the creator
+    const own = { ...repaid('hua', 'hua', 500), created_by: 'mei' }
+    answers({ status: 'approved', changed: true, actor: 'hua', record: own, ledger: ledger(record('hua', { mei: 500 }), repaid('mei', 'hua', 500), own) })
+    expect(await confirmSettlementAction('s1', 't1')).toEqual({ success: true })
+    world.answered = 'hua'
+    answers({ status: 'rejected', changed: true })
+    expect(await rejectSettlementAction('s1', 't1')).toEqual({ success: true })
+    await settle()
+    expect(world.after).toHaveBeenCalledTimes(2)
+    expect(sent()).toEqual([])
   })
   it('is not told again when the confirmation changed nothing', async () => {
     answers({ status: 'approved', changed: false })
