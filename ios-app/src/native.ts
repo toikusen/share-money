@@ -1,0 +1,34 @@
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+
+export type Bar = {
+  title: string
+  /** What the button on the left says; empty = none */
+  left: string
+  /** The left button is an arrow back, not a word like 取消 */
+  arrow: boolean
+  /** Swiping from the edge goes back */
+  swipe: boolean
+}
+export type Phone = { version: string; environment: 'sandbox' | 'production'; google: boolean }
+export type Permission = 'granted' | 'denied' | 'prompt'
+
+/** ios/App/App/ShellPlugin.swift */
+export type Native = {
+  setBar(bar: Bar): Promise<void>
+  /** The Keychain of this device. `value` is missing when there is none; fails when it cannot be read. */
+  read(key: { key: string }): Promise<{ value?: string }>
+  write(entry: { key: string; value: string }): Promise<void>
+  erase(key: { key: string }): Promise<void>
+  phone(): Promise<Phone>
+  noticePermission(): Promise<{ state: Permission }>
+  askForNotices(): Promise<{ state: Permission }>
+  /** Resolves to the token of this phone, as hexadecimal digits */
+  registerForNotices(): Promise<{ token: string }>
+  unregisterForNotices(): Promise<void>
+  signInWithGoogle(options: { nonce: string }): Promise<{ idToken: string }>
+  addListener(event: 'left', then: () => void): Promise<PluginListenerHandle>
+  /** `opened`: tapped. Otherwise it came while the app was open, and nothing was shown. */
+  addListener(event: 'notice', then: (notice: { url: string; opened: boolean }) => void): Promise<PluginListenerHandle>
+}
+
+export const native = registerPlugin<Native>('Shell')

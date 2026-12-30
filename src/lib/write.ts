@@ -1,4 +1,5 @@
 import type { Writes } from '@/app/api/write/route'
+import { siteFetch } from '@/lib/site-fetch'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
 
 /** `unsure`: it may have been saved all the same, so never call it a failure. */
@@ -61,7 +62,7 @@ async function send<Name extends keyof Writes>(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), GIVE_UP_AFTER_MS)
   try {
-    const response = await fetch('/api/write', { method: 'POST', headers: { 'x-write': '1' }, body, cache: 'no-store', signal: controller.signal })
+    const response = await siteFetch('/api/write', { method: 'POST', headers: { 'x-write': '1' }, body, cache: 'no-store', signal: controller.signal })
     if (response.status === 404) return { error: OTHER_VERSION }
     if (response.status === 413) return { error: TOO_LARGE }
     const reply = response.ok ? await response.json() : null

@@ -42,6 +42,8 @@ type Props = {
   /** Both null: no chart and no groups, one list from new to old */
   startDate: string | null
   endDate: string | null
+  /** The iPhone app neither records nor confirms repayments, so it does not remove them either */
+  keepRepayments?: boolean
 }
 
 // Device time zone never changes within a session; nothing to subscribe to.
@@ -61,7 +63,7 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 /** 費用明細: total, daily chart, the expenses by day, and repayments in a list of their own. */
-export function ExpenseList({ tripId, expenses, members, currentUserId, exchangeRate, foreignCurrency, startDate, endDate }: Props) {
+export function ExpenseList({ tripId, expenses, members, currentUserId, exchangeRate, foreignCurrency, startDate, endDate, keepRepayments = false }: Props) {
   // The server renders in Asia/Taipei (undefined); in the browser days and
   // times follow the device, so they match what people typed.
   const timeZone = useSyncExternalStore(
@@ -322,7 +324,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
           timeZone={timeZone}
           status={current.kind === 'settlement' ? settlementStatus(current) : countsTowardBalance(current) ? null : '不計入結算和合計'}
           onEdit={current.created_by === currentUserId && current.kind === 'expense' ? () => setDialog({ id: current.id, edit: current }) : null}
-          canDelete={current.created_by === currentUserId && !settlementLocked(current)}
+          canDelete={current.created_by === currentUserId && !settlementLocked(current) && !(keepRepayments && current.kind === 'settlement')}
           onClose={closeDialog}
         />
       )}

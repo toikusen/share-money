@@ -85,3 +85,17 @@ export function createAppUpdate(current: string | null, now: () => number = Date
 }
 
 export const appUpdate = createAppUpdate(APP_VERSION)
+
+/**
+ * /version can answer while the page cannot (the database is down, say), and an
+ * answer that is no page data makes router.refresh() load the whole page.
+ */
+export async function pageAnswers(): Promise<boolean> {
+  try {
+    const response = await fetch(window.location.pathname + window.location.search, { headers: { RSC: '1' }, cache: 'no-store', signal: AbortSignal.timeout(8_000) })
+    void response.body?.cancel()
+    return response.ok && (response.headers.get('content-type') ?? '').startsWith('text/x-component')
+  } catch {
+    return false
+  }
+}

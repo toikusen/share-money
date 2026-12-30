@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "plugins": [],
+    "types": ["node", "react", "react-dom"],
+    "typeRoots": ["../node_modules/@types"],
+    "paths": { "@/*": ["../src/*"], "@app/*": ["./src/*"] }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "../src/**/*.d.ts", "../next-env.d.ts"],
+  "exclude": ["node_modules", "ios", "dist"]
+}

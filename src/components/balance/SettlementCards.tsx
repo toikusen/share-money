@@ -36,12 +36,14 @@ function BigAmount({ amountTWD }: { amountTWD: number }) {
  * `action` is the button that records a payment; it stays outside the size
  * container because its dialog is position: fixed.
  */
-export function MyTransfer({ row, personOf, estimate, action }: {
+export function MyTransfer({ row, personOf, estimate, action, confirm }: {
   row: SettlementRow
   personOf: PersonOf
   /** Foreign-currency estimate of the amount shown, or null */
   estimate: (amountTWD: number) => string | null
   action: React.ReactNode
+  /** Instead of the way to confirming what was sent to me */
+  confirm?: React.ReactNode
 }) {
   const from = personOf(row.from)
   const to = personOf(row.to)
@@ -79,7 +81,7 @@ export function MyTransfer({ row, personOf, estimate, action }: {
         </p>
       )}
       <Note row={row} from={from} to={to} waiting={waiting} />
-      {to.self && row.pendingTWD > 0 && <Link href="/review" className={`${actionClass} mt-[15px]`}>查看並確認收款</Link>}
+      {to.self && row.pendingTWD > 0 && (confirm ?? <Link href="/review" className={`${actionClass} mt-[15px]`}>查看並確認收款</Link>)}
       {action && <div className="mt-[15px]">{action}</div>}
     </li>
   )

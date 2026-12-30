@@ -213,14 +213,14 @@ describe('the phone that notices go to', () => {
     [undefined], [null], [{}], [{ ...phone, token: '' }], [{ ...phone, token: 'xyz' }], [{ ...phone, token: 'a'.repeat(33) }], [{ ...phone, token: 7 }],
     [{ ...phone, environment: 'test' }], [{ ...phone, environment: undefined }], [{ ...phone, appVersion: undefined }], [{ ...phone, appVersion: '<b>' }], [{ ...phone, appVersion: 'x'.repeat(41) }],
   ])('is not saved from %j', async bad => {
-    expect(await result(await post('saveDevice', [bad], bearer(B)))).toEqual({ error: expect.any(String) })
+    expect(await result(await post('saveDevice', [bad], bearer(B)))).toEqual({ error: expect.any(String), final: true })
     expect(toDatabase()).toEqual([])
   })
   it('says what went wrong, and never that it worked', async () => {
     devices = refusal('SIGNED_OUT')
     expect(await result(await post('saveDevice', [phone], bearer(B)))).toMatchObject({ access: 'login' })
     devices = refusal('NEWER_LOGIN')
-    expect(await result(await post('saveDevice', [phone], bearer(B)))).toEqual({ error: expect.stringContaining('重新登入過') })
+    expect(await result(await post('saveDevice', [phone], bearer(B)))).toEqual({ error: expect.stringContaining('重新登入過'), final: true })
     // 0037 is missing
     devices = refusal('Could not find the function', 'PGRST202', 404)
     for (const [name, arg] of [['saveDevice', phone], ['forgetDevice', token]] as const) expect(await result(await post(name, [arg], bearer(B)))).toEqual({ error: expect.stringContaining('請稍後再試') })

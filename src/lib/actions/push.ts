@@ -41,7 +41,8 @@ export async function deleteSubscriptionAction(endpoint: string) {
 }
 
 const ONLY_IN_APP = '只有 App 可以設定手機通知，沒有變更。'
-type DeviceReply = { success: true } | { error: string } | AccessError | ReturnType<typeof writeError>
+/** `final`: the same phone and login will always be refused, so the app stops trying. */
+type DeviceReply = { success: true } | { error: string; final?: true } | AccessError | ReturnType<typeof writeError>
 
 /**
  * The phone with the app from now on gets the notices of whoever is asking, and
@@ -52,13 +53,13 @@ export async function saveDeviceAction(device: { token: string; environment: 'sa
   const { token, environment, appVersion } = device ?? {}
   if (typeof token !== 'string' || !/^([0-9a-f]{2}){16,255}$/i.test(token)
     || (environment !== 'sandbox' && environment !== 'production')
-    || typeof appVersion !== 'string' || !/^[0-9A-Za-z.()+ -]{1,40}$/.test(appVersion)) return { error: '這支手機的通知沒有設定好，請更新 App 後再試。' }
+    || typeof appVersion !== 'string' || !/^[0-9A-Za-z.()+ -]{1,40}$/.test(appVersion)) return { error: '這支手機的通知沒有設定好，請更新 App 後再試。', final: true }
 
   const supabase = await createClient()
   const { error } = await supabase.rpc('save_device_token', { p_token: token, p_environment: environment, p_app_version: appVersion })
   if (!error) return { success: true }
   if (error.message.includes('SIGNED_OUT')) return { error: SIGN_IN, access: 'login' }
-  if (error.message.includes('NEWER_LOGIN')) return { error: '這支手機後來有人重新登入過，沒有變更。' }
+  if (error.message.includes('NEWER_LOGIN')) return { error: '這支手機後來有人重新登入過，沒有變更。', final: true }
   console.error('Failed to save a phone', error.code)
   return writeError(error, '通知沒有設定好，請稍後再試。')
 }
