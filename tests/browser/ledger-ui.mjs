@@ -752,11 +752,16 @@ for (const size of SIZES) {
     await shot(page, `${name}-scrolled`)
 
     // Going up with the keyboard: no ledger ends up behind the heading
-    const hidden = await page.evaluate(() => [...document.querySelectorAll('section a')].reverse().flatMap(card => {
-      card.focus()
-      const heading = card.closest('section').querySelector('h2').getBoundingClientRect()
-      return card.getBoundingClientRect().top < heading.bottom - 0.5 ? [card.textContent] : []
-    }))
+    const hidden = await page.evaluate(async () => {
+      const out = []
+      for (const card of [...document.querySelectorAll('section a')].reverse()) {
+        card.focus()
+        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame) // WebKit scrolls a little later
+        const heading = card.closest('section').querySelector('h2').getBoundingClientRect(), { top } = card.getBoundingClientRect()
+        if (top < heading.bottom - 0.5 || top > innerHeight) out.push(`${card.textContent} at ${top}`)
+      }
+      return out
+    })
     check(!hidden.length, `behind the heading: ${hidden}`)
   }
   TESTS[`by year: the page of a ledger, ${sizeName(size)}`] = async browser => {

@@ -8,7 +8,7 @@ export function TripList({ trips }: { trips: TripCardData[] }) {
       {groupTripsByYear(trips).map(({ year, trips }) => (
         <section key={year}>
           {/* As wide as the page, or the shadows of the cards show beside it */}
-          <h2 className="sticky top-0 z-10 -mx-5 bg-surface px-5 py-2 text-base font-semibold text-accent-deep">
+          <h2 className="sticky top-0 z-10 mx-[-20px] bg-surface px-[20px] py-2 text-base font-semibold text-accent-deep">
             {year === null ? '沒有日期' : `${year} 年`}
           </h2>
           <div className="flex flex-col gap-2.5">

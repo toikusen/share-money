@@ -21,7 +21,7 @@ export function TripCard({ trip }: { trip: TripCardData }) {
   return (
     <Link
       href={`/trips/${trip.id}`}
-      className="scroll-mt-12 flex items-center gap-3 bg-white rounded-2xl shadow-card hover:shadow-card-hover transition-shadow p-4"
+      className="scroll-mt-12 flex items-center gap-[12px] bg-white rounded-2xl shadow-card hover:shadow-card-hover transition-shadow p-[16px]"
     >
       <LedgerTypeIcon type={trip.type} size={38} />
       <div className="min-w-0 flex-1">

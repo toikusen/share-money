@@ -27,10 +27,10 @@ export default async function TripsPage() {
   }
 
   return (
-    <main className="max-w-lg mx-auto px-5 pt-6 pb-10">
+    <main className="max-w-lg mx-auto px-[20px] pt-6 pb-10">
       <ForgetLedgerView />
       {/* Brand topbar */}
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex flex-wrap items-center justify-between mb-8">
         <div className="flex items-center gap-2">
           {/* Logomark: two overlapping coins with $ — matches PWA icon */}
           <div className="h-7 w-7 rounded-lg bg-accent flex items-center justify-center shrink-0">
@@ -75,11 +75,11 @@ export default async function TripsPage() {
       </div>
 
       {/* Page heading + action */}
-      <div className="flex justify-between items-center mb-4">
-        <h1 className="text-[21px] font-bold tracking-tight text-ink">我的帳本</h1>
+      <div className="flex flex-wrap justify-between items-center gap-x-3 gap-y-2 mb-4">
+        <h1 className="whitespace-nowrap text-[21px] font-bold tracking-tight text-ink">我的帳本</h1>
         <Link
           href="/trips/new"
-          className="inline-flex items-center gap-1.5 bg-accent text-white text-[13px] font-semibold px-4 py-2 rounded-full hover:bg-accent-deep active:scale-95 transition-all"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap bg-accent text-white text-[13px] font-semibold px-4 py-2 rounded-full hover:bg-accent-deep active:scale-95 transition-all"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"/>
