@@ -14,6 +14,7 @@ import {
   settlementRecordedPayload, settlementRejectedPayload, type Notice, type NoticeLedger, type NoticeMembers, type NoticeRecord,
 } from '@/lib/notify'
 import { formatAmount } from '@/lib/utils/currency'
+import { isSelfRepayment } from '@/lib/utils/member-merge'
 import { mapRpcError } from '@/lib/utils/rpc-error'
 import { UNSURE, writeError } from '@/lib/utils/rpc-outcome'
 import { OLD_PAGE } from '@/lib/utils/setting'
@@ -296,15 +297,15 @@ function revalidateSettlementSurfaces(tripId: string) {
   revalidatePath(`/trips/${tripId}/balance`)
 }
 
-/** Tells whoever recorded the settlement that the receiver refused it. */
+/** Tells whoever recorded the settlement that the receiver refused it; nobody when that is the payer too, after a merge. */
 async function notifyRejected(supabase: SupabaseClient, settlementId: string, startedAt: number) {
   const { data: { user } } = await supabase.auth.getUser()
   const { data: settlement } = await supabase
     .from('expenses')
-    .select('amount, currency, trip_id, created_by')
+    .select('amount, currency, trip_id, created_by, paid_by')
     .eq('id', settlementId)
     .single()
-  if (settlement && settlement.created_by !== user?.id) {
+  if (settlement && settlement.created_by !== user?.id && !isSelfRepayment(settlement.paid_by, user?.id)) {
     await sendPushToUsers(
       [settlement.created_by],
       settlementRejectedPayload(formatAmount(settlement.amount, settlement.currency), settlement.trip_id),
@@ -342,6 +343,8 @@ export async function confirmSettlementAction(settlementId: string, tripId: stri
   if (answer?.changed && answer.ledger) inBackground(async startedAt => {
     const counted = answer as Counted
     const { actor, record } = counted
+    // To oneself (after a merge) it moved no money and kept no ledger open
+    if (isSelfRepayment(record.paid_by, record.expense_splits[0]?.user_id)) return
     const confirmed = settlementConfirmedPayload(formatAmount(record.amount, record.currency), record.trip_id)
     await sendNotices(await settledNotices(supabase, counted)
       ?? (record.created_by === actor ? [] : [{ to: record.created_by, payload: confirmed }]), startedAt)

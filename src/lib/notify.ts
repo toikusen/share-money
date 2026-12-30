@@ -2,6 +2,7 @@
 import type { Currency } from '@/types/database'
 import { formatAmount } from '@/lib/utils/currency'
 import { isRejected } from '@/lib/utils/expenses'
+import { isSelfRepayment, SELF_REPAYMENT, selfRepaymentNote } from '@/lib/utils/member-merge'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 
 export type NotificationPayload = { title: string; body: string; url: string }
@@ -149,7 +150,11 @@ export function recordDeletedNotices(actorId: string, record: NoticeRecord, memb
     const name = nameFor(to, members)
     if (record.kind === 'settlement') {
       const [receiver] = record.expense_splits
-      const effect = receiver?.approval_status === 'pending' ? '不用再確認' : '已不計入結算'
+      const waiting = receiver?.approval_status === 'pending'
+      if (isSelfRepayment(record.paid_by, receiver?.user_id)) {
+        return { to, payload: { title: '還款紀錄已刪除', body: `${name(actorId)} 刪除了你的一筆還款 ${amount}${waiting ? '，不用再確認' : ''}。這筆在${waiting ? SELF_REPAYMENT : selfRepaymentNote(receiver?.approval_status)}`, url } }
+      }
+      const effect = waiting ? '不用再確認' : '已不計入結算'
       return { to, payload: { title: '還款紀錄已刪除', body: `${name(actorId)} 刪除了 ${name(record.paid_by)} 還給 ${name(receiver?.user_id)} 的還款 ${amount}，${effect}`, url } }
     }
     const share = shareOf(record, to)

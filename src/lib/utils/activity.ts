@@ -1,6 +1,7 @@
 import { formatAmount } from '@/lib/utils/currency'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
-import type { ActivityEvent, ExpenseDiff } from '@/types/database'
+import { isSelfRepayment, SELF_REPAYMENT } from '@/lib/utils/member-merge'
+import type { ActivityEvent, Currency, ExpenseDiff } from '@/types/database'
 
 /**
  * Renders an activity log event as a display sentence,
@@ -15,6 +16,9 @@ export function formatActivityText(
 ): string {
   // Settlement payer when someone other than the actor paid (offline member, 0024+).
   const otherPayer = (fromUser?: string) => (fromUser && fromUser !== actorId ? fromUser : null)
+  // One member on both sides since a merge. Whoever confirms or refuses is the receiver.
+  const selfText = (verb: string, { amount, currency }: { amount: number; currency: Currency }, whose = '') =>
+    `${actorName} ${verb}了${whose}一筆還款 ${formatAmount(amount, currency)}，${SELF_REPAYMENT}`
   switch (event.action) {
     case 'trip.created':
       return `${actorName} 建立了帳本`
@@ -34,15 +38,19 @@ export function formatActivityText(
       return `${actorName} 編輯了『${event.details.title}』：${expenseChanges(event.details.old, event.details.new, nameOf).join('、')}`
     case 'settlement.created': {
       const payer = otherPayer(event.details.from_user)
+      if (isSelfRepayment(event.details.from_user, event.details.to_user)) return selfText('記錄', event.details, payer ? ` ${nameOf(payer)} 的` : '')
       if (payer) return `${actorName} 記錄了 ${nameOf(payer)} 還款 ${formatAmount(event.details.amount, event.details.currency)} 給 ${nameOf(event.details.to_user)}`
       return `${actorName} 記錄了還款 ${formatAmount(event.details.amount, event.details.currency)} 給 ${nameOf(event.details.to_user)}`
     }
     case 'settlement.confirmed':
+      if (isSelfRepayment(event.details.from_user, actorId)) return selfText('確認', event.details)
       return `${actorName} 確認了 ${nameOf(event.details.from_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
     case 'settlement.rejected':
+      if (isSelfRepayment(event.details.from_user, actorId)) return selfText('拒絕', event.details)
       return `${actorName} 拒絕了 ${nameOf(event.details.from_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
     case 'settlement.deleted': {
       const payer = otherPayer(event.details.from_user)
+      if (isSelfRepayment(event.details.from_user, event.details.to_user)) return selfText('刪除', event.details, payer ? ` ${nameOf(payer)} 的` : '')
       if (payer) return `${actorName} 刪除了 ${nameOf(payer)} 給 ${nameOf(event.details.to_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
       return `${actorName} 刪除了給 ${nameOf(event.details.to_user)} 的還款 ${formatAmount(event.details.amount, event.details.currency)}`
     }

@@ -5,6 +5,7 @@ import { TroubleNote } from '@/components/TroubleNote'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { formatAmount } from '@/lib/utils/currency'
+import { selfRepaymentNote } from '@/lib/utils/member-merge'
 import type { PendingSettlement } from '@/lib/reviews'
 
 /** Also when none is left, so that what happened to the last one stays on the page. */
@@ -36,7 +37,9 @@ export function PendingSettlementList({ settlements }: { settlements: PendingSet
                   </Link>
                   <div className="font-medium text-[15px] text-ink break-words mt-0.5">還款確認</div>
                   <div className="text-xs text-ink-4 mt-0.5">
-                    {s.payerName} 表示已還你 <span className="font-mono tabular-nums">{formatAmount(s.amount, s.currency)}</span>
+                    {s.self
+                      ? selfRepaymentNote('pending')
+                      : <>{s.payerName} 表示已還你 <span className="font-mono tabular-nums">{formatAmount(s.amount, s.currency)}</span></>}
                   </div>
                 </div>
                 <div className="text-[15px] font-semibold font-mono tabular-nums text-ink whitespace-nowrap shrink-0">
