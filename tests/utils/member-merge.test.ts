@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { balanceText, choiceText, isFinalError, mergeError, summarizeNets, type MergeExpense, type MergeNet } from '@/lib/utils/member-merge'
+import { askedText, choiceText, isFinalError, mergeError, summarizeAmounts, type MergeExpense } from '@/lib/utils/member-merge'
+import type { Asked } from '@/lib/utils/merge-amounts'
 
-const who = { memberIds: ['me', 'wang', 'mei', 'dad'], offlineId: 'dad', userId: 'wang', exchangeRate: null }
-const twd = (user_id: string, before: number, after: number): MergeNet => ({ user_id, currency: 'TWD', before, after })
-const jpy = (user_id: string, before: number, after: number): MergeNet => ({ user_id, currency: 'JPY', before, after })
+const asked = (amount: number, over: Partial<Asked> = {}): Asked => ({ asked: amount, left: amount, sent: 0, received: 0, ...over })
 
 describe('mergeError', () => {
   it('has its own Chinese text for every code', () => {
@@ -39,47 +38,41 @@ describe('mergeError', () => {
   })
 })
 
-describe('balanceText', () => {
+describe('askedText', () => {
   it('says pay or collect, without a minus sign', () => {
-    expect(balanceText(-1234567, 'TWD')).toBe('要付 NT$1,234,567')
-    expect(balanceText(33.3, 'TWD')).toBe('要收 NT$33.30')
-    expect(balanceText(-1200, 'JPY')).toBe('要付 ¥1,200')
-    expect(balanceText(0, 'TWD')).toBe('不用付也不用收')
+    expect([-1234567, 33.3, 0].map(n => askedText(asked(n)))).toEqual(['要付 NT$1,234,567', '要收 NT$33.30', '不用付也不用收'])
+  })
+  it('names what waits, and what is left only where that is another amount', () => {
+    expect(askedText(asked(-100, { sent: 40, left: -60 }))).toBe('要付 NT$100（付出的 NT$40 等確認，還剩 NT$60）')
+    expect(askedText(asked(-100, { sent: 100, left: 0 }))).toBe('要付 NT$100（付出的 NT$100 等確認）')
+    expect(askedText(asked(0, { received: 50 }))).toBe('不用付也不用收（收到的 NT$50 等確認）')
+    expect(askedText(asked(100, { left: 99 }))).toBe('要收 NT$100（還剩 NT$99）')
+    expect(askedText(asked(1, { left: 0 }))).toBe('要收 NT$1（還剩 NT$0）')
+  })
+  it('says that everybody is paired anew instead of what is left', () => {
+    expect(askedText(asked(-100, { sent: 150, left: null }))).toBe('要付 NT$100（付出的 NT$150 等確認，確認後會重新計算）')
+    expect(askedText(asked(50, { left: null }))).toBe('要收 NT$50（別人的還款確認後會重新計算）')
   })
 })
 
-describe('summarizeNets', () => {
-  it('lists who changes, the account first, and counts the rest without the placeholder', () => {
-    const s = summarizeNets([twd('me', 300, 300), twd('mei', -100, -133), twd('dad', -100, 0), twd('wang', -100, -134)], who)
-    expect(s.changes.map(c => c.userId)).toEqual(['wang', 'mei'])
-    expect(s.changes[0].lines).toEqual([twd('wang', -100, -134)])
-    expect(s.unchanged).toBe(1)
-    expect(s.absorbed).toEqual([twd('dad', -100, 0)])
-    expect(s.changes.some(c => c.reopened)).toBe(false)
+describe('summarizeAmounts', () => {
+  const sort = (before: Asked, after: Asked, absorbed = asked(0)) =>
+    summarizeAmounts({ people: [{ userId: 'mei', before, after }, { userId: 'me', before: asked(5), after: asked(5) }], absorbed, rateMissing: false })
+  it('somebody changes as soon as one amount on the page does', () => {
+    for (const after of [asked(-101), asked(-100, { sent: 1 }), asked(-100, { received: 1 }), asked(-100, { left: -99 }), asked(-100, { left: null })]) {
+      const { changes, unchanged } = sort(asked(-100), after)
+      expect([changes.map(c => c.userId), unchanged]).toEqual([['mei'], 1])
+      expect(changes[0].before).not.toBe(changes[0].after)
+    }
+    expect(sort(asked(-100), asked(-100))).toEqual({ changes: [], unchanged: 2, absorbed: null })
   })
-  it('counts everyone as unchanged, also in a ledger without records', () => {
-    expect(summarizeNets([twd('me', 5, 5), twd('wang', -5, -5), twd('mei', 0, 0), twd('dad', 0, 0)], who))
-      .toEqual({ changes: [], unchanged: 3, absorbed: [] })
-    expect(summarizeNets([], who).unchanged).toBe(3)
+  it('names what the 臨時成員 had, if anything', () => {
+    expect(sort(asked(1), asked(1), asked(-100)).absorbed).toBe('要付 NT$100')
   })
-  it('keeps currencies apart and shows only the one that changes', () => {
-    const [mei] = summarizeNets([twd('mei', -100, -100), jpy('mei', -1000, -1333)], { ...who, exchangeRate: 0.2 }).changes
-    expect(mei.lines).toEqual([jpy('mei', -1000, -1333)])
-    expect(mei.reopened).toBe(false)
-  })
-  it('flags someone who was settled and no longer is', () => {
-    const { changes } = summarizeNets([twd('me', 0, -33), twd('mei', -100, -133), twd('wang', 1, 0)], who)
-    expect(Object.fromEntries(changes.map(c => [c.userId, c.reopened]))).toEqual({ wang: false, me: true, mei: false })
-  })
-  it('judges several currencies together: a yen debt paid back in TWD was settled', () => {
-    const reopened = (nets: MergeNet[]) => summarizeNets(nets, { ...who, exchangeRate: 0.2 }).changes.find(c => c.userId === 'mei')?.reopened
-    expect(reopened([jpy('mei', -1000, -1333), twd('mei', 200, 200)])).toBe(true)
-    // zero in one currency, but still owing in the other: not settled before
-    expect(reopened([jpy('mei', 0, -333), twd('mei', -200, -200)])).toBe(false)
-  })
-  it('someone who settled in whole dollars counts as settled', () => {
-    const reopened = (before: number, after: number) => summarizeNets([twd('mei', before, after)], who).changes[0]?.reopened
-    expect([reopened(-0.33, -50), reopened(0.66, 40), reopened(-0.33, 0.4), reopened(-1, -50), reopened(0, -0.33)]).toEqual([true, true, false, false, false])
+  it('flags someone who was settled and no longer is, but nobody who still waited', () => {
+    const reopened = (before: Asked, after: Asked) => sort(before, after).changes[0]?.reopened
+    expect([reopened(asked(0), asked(-33)), reopened(asked(-100), asked(-133)), reopened(asked(1), asked(0)), reopened(asked(0, { sent: 5 }), asked(-5)), reopened(asked(0), asked(0, { sent: 5 }))])
+      .toEqual([true, false, false, false, false])
   })
 })
 

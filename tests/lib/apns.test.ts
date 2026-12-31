@@ -152,6 +152,7 @@ describe('what Apple gets', () => {
       expenseChangedNotices('b', record({}), record({ amount: 600 }), members)[0]?.payload,
       recordDeletedNotices('b', record({}), members)[0]?.payload, recordDeletedNotices('b', paid, members)[0]?.payload,
       allSettledNotices('b', record({}), { name: '小明的帳本', foreign_currency: null, exchange_rate: null, records: [record({}), paid] }, members)?.[0]?.payload,
+      allSettledNotices('b', record({}), { name: '小明的帳本', foreign_currency: null, exchange_rate: null, records: [record({}), paid, { ...paid, id: 'self', expense_splits: [{ expense_id: 'self', user_id: 'a', amount: 250, approval_status: 'pending' }] as never }] }, members)?.[0]?.payload,
     ]
     const shown = all.map(notice => appMessage(notice!))
     expect(new Set(shown.map(m => m.body)).size).toBe(all.length)

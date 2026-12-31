@@ -148,7 +148,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
       </Link>
       {rateMissing && <RateWarning />}
 
-      <TripMembers tripId={id} members={members} currentUserId={user!.id} exchangeRate={trip.exchange_rate} inviteUrl={inviteUrl} creatorId={trip.created_by} canManage={canManage} pendingReceivers={pendingReceivers} photos={photos} bindings={bindings ?? []} />
+      <TripMembers tripId={id} members={members} currentUserId={user!.id} inviteUrl={inviteUrl} creatorId={trip.created_by} canManage={canManage} pendingReceivers={pendingReceivers} photos={photos} bindings={bindings ?? []} />
 
       <ExpenseList
         key={id}

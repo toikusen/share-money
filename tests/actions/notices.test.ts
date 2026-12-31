@@ -177,6 +177,17 @@ describe('settled', () => {
     expect(sent()).toHaveLength(3)
     expect(new Set(sent().map(s => s.title))).toEqual(new Set(['全部結清']))
   })
+  it('does not say that nothing waits while a repayment to oneself does, unless nobody is left to answer it', async () => {
+    const own = (id: string, by: string) => ({ ...repaid(id, id, 300, 'pending'), created_by: by })
+    const mingReads = async (row: unknown) => {
+      world.push.mockClear()
+      await confirm(ledger(record('hua', { mei: 500 }), repaid('mei', 'hua', 500), row))
+      return told().ming
+    }
+    expect(await mingReads(own('lin', 'lin'))).toBe('「東京」沒有未付的款項了')
+    expect(await mingReads(own('gone', 'lin'))).toBe('「東京」沒有未付的款項了')
+    expect(await mingReads(own('gone', 'gone'))).toBe('「東京」沒有未付或待確認的款項了')
+  })
   const plain = [expect.objectContaining({ to: 'mei', title: '還款已確認', body: '對方確認收到還款 NT$500,已計入結算', url: '/trips/t1', ttl: 259_200 })]
   it('is only a confirmation while somebody still owes', async () => {
     await confirm(ledger(record('hua', { mei: 500, ming: 1 }), repaid('mei', 'hua', 500)))

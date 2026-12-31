@@ -6,10 +6,10 @@ import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { formatAmount } from '@/lib/utils/currency'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
-import { isSelfRepayment, selfRepaymentNote } from '@/lib/utils/member-merge'
+import { goneIds, isSelfRepayment, isStuckToSelf, SELF_REPAYMENT, selfRepaymentNote } from '@/lib/utils/member-merge'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
-type MemberProfile = { id: string; display_name: string; created_at: string }
+type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id?: string | null; deleted_at?: string | null }
 
 type Props = {
   tripId: string
@@ -19,6 +19,7 @@ type Props = {
     amount: number
     currency: Currency
     paid_by: string
+    created_by?: string
     paid_at: string
     note: string | null
     kind: ExpenseKind
@@ -123,7 +124,7 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
             value={formatExpenseDateTime(expense.paid_at, timeZone)}
           />
           {status && <Row label="狀態" value={status} />}
-          {self && <p className="text-[.9375rem] text-ink-2 text-pretty">{selfRepaymentNote(expense.expense_splits[0].approval_status)}</p>}
+          {self && <p className="text-[.9375rem] text-ink-2 text-pretty">{isStuckToSelf(expense, goneIds(members)) ? SELF_REPAYMENT : selfRepaymentNote(expense.expense_splits[0].approval_status)}</p>}
         </div>
 
         {expense.note && (

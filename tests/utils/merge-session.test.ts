@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mergeError, type MergeChoices, type MergePreview } from '@/lib/utils/member-merge'
+import { mergeError, type MergeChoices, type MergeReviewData } from '@/lib/utils/member-merge'
 import { createMergeSession, type MergeReply, type PreviewReply } from '@/lib/utils/merge-session'
 
 const DEFAULTS: MergeChoices = { a: 'resplit', b: 'add' }
-const previewOf = (choices: MergeChoices, version = JSON.stringify(choices)): MergePreview =>
-  ({ version, choices, expenses: [], settlements: [], nets: [], expense_count: 0 })
+const previewOf = (choices: MergeChoices, version = JSON.stringify(choices)): MergeReviewData =>
+  ({ version, choices, expenses: [], settlements: [], expense_count: 0, exchangeRate: null, amounts: { people: [], absorbed: { asked: 0, left: 0, sent: 0, received: 0 }, rateMissing: false } })
 const fail = (code: string, sent = false) => mergeError({ message: code }, sent)
 
 /** Answers like the database: unknown choices are refused, the rest gets the default. */
@@ -12,7 +12,7 @@ function setup(defaults: MergeChoices = DEFAULTS) {
   const db = { defaults }
   const fetchPreview = vi.fn(async (picked: MergeChoices): Promise<PreviewReply> =>
     Object.keys(picked).some(id => !(id in db.defaults)) ? fail('INVALID_CHOICES') : { preview: previewOf({ ...db.defaults, ...picked }) })
-  const merge = vi.fn(async (preview: MergePreview): Promise<MergeReply> => (void preview, { offlineName: '爸爸' }))
+  const merge = vi.fn(async (preview: MergeReviewData): Promise<MergeReply> => (void preview, { offlineName: '爸爸' }))
   const onStale = vi.fn()
   const session = createMergeSession({ fetchPreview, merge, thrown: sent => mergeError(null, sent), onStale })
   return { db, fetchPreview, merge, session, onStale }
@@ -61,6 +61,16 @@ describe('merge session: preview', () => {
     expect(state.error).toContain('請再試一次')
   })
 
+  it('drops the amounts on screen while the ledger keeps changing, and lets the user ask again', async () => {
+    const { session, fetchPreview } = setup()
+    await session.load()
+    fetchPreview.mockResolvedValueOnce(fail('TRY_AGAIN'))
+    await session.choose('a', 'add')
+    expect(session.getState()).toMatchObject({ preview: null, picked: { a: 'add' }, final: false, error: expect.stringContaining('再按一次') })
+    expect(await session.confirm()).toBeNull()
+    await session.load()
+    expect(session.getState().preview?.choices).toEqual({ a: 'add', b: 'add' })
+  })
   it('shows no amounts and offers no retry when the two cannot be merged', async () => {
     const { session, fetchPreview, merge } = setup()
     fetchPreview.mockResolvedValueOnce(fail('ALREADY_BOUND_ANOTHER'))

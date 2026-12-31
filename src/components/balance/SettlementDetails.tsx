@@ -2,7 +2,7 @@ import { Amount } from '@/components/Amount'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { CURRENCIES, formatAmount, formatTWD } from '@/lib/utils/currency'
 import { formatExpenseDate } from '@/lib/utils/datetime'
-import { isSelfRepayment, selfRepaymentNote } from '@/lib/utils/member-merge'
+import { isSelfRepayment, SELF_REPAYMENT, selfRepaymentNote } from '@/lib/utils/member-merge'
 import { askedTWD, paidAheadTWD, repaymentTerms, type MemberBreakdown, type PaymentRecord } from '@/lib/utils/settlement-view'
 import type { Currency } from '@/types/database'
 import type { PersonOf } from './SettlementCards'
@@ -199,8 +199,8 @@ export function PaymentHistorySection({ payments, personOf }: { payments: Paymen
           {payments.map(p => (
             <li key={p.id} className="pb-3 wrap-anywhere">
               {isSelfRepayment(p.from, p.to) ? <>
-                {callName(personOf, p.from)} 還給自己 {formatAmount(p.amount, p.currency)}，{p.status === 'pending' && !personOf(p.to).self ? '還沒確認' : statusOf(p)}。
-                <span className="block">{selfRepaymentNote(p.status)}。</span>
+                {callName(personOf, p.from)} 還給自己 {formatAmount(p.amount, p.currency)}{!p.stuck && `，${p.status === 'pending' && !personOf(p.to).self ? '還沒確認' : statusOf(p)}`}。
+                <span className="block">{p.stuck ? SELF_REPAYMENT : selfRepaymentNote(p.status)}。</span>
               </> : <>
               {callName(personOf, p.from)} {p.status === 'approved' ? '已還給' : '登記還給'} {callName(personOf, p.to)}{' '}
               {formatAmount(p.amount, p.currency)}，{statusOf(p)}。

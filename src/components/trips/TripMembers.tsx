@@ -22,8 +22,6 @@ type Props = {
   tripId: string
   members: Member[]
   currentUserId: string
-  /** null = 純 TWD 帳本 */
-  exchangeRate: number | null
   inviteUrl: string
   creatorId: string
   /** 建立者或管理者:合併、解除綁定、專屬連結、臨時成員的照片(後端也會擋);任何成員都能新增、改名、刪除臨時成員 */
@@ -55,7 +53,7 @@ type Dialog =
   | null
 
 /** 一列三個入口:成員名單(點臨時或綁定過的人看小卡)、「＋ 成員」選單、操作紀錄 */
-export function TripMembers({ tripId, members, currentUserId, exchangeRate, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos }: Props) {
+export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -269,7 +267,6 @@ export function TripMembers({ tripId, members, currentUserId, exchangeRate, invi
           candidates={dialog.candidates}
           members={dialog.members.map(m => ({ id: m.id, name: m.display_name }))}
           currentUserId={currentUserId}
-          exchangeRate={exchangeRate}
           onClose={() => setDialog(null)}
         />
       )}

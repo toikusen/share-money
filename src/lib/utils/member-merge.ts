@@ -1,10 +1,12 @@
-import { convertToTWD, formatAmount, formatTWD } from '@/lib/utils/currency'
+import { formatAmount, formatTWD } from '@/lib/utils/currency'
 import { accessError, type AccessError } from '@/lib/utils/access'
+import type { Asked, MergeAmounts } from '@/lib/utils/merge-amounts'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
 // Merging a 臨時成員 (offline member) into the account of the same person:
 // what the RPCs of migration 0030 return, and how it reads on screen.
-// Every amount shown comes from the database; nothing here adds amounts up.
+// Nothing here adds amounts up: the shares of an expense come from the database,
+// what everybody is asked for from the balance page's calculation (merge-amounts.ts).
 
 export type MergeChoice = 'resplit' | 'add'
 /** Keyed by expense id */
@@ -23,9 +25,7 @@ export type MergeExpense = {
   shares: { user_id: string; before: number; resplit: number; add: number }[]
 }
 
-export type MergeNet = { user_id: string; currency: Currency; before: number; after: number }
-
-/** What preview_member_merge returns. */
+/** What preview_member_merge returns, but for its exact nets per currency: nobody is asked for those. */
 export type MergePreview = {
   version: string
   choices: MergeChoices
@@ -38,9 +38,11 @@ export type MergePreview = {
     becomes_self: boolean
     becomes_locked: boolean
   }[]
-  nets: MergeNet[]
   expense_count: number
 }
+
+/** The preview on screen: what the database says, and what everybody is asked for with this very ledger and rate. */
+export type MergeReviewData = MergePreview & { amounts: MergeAmounts; exchangeRate: number | null }
 
 /** What unbind_member returns. */
 export type UndoResult =
@@ -112,74 +114,67 @@ export function moneyText(amount: number, currency: Currency): string {
   return currency === 'TWD' ? formatTWD(amount) : formatAmount(Math.abs(amount), currency)
 }
 
-const isZero = (n: number) => Math.abs(n) < 0.005
-
-/** A balance as people say it: 要付 NT$300 / 要收 NT$300. */
-export function balanceText(amount: number, currency: Currency): string {
-  if (isZero(amount)) return '不用付也不用收'
-  return `${amount < 0 ? '要付' : '要收'} ${moneyText(amount, currency)}`
+/**
+ * What the balance page asks of somebody: 要付 NT$300 / 要收 NT$300, and what of
+ * it waits for a confirmation. People whose text stays the same are asked the
+ * same, so everything that can differ has to be in here.
+ */
+export function askedText({ asked, left, sent, received }: Asked): string {
+  const money = (n: number) => moneyText(n, 'TWD')
+  const waits = sent !== 0 || received !== 0
+  const parts = [
+    sent !== 0 && `付出的 ${money(sent)} 等確認`,
+    received !== 0 && `收到的 ${money(received)} 等確認`,
+    left === null ? `${waits ? '' : '別人的還款'}確認後會重新計算`
+      : left !== asked && (left !== 0 || !waits) && `還剩 ${money(left)}`,
+  ].filter(Boolean)
+  const main = asked === 0 ? '不用付也不用收' : `${asked < 0 ? '要付' : '要收'} ${money(asked)}`
+  return parts.length > 0 ? `${main}（${parts.join('，')}）` : main
 }
+
+const nothing = ({ asked, left, sent, received }: Asked) => asked === 0 && !left && sent === 0 && received === 0
 
 export type PersonChange = {
   userId: string
-  /** Only the currencies that change */
-  lines: MergeNet[]
+  before: string
+  after: string
+  /** Below 0 = to pay */
+  askedAfter: number
   /** Had nothing to pay or collect, and now has */
   reopened: boolean
 }
 
 export type MergeSummary = {
   changes: PersonChange[]
-  /** How many of the other people keep every amount */
+  /** How many of the other people are asked for exactly the same */
   unchanged: number
-  /** What the placeholder had to pay or collect, now on the account */
-  absorbed: MergeNet[]
+  /** What the placeholder had to pay or collect, now on the account; null = nothing */
+  absorbed: string | null
 }
 
-/**
- * Sorts people into "changes" and "stays the same". The account comes first;
- * the placeholder is in neither, because nobody is left to pay or collect.
- */
-export function summarizeNets(
-  nets: MergeNet[],
-  { memberIds, offlineId, userId, exchangeRate }: { memberIds: string[]; offlineId: string; userId: string; exchangeRate: number | null },
-): MergeSummary {
-  const ids = [...new Set([userId, ...nets.map(n => n.user_id), ...memberIds])].filter(id => id !== offlineId)
-  const people = ids.map(id => {
-    const own = nets.filter(n => n.user_id === id)
-    const lines = own.filter(n => !isZero(n.after - n.before))
-    return { userId: id, lines, reopened: lines.length > 0 && isReopened(own, exchangeRate) }
-  })
-  const changes = people.filter(p => p.lines.length > 0)
-  return {
-    changes,
-    unchanged: people.length - changes.length,
-    absorbed: nets.filter(n => n.user_id === offlineId && !isZero(n.before)),
-  }
-}
-
-/**
- * Settled before, not after. Debts in one currency may have been paid back in
- * another, so currencies are judged by their TWD total; less than NT$1 is what
- * paying whole amounts leaves (whole-amounts.ts), not a debt.
- */
-function isReopened(nets: MergeNet[], exchangeRate: number | null): boolean {
-  if (!exchangeRate && nets.some(n => n.currency !== 'TWD')) return nets.every(n => isZero(n.before)) && nets.some(n => !isZero(n.after))
-  const total = (key: 'before' | 'after') => Math.abs(nets.reduce((sum, n) => sum + convertToTWD(n[key], n.currency, exchangeRate ?? 1), 0))
-  return total('before') < 1 && total('after') >= 1
+/** Sorts people into "changes" and "stays the same", by what they would read. */
+export function summarizeAmounts({ people, absorbed }: MergeAmounts): MergeSummary {
+  const changes = people
+    .map(({ userId, before, after }) => ({
+      userId, before: askedText(before), after: askedText(after), askedAfter: after.asked,
+      reopened: nothing(before) && after.asked !== 0,
+    }))
+    .filter(p => p.before !== p.after)
+  return { changes, unchanged: people.length - changes.length, absorbed: nothing(absorbed) ? null : askedText(absorbed) }
 }
 
 /**
  * What becomes of `count` repayments between the 臨時成員 and the account, once
  * both are `who`. Only a confirmed one is counted, so only that can cancel out;
- * the others keep their state, and a waiting one keeps asking `who`. A state
+ * that may still move others by NT$1, which the amounts above it show. The
+ * others keep their state, and a waiting one keeps asking `who`. A state
  * this version does not know (null) gets no claim about the balance.
  */
 export function selfRepaymentText(status: ApprovalStatus | null, count: number, who: string, offlineName: string): string {
   const between = `${who}和「${offlineName}」之間`
   switch (status) {
     case 'approved':
-      return `${between}的 ${count} 筆還款，合併後會變成自己還自己，互相抵銷，不影響任何人的欠款，也不能再刪除。原本是：`
+      return `${between}的 ${count} 筆還款，合併後會變成自己還自己，互相抵銷，也不能再刪除。原本是：`
     case 'pending':
       return `${between}有 ${count} 筆還款還沒確認，本來就沒算進來。合併後會變成自己還自己，還是會等${who}確認，但確不確認都不影響任何人的欠款。原本是：`
     case 'rejected':
@@ -199,6 +194,20 @@ export const isSelfRepayment = (from: string | null | undefined, to: string | nu
 /** The same for a whole record. One that lost its receiver is not to oneself. */
 export const isToSelf = (r: { kind: ExpenseKind; paid_by: string; expense_splits: { user_id: string }[] }): boolean =>
   r.kind === 'settlement' && r.expense_splits.length > 0 && r.expense_splits.every(s => isSelfRepayment(r.paid_by, s.user_id))
+
+/** Members who can neither answer nor delete anything: as far as was read, a deleted account or a 臨時成員. */
+export const goneIds = (members: { id: string; offline_trip_id?: string | null; deleted_at?: string | null }[]): string[] =>
+  members.filter(m => m.deleted_at || m.offline_trip_id).map(m => m.id)
+
+/**
+ * A repayment to oneself that waits for good: neither its receiver, the only one
+ * to answer it, nor whoever recorded it, the only one to delete it, can still do
+ * so. Anybody not known to be gone may.
+ */
+export const isStuckToSelf = (
+  r: { kind: ExpenseKind; paid_by: string; created_by?: string; expense_splits: { user_id: string; approval_status: ApprovalStatus }[] },
+  gone: string[],
+): boolean => isToSelf(r) && r.expense_splits.every(s => s.approval_status === 'pending') && gone.includes(r.paid_by) && !!r.created_by && gone.includes(r.created_by)
 
 const BECAME_SELF = '合併成員後變成自己還自己'
 /** True in every state: confirmed it cancels itself out, waiting or refused it never counted. */

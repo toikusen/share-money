@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const rpc = vi.fn()
 const eq = vi.fn()
+/** The ledger as the database has it, and what one asks it for */
+const db = { trip: null as { exchange_rate: number | null } | null, members: [] as unknown[], expenses: [] as unknown[], fails: false, reads: 0 }
 const push = vi.fn()
 const revalidate = vi.fn()
 
@@ -18,10 +20,17 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: { id: 'owner' } } }) },
     rpc,
-    from: () => ({ select: () => ({ eq }) }),
+    from: (table: string) => table !== 'trips' ? { select: () => ({ eq }) } : {
+      select: (columns: string) => {
+        db.reads++
+        if (db.fails) return { eq: () => ({ order: () => { throw new Error('db down') }, maybeSingle: async () => ({ data: null, error: { message: 'db down' } }) }) }
+        return columns.includes('expenses_count') ? ledgerQuery(db).select(columns) : { eq: () => ({ maybeSingle: async () => ({ data: db.trip, error: null }) }) }
+      },
+    },
   }),
 }))
 
+import { ledgerQuery } from '../fake-ledger.mjs'
 import { mergeOfflineMemberAction, previewMemberMergeAction, setTripManagerAction, unbindMemberAction } from '@/lib/actions/members'
 
 const member = (id: string, name: string, offline: string | null = null) =>
@@ -31,6 +40,7 @@ const merge = () => finished(mergeOfflineMemberAction('t1', 'dad', 'wang', 'v1',
 beforeEach(() => {
   vi.resetAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  Object.assign(db, { trip: { exchange_rate: null }, members: [], expenses: [], fails: false, reads: 0 })
   rpc.mockResolvedValue({ data: { offline_name: '爸爸', already_done: false }, error: null })
   eq.mockResolvedValue({ data: [member('owner', '小華'), member('wang', '王大明'), member('mei', '小美'), member('mom', '媽媽', 't1')] })
 })
@@ -65,12 +75,95 @@ describe('mergeOfflineMemberAction', () => {
   })
 })
 
+describe('mergeOfflineMemberAction and the rate of the preview', () => {
+  const mergeAt = (rate?: number | null) => finished(mergeOfflineMemberAction('t1', 'dad', 'wang', 'v1', {}, rate))
+  it.each([[0.2, 0.21], [null, 0.2], [0.2, null]])('seen with %s, now %s: look again, nothing is merged', async (seen, now) => {
+    db.trip = { exchange_rate: now }
+    expect(await mergeAt(seen)).toMatchObject({ code: 'PREVIEW_OUTDATED' })
+    expect(rpc).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+  it.each([0.2, null])('merges when it is still %s', async rate => {
+    db.trip = { exchange_rate: rate }
+    expect(await mergeAt(rate)).toEqual({ offlineName: '爸爸' })
+  })
+  it('a page from before the rate was sent merges as it did', async () => {
+    db.trip = { exchange_rate: 0.2 }
+    expect(await mergeAt()).toEqual({ offlineName: '爸爸' })
+    expect(db.reads).toBe(0)
+  })
+  it('merges nothing when the rate cannot be read, without claiming that nothing happened', async () => {
+    db.fails = true
+    expect(await mergeAt(0.2)).toMatchObject({ code: 'UNKNOWN', error: expect.stringContaining('不確定') })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  it('somebody who is no longer in the ledger is told so', async () => {
+    db.trip = null
+    rpc.mockResolvedValue({ data: null, error: { message: 'NOT_MEMBER' } })
+    expect(await mergeAt(0.2)).toMatchObject({ code: 'NOT_MEMBER' })
+  })
+})
+
 describe('previewMemberMergeAction', () => {
-  it('sends the picked choices and returns the preview untouched', async () => {
-    const preview = { version: 'v', nets: [] }
-    rpc.mockResolvedValue({ data: preview, error: null })
-    expect(await previewMemberMergeAction('t1', 'dad', 'wang', { e1: 'add' })).toEqual({ preview })
+  const people = ['me', 'dad', 'wang', 'mei']
+  const share = (user_id: string, amount: number) => ({ expense_id: 'e1', user_id, amount, approval_status: 'approved' })
+  const dinner = (...amounts: number[]) => ({
+    id: 'e1', kind: 'expense', title: '晚餐', amount: amounts.reduce((a, b) => a + b, 0), currency: 'TWD', paid_by: 'mei', paid_at: '2026-07-01T04:00:00Z', created_at: '2026-07-01T04:00:00Z',
+    expense_splits: amounts.map((n, i) => share(people[i], n)),
+  })
+  const reply = (version: string, choice = 'resplit') => ({
+    data: {
+      version, choices: { e1: choice }, settlements: [], expense_count: 1,
+      expenses: [{ expense_id: 'e1', shares: [{ user_id: 'me', before: 100, resplit: 150, add: 100 }, { user_id: 'dad', before: 100, resplit: 0, add: 0 }, { user_id: 'wang', before: 100, resplit: 150, add: 200 }] }],
+    },
+    error: null,
+  })
+  const show = () => previewMemberMergeAction('t1', 'dad', 'wang', { e1: 'add' })
+  beforeEach(() => {
+    Object.assign(db, { trip: { id: 't1', exchange_rate: 0.2 }, members: people.map(user_id => ({ user_id })), expenses: [dinner(100, 100, 100)] })
+  })
+  const asked = async () => {
+    const shown = await show()
+    if (!('preview' in shown)) throw new Error(shown.code)
+    return Object.fromEntries(shown.preview.amounts.people.map(p => [p.userId, [p.before.asked, p.after.asked]]))
+  }
+
+  it('sends the picked choices; adds what everybody is asked for to what the database says', async () => {
+    rpc.mockResolvedValue(reply('v', 'add'))
+    const shown = await show()
+    expect(shown).toMatchObject({ preview: { ...reply('v', 'add').data, exchangeRate: 0.2 } })
+    expect(await asked()).toEqual({ wang: [-100, -200], me: [-100, -100], mei: [300, 300] })
     expect(rpc).toHaveBeenCalledWith('preview_member_merge', { p_trip_id: 't1', p_offline_id: 'dad', p_user_id: 'wang', p_choices: { e1: 'add' } })
+    rpc.mockResolvedValue(reply('v'))
+    expect(await asked()).toEqual({ wang: [-100, -150], me: [-100, -150], mei: [300, 300] })
+  })
+  it('starts over when the ledger changed while it was read', async () => {
+    rpc.mockResolvedValueOnce(reply('v1')).mockResolvedValueOnce(reply('v2')).mockResolvedValueOnce(reply('v2'))
+    expect(await show()).toMatchObject({ preview: { version: 'v2' } })
+    expect([rpc.mock.calls.length, db.reads]).toEqual([3, 2])
+  })
+  it('shows no amounts while it keeps changing', async () => {
+    let n = 0
+    rpc.mockImplementation(async () => reply(`v${n++}`))
+    expect(await show()).toMatchObject({ code: 'TRY_AGAIN' })
+    expect(n).toBeLessThan(6)
+  })
+  it('passes on a refusal, also one that comes while reading', async () => {
+    const refused = { data: null, error: { message: 'INVALID_CHOICES' } }
+    rpc.mockResolvedValue(refused)
+    expect(await show()).toMatchObject({ code: 'INVALID_CHOICES' })
+    expect(db.reads).toBe(0)
+    rpc.mockReset().mockResolvedValueOnce(reply('v')).mockResolvedValue(refused)
+    expect(await show()).toMatchObject({ code: 'INVALID_CHOICES' })
+  })
+  it('shows no amounts when the ledger cannot be read, is gone, or has a share without an amount', async () => {
+    rpc.mockResolvedValue(reply('v'))
+    db.expenses = [{ ...dinner(100, 100, 100, 100) }]
+    expect(await show()).toMatchObject({ code: 'UNKNOWN', error: expect.stringContaining('算不出') })
+    db.trip = null
+    expect(await show()).toMatchObject({ code: 'NOT_MEMBER' })
+    db.fails = true
+    expect(await show()).toMatchObject({ code: 'UNKNOWN', error: expect.stringContaining('算不出') })
   })
 })
 

@@ -6,23 +6,29 @@ vi.mock('@/lib/actions/members', () => ({}))
 
 import { MergeReview } from '@/components/trips/MergeMember'
 import { BoundMember, UndoSummary } from '@/components/trips/BoundMember'
-import type { MergePreview } from '@/lib/utils/member-merge'
+import type { MergePreview, MergeReviewData } from '@/lib/utils/member-merge'
+import { mergeAmounts, type Asked } from '@/lib/utils/merge-amounts'
+import type { LedgerRecord } from '@/lib/utils/settlement-view'
 
 const text = (node: React.ReactNode) => renderToStaticMarkup(node)
   .replace(/<span aria-hidden="true"[^>]*><span[^>]*>.<\/span><\/span>/gu, '').replace(/<[^>]+>/g, '').replace(/\s+/g, '')
 const share = (user_id: string, before: number, resplit: number, add: number) => ({ user_id, before, resplit, add })
-const base: MergePreview = {
+const asked = (amount: number): Asked => ({ asked: amount, left: amount, sent: 0, received: 0 })
+const person = (userId: string, before: number, after: number) => ({ userId, before: asked(before), after: asked(after) })
+const amounts = (...people: ReturnType<typeof person>[]) => ({ people, absorbed: asked(0), rateMissing: false })
+const base: MergeReviewData = {
   version: 'v', choices: { e1: 'resplit' }, settlements: [], expense_count: 1,
   expenses: [{
     expense_id: 'e1', title: '晚餐', amount: 300, currency: 'TWD', paid_by: 'me', paid_at: '2026-07-01T04:00:00Z', counted: true, is_equal: true,
     shares: [share('me', 100, 150, 100), share('dad', 100, 0, 0), share('wang', 100, 150, 200)],
   }],
-  nets: [{ user_id: 'me', currency: 'TWD', before: 200, after: 150 }, { user_id: 'dad', currency: 'TWD', before: -100, after: 0 }, { user_id: 'wang', currency: 'TWD', before: -100, after: -150 }],
+  exchangeRate: null,
+  amounts: { ...amounts(person('wang', -100, -150), person('me', 200, 150), person('mei', 0, 0)), absorbed: asked(-100) },
 }
-const view = (patch: Partial<MergePreview> = {}, currentUserId = 'me', offlineName = '爸爸') => text(
+const view = (patch: Partial<MergeReviewData> = {}, currentUserId = 'me', offlineName = '爸爸') => text(
   <MergeReview preview={{ ...base, ...patch }} state={{ picked: {}, loading: false }} offline={{ id: 'dad', name: offlineName }}
     target={{ id: 'wang', name: '王大明', boundTo: null }} members={[['me', '林小華'], ['dad', offlineName], ['wang', '王大明'], ['mei', '張小美']].map(([id, name]) => ({ id, name }))}
-    currentUserId={currentUserId} exchangeRate={null} disabled={false} onChoose={() => {}} />)
+    currentUserId={currentUserId} disabled={false} onChoose={() => {}} />)
 
 describe('MergeReview', () => {
   it('answers who, which records and whose money, in that order', () => {
@@ -34,13 +40,13 @@ describe('MergeReview', () => {
     expect(t).not.toContain('淨額')
   })
   it('says so when nothing was counted twice and nobody changes', () => {
-    const t = view({ expenses: [], choices: {}, expense_count: 2, nets: [] })
+    const t = view({ expenses: [], choices: {}, expense_count: 2, amounts: amounts(person('wang', 0, 0)) })
     expect(t).toContain('沒有重複算的帳')
     expect(t).toContain('有關的2筆帳')
     expect(t).toContain('每個人要付、要收的金額都不變')
   })
   it('does not claim that someone who joined meanwhile has left', () => {
-    const t = view({ nets: [{ user_id: 'new', currency: 'TWD', before: -10, after: -20 }] })
+    const t = view({ amounts: amounts(person('new', -10, -20)) })
     expect(t).toContain('其他成員原本要付NT$10')
     expect(t).not.toContain('已離開')
   })
@@ -57,7 +63,7 @@ describe('MergeReview', () => {
       expense_id: 's1', amount: 500, currency: 'TWD' as const, from_user: 'dad', to_user: 'wang',
       status: 'approved' as const, becomes_self: true, becomes_locked: true, ...patch,
     })
-    const cancels = '合併後會變成自己還自己，互相抵銷，不影響任何人的欠款，也不能再刪除'
+    const cancels = '合併後會變成自己還自己，互相抵銷，也不能再刪除'
 
     it('says who paid whom when the 臨時成員 paid me', () => {
       const t = view({ settlements: [self()] }, 'wang')
@@ -97,33 +103,35 @@ describe('MergeReview', () => {
       for (const t of [waiting, refused]) expect(t).not.toMatch(/抵銷|不能再刪除/)
     })
     describe('whole amounts can still move by a dollar', () => {
-      const MAY_DIFFER = '金額取整數後，可能會差NT$1。'
-      const nobody = { expenses: [], choices: {}, nets: [] }
-      const others = [self({ from_user: 'mei', to_user: 'dad', becomes_self: false })]
-
-      it('said right after who stays the same, once a confirmed one becomes one to oneself', () => {
-        for (const settlements of [[self()], [self({ status: 'pending' }), self({ expense_id: 's2' })]]) {
-          expect(view({ ...nobody, settlements })).toContain(`每個人要付、要收的金額都不變。${MAY_DIFFER}`)
-          expect(view({ settlements })).toContain(`其他1人不變。${MAY_DIFFER}`)
-        }
+      // wang and dad repaid each other, mei paid 0.60 for wang: nobody is asked for it until wang is one person
+      const row = (id: string, kind: 'expense' | 'settlement', paid_by: string, user_id: string, amount: number, approval_status: 'approved' | 'pending' | 'rejected' = 'approved'): LedgerRecord => ({
+        id, kind, paid_by, amount, currency: 'TWD', title: id, paid_at: '2026-07-01T04:00:00Z', created_at: id, expense_splits: [{ expense_id: id, user_id, amount, approval_status }],
       })
-      it('not said when nobody is said to stay the same', () => {
-        const nets = ['me', 'wang', 'mei'].map(user_id => ({ user_id, currency: 'TWD' as const, before: 0, after: 5 }))
-        const t = view({ nets, settlements: [self()] })
-        expect(t).not.toContain('不變。')
-        expect(t).not.toContain('取整數')
+      const debt = [row('1', 'expense', 'mei', 'wang', 0.6), row('2', 'expense', 'me', 'x', 70)]
+      const after = (records: LedgerRecord[]) => ({
+        expenses: [], choices: {}, amounts: mergeAmounts({ records, memberIds: ['me', 'dad', 'wang', 'mei', 'x'], exchangeRate: null, offlineId: 'dad', userId: 'wang', preview: { expenses: [], choices: {} } }),
+      })
+      const both = [row('3', 'settlement', 'wang', 'dad', 100), row('4', 'settlement', 'dad', 'wang', 100)]
+
+      it('who that is, and by how much; not that it may happen', () => {
+        const t = view({ ...after([...debt, ...both]), settlements: [self()] })
+        expect(t).toContain('張小美原本不用付也不用收→之後要收NT$1')
+        expect(t).toContain('王大明原本不用付也不用收→之後要付NT$1')
+        expect(t).toContain('其他2人不變。')
+        expect(t).not.toMatch(/取整數|可能會差|不影響任何人/)
+      })
+      it('one that waits between the two is on the page before the merge, and on it no more', () => {
+        const t = view(after([debt[1], row('3', 'settlement', 'dad', 'wang', 100, 'pending')]))
+        expect(t).toContain('王大明原本不用付也不用收（收到的NT$100等確認，確認後會重新計算）→之後不用付也不用收')
+        expect(t).toContain('其他3人不變。')
       })
       it.each([
         ['no repayment', []],
-        ['one with somebody else', others],
-        ['only a waiting one between the two', [self({ status: 'pending', becomes_locked: false }), ...others]],
-        ['only a refused one between the two', [self({ status: 'rejected', becomes_locked: false }), ...others]],
-      ])('not said for an ordinary merge: %s', (_, settlements) => {
-        for (const patch of [nobody, {}]) {
-          const t = view({ ...patch, settlements })
-          expect(t).toMatch(/(金額都|其他1人)不變。/)
-          expect(t).not.toContain('取整數')
-        }
+        ['only a refused one between the two', [row('3', 'settlement', 'dad', 'wang', 100, 'rejected')]],
+      ])('nobody changes: %s', (_, more) => {
+        const t = view({ ...after([debt[1], ...more]) })
+        expect(t).toContain('每個人要付、要收的金額都不變。')
+        expect(t).not.toContain('取整數')
       })
     })
     it('tells the two apart when they share a name, in both directions', () => {
@@ -149,9 +157,13 @@ describe('MergeReview', () => {
       expect(t).toMatch(/「爸爸」還給你NT\$500.*你還給「爸爸」¥1,200.*「爸爸」還給你\$12\.50/)
     })
   })
+  it('warns that foreign amounts are counted 1:1, only then', () => {
+    expect(view({ amounts: { ...base.amounts, rateMissing: true } })).toContain('匯率沒有填好')
+    expect(view()).not.toContain('匯率')
+  })
   it('warns about someone who was settled', () => {
-    expect(view({ nets: [{ user_id: 'mei', currency: 'TWD', before: 0, after: -50 }] })).toContain('張小美原本已經結清，合併後會再出現差額')
-    expect(view({ nets: [{ user_id: 'wang', currency: 'TWD', before: 0, after: -50 }] })).toContain('王大明自己原本不用付也不用收，接了「爸爸」的帳以後會有差額')
+    expect(view({ amounts: amounts(person('mei', 0, -50)) })).toContain('張小美原本已經結清，合併後會再出現差額')
+    expect(view({ amounts: amounts(person('wang', 0, -50)) })).toContain('王大明自己原本不用付也不用收，接了「爸爸」的帳以後會有差額')
     expect(view()).not.toMatch(/注意/)
   })
 })

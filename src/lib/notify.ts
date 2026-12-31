@@ -3,7 +3,7 @@ import type { Currency } from '@/types/database'
 import { formatAmount } from '@/lib/utils/currency'
 import { isRejected } from '@/lib/utils/expenses'
 import { isSelfRepayment, SELF_REPAYMENT, selfRepaymentNote } from '@/lib/utils/member-merge'
-import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
+import { buildSettlementView, selfWaiting, type LedgerRecord } from '@/lib/utils/settlement-view'
 
 export type NotificationPayload = { title: string; body: string; url: string }
 
@@ -15,6 +15,10 @@ export type NoticeRecord = LedgerRecord & { trip_id: string; created_by: string 
 
 /** A whole trip, as it was right after a repayment was confirmed (0034). */
 export type NoticeLedger = { name: string; foreign_currency: Currency | null; exchange_rate: number | null; records: LedgerRecord[] }
+
+/** Two ends of the notice 全部結清, the same as on the balance page: the second while a repayment to oneself waits */
+const ALL_DONE = '沒有未付或待確認的款項了'
+const NOTHING_TO_PAY = '沒有未付的款項了'
 
 /**
  * What the iPhone app shows instead of the website's text: no amounts and nothing
@@ -28,19 +32,20 @@ const APP_BODIES = new Map([
   ['有還款等你確認', '有人記錄了給你的還款，請確認有沒有收到。'],
   ['還款已確認', '對方確認收到你的還款，已計入結算。'],
   ['還款被拒絕', '對方拒絕了一筆還款，請和對方確認。'],
-  ['全部結清', '有一本帳沒有未付或待確認的款項了。'],
+  ['全部結清', `有一本帳${ALL_DONE}。`],
   ['成員已綁定', '有成員接手了臨時成員的帳，打開看看是不是本人。'],
   ['成員帳目已合併', '有成員的帳目合併了，你要付或要收的金額可能有變。'],
   ['成員合併已復原', '合併過的成員已經分開，你要付或要收的金額可能有變。'],
 ])
 
-export function appMessage({ title, url }: NotificationPayload): NotificationPayload {
-  const body = APP_BODIES.get(title)
+export function appMessage({ title, body: text, url }: NotificationPayload): NotificationPayload {
+  // The end is ours, whatever the ledger is called
+  const body = text.endsWith(`」${NOTHING_TO_PAY}`) ? `有一本帳${NOTHING_TO_PAY}。` : APP_BODIES.get(title)
   return body ? { title, body, url } : { title: '帳本有更新', body: '打開看看有什麼變動。', url }
 }
 
-/** Who is in the trip now; `reachable` = has an account that is not deleted. */
-export type NoticeMembers = Map<string, { name: string; reachable: boolean }>
+/** Who is in the trip now; `reachable` = has an account that is not deleted, `gone` = is known to have none (goneIds). */
+export type NoticeMembers = Map<string, { name: string; reachable: boolean; gone?: boolean }>
 
 /**
  * Who to push to: everyone in the splits except the person who recorded it
@@ -170,13 +175,15 @@ export function recordDeletedNotices(actorId: string, record: NoticeRecord, memb
  * of its own.
  */
 export function allSettledNotices(actorId: string, record: NoticeRecord, ledger: NoticeLedger, members: NoticeMembers): Notice[] | null {
-  const { status } = buildSettlementView({
+  const { status, payments } = buildSettlementView({
     records: ledger.records, memberIds: [...members.keys()], meId: actorId,
     foreignCurrency: ledger.foreign_currency, exchangeRate: ledger.exchange_rate,
+    gone: [...members].filter(([, m]) => m.gone).map(([id]) => id),
   })
   if (status !== 'allSettled') return null
 
-  const settled = `「${ledger.name}」沒有未付或待確認的款項了`
+  const { mine, others } = selfWaiting(payments, actorId)
+  const settled = `「${ledger.name}」${mine + others > 0 ? NOTHING_TO_PAY : ALL_DONE}`
   return reachable([...members.keys()], actorId, members).map(to => ({
     to,
     payload: {
