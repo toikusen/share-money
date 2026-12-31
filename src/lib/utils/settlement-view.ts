@@ -2,7 +2,7 @@ import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 import { calculateNetBalances, minimizeTransfers, type Transfer } from './balance'
 import { convertToTWD, formatTWD, isRate, usableRate } from './currency'
 import { countsTowardBalance, isRejected } from './expenses'
-import { isSelfRepayment } from './member-merge'
+import { isSelfRepayment, isToSelf } from './member-merge'
 import { wholeNets } from './whole-amounts'
 
 export type LedgerRecord = {
@@ -66,6 +66,7 @@ export type SettlementView = {
   others: SettlementRow[]
   /** Me first */
   breakdowns: MemberBreakdown[]
+  /** Every recorded repayment; the only place that has those to oneself */
   payments: PaymentRecord[]
   totalSpendTWD: number
   /** Some expense is left out because it was refused before 0028 */
@@ -107,6 +108,10 @@ function withWaiting(rows: Payment[]): SettlementRow[] {
  *
  * Equal balances are paired in the order of the records and their splits, so
  * both are sorted here: the pages load them differently but must pair alike.
+ *
+ * A repayment to oneself moves no money, but its owner would count as somebody
+ * who repaid and come earlier in that order, which can move NT$1 between the
+ * others. So it is left out of everything but `payments`, whatever its state.
  */
 export function buildSettlementView({ records: queried, memberIds, meId, exchangeRate: storedRate }: {
   records: LedgerRecord[]
@@ -121,9 +126,10 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
     throw new Error('Unreadable amount in the ledger')
   }
   const exchangeRate = usableRate(storedRate)
-  const records = queried
+  const recorded = queried
     .map(r => ({ ...r, expense_splits: [...r.expense_splits].sort((a, b) => a.user_id.localeCompare(b.user_id)) }))
     .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+  const records = recorded.filter(r => !isToSelf(r))
   const twd = (amount: number, currency: Currency) => convertToTWD(amount, currency, exchangeRate)
 
   const counted = records.filter(countsTowardBalance)
@@ -138,7 +144,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
   const asked = exact ? null : wholeNets(spent, repaid)
   const transfers = minimizeTransfers(asked ? net.map(n => ({ ...n, netTWD: asked.get(n.userId)! })) : net)
 
-  const payments = records
+  const payments = recorded
     .filter(r => r.kind === 'settlement' && r.expense_splits.length > 0)
     .map(r => ({
       id: r.id, from: r.paid_by, to: r.expense_splits[0].user_id,
@@ -149,7 +155,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
 
   const pending = new Map<string, Transfer & { foreignTWD: number }>()
   for (const p of payments) {
-    if (p.status !== 'pending') continue
+    if (p.status !== 'pending' || isSelfRepayment(p.from, p.to)) continue
     const key = `${p.from}>${p.to}`
     const earlier = pending.get(key)
     const amountTWD = twd(p.amount, p.currency)
@@ -199,8 +205,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
       }
     }
   }
-  // Nobody waits for themselves. Left out only here, so that no amount above depends on it.
-  const rows = withWaiting(matched.filter(r => !isSelfRepayment(r.from, r.to)))
+  const rows = withWaiting(matched)
 
   const breakdownOf = (userId: string): MemberBreakdown => {
     const sum = (kind: ExpenseKind, side: 'paid' | 'split') => round2(
@@ -237,7 +242,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
   const spend = counted.filter(r => r.kind === 'expense')
   const mine = rows.filter(involves(meId))
   const breakdowns = userIds.map(breakdownOf)
-  const repaidInForeign = payments.some(p => p.status === 'approved' && p.currency !== 'TWD' && (p.from === meId || p.to === meId))
+  const repaidInForeign = payments.some(p => p.status === 'approved' && p.currency !== 'TWD' && (p.from === meId) !== (p.to === meId))
 
   return {
     status: rows.length > 0 ? (mine.length > 0 ? 'open' : 'meSettled') : spend.length > 0 ? 'allSettled' : 'empty',
@@ -264,6 +269,13 @@ function leftoverText({ netTWD, sentTWD, receivedTWD }: MemberBreakdown, people:
   if (people !== 2 || (sentTWD > 0) === (receivedTWD > 0)) return `剩下 ${amount}，是換算零頭，不用處理`
   if (netTWD > 0) return `${sentTWD > receivedTWD ? '多付' : '少收'} ${amount}，是換算零頭`
   return receivedTWD > sentTWD ? `多收 ${amount}，是換算零頭` : `零頭 ${amount}，不用再付`
+}
+
+/** How many repayments to oneself still wait: for me, and for others. They hold up nothing, but can be answered. */
+export function selfWaiting(payments: PaymentRecord[], meId: string): { mine: number; others: number } {
+  const waiting = payments.filter(p => p.status === 'pending' && isSelfRepayment(p.from, p.to))
+  const mine = waiting.filter(p => p.to === meId).length
+  return { mine, others: waiting.length - mine }
 }
 
 /** 全員流向: one group per receiver, mine first, then the largest. */

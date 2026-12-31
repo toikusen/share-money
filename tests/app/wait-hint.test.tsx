@@ -39,8 +39,8 @@ const spend = (paidBy: string, shares: Record<string, number>, currency: Currenc
 const waits = (from: string, to: string, amount: number, currency: Currency = 'TWD') => row('settlement', from, { [to]: amount }, currency, 'pending')
 
 const line = (me: string, records: LedgerRecord[]) => {
-  const { mine } = buildSettlementView({ records, memberIds: Object.keys(NAMES), meId: me, foreignCurrency: 'JPY', exchangeRate: 0.2 })
-  const { text, amountTWD, tone, notes } = settlementLine(mine, me, id => NAMES[id])
+  const view = buildSettlementView({ records, memberIds: Object.keys(NAMES), meId: me, foreignCurrency: 'JPY', exchangeRate: 0.2 })
+  const { text, amountTWD, tone, notes } = settlementLine(view, me, id => NAMES[id])
   return { tone, says: [{ text, amountTWD }, ...notes].map(n => (n.amountTWD === null ? n.text : `${n.text} ${n.amountTWD}`)) }
 }
 async function balance(me: string, records: LedgerRecord[]) {
@@ -72,9 +72,18 @@ describe('the line on the ledger page, for somebody who gets money and paid some
     expect(line('me', [spend('me', { mei: 5000, guest: 2500 }, 'JPY'), waits('me', 'fen', 1500, 'JPY')]).says)
       .toEqual(['2 人要給你 1500', '已付給王淑芬，等對方確認 300', '確認後會重新計算'])
   })
-  it('paid and was paid at the same time: both wait, and what is owed stays', () => {
-    expect(line('me', [owed(), waits('me', 'fen', 300), waits('ming', 'me', 200)]).says)
-      .toEqual(['張小美要給你 1000', '已付給王淑芬，等對方確認 300', '陳大明已付給你，等你確認 200', '確認後會重新計算'])
+  it.each([
+    ['nobody', [], ['張小美要給你 1000']],
+    ['only I', [waits('me', 'fen', 300)], ['張小美要給你 1000', '已付給王淑芬，等對方確認 300', '確認後會重新計算']],
+    ['only somebody else, to me', [waits('ming', 'me', 200)], ['陳大明已付給你，等你確認 200', '確認後會重新計算']],
+    ['both: what is owed is left out as well', [waits('me', 'fen', 300), waits('ming', 'me', 200)],
+      ['已付給王淑芬，等對方確認 300', '陳大明已付給你，等你確認 200', '確認後會重新計算']],
+  ] as [string, LedgerRecord[], string[]][])('who paid too much: %s', (_, more, says) => {
+    expect(line('me', [owed(), ...more]).says).toEqual(says)
+  })
+  it('I paid too much, and was paid part of what I am owed: that stays', () => {
+    expect(line('me', [owed(), waits('me', 'fen', 300), waits('mei', 'me', 400)]).says)
+      .toEqual(['張小美要給你 600', '已付給王淑芬，等對方確認 300', '張小美已付給你，等你確認 400', '確認後會重新計算'])
   })
   it('everybody else reads what they did before', () => {
     const records = [owed(), waits('me', 'fen', 300)]
@@ -82,8 +91,12 @@ describe('the line on the ledger page, for somebody who gets money and paid some
     expect(line('fen', records).says).toEqual(['林小華已付給你，等你確認 300'])
     expect(line('ming', records).says).toEqual(['你已結清'])
   })
-  it('nothing to wait for, and a repayment to oneself: only what is owed', () => {
-    for (const more of [[], [waits('me', 'me', 300)]]) expect(line('me', [owed(), ...more]).says).toEqual(['張小美要給你 1000'])
+  it('a repayment to oneself changes nothing that is owed, and is named last, to that person only', () => {
+    const to = (id: string) => [waits(id, id, 300), waits(id, id, 50, 'JPY')]
+    expect(line('me', [owed(), ...to('me')]).says).toEqual(['張小美要給你 1000', '有 2 筆自己還自己的還款等你確認，不影響欠款'])
+    expect(line('me', [owed(), ...to('mei')]).says).toEqual(['張小美要給你 1000'])
+    expect(line('me', [owed(), waits('me', 'fen', 300), ...to('me')]).says)
+      .toEqual(['張小美要給你 1000', '已付給王淑芬，等對方確認 300', '確認後會重新計算', '有 2 筆自己還自己的還款等你確認，不影響欠款'])
   })
 })
 

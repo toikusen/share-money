@@ -1,6 +1,6 @@
 import { convertToTWD, formatAmount, formatTWD } from '@/lib/utils/currency'
 import { accessError, type AccessError } from '@/lib/utils/access'
-import type { ApprovalStatus, Currency } from '@/types/database'
+import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
 // Merging a 臨時成員 (offline member) into the account of the same person:
 // what the RPCs of migration 0030 return, and how it reads on screen.
@@ -196,6 +196,10 @@ export function selfRepaymentText(status: ApprovalStatus | null, count: number, 
  */
 export const isSelfRepayment = (from: string | null | undefined, to: string | null | undefined): boolean => !!from && from === to
 
+/** The same for a whole record. One that lost its receiver is not to oneself. */
+export const isToSelf = (r: { kind: ExpenseKind; paid_by: string; expense_splits: { user_id: string }[] }): boolean =>
+  r.kind === 'settlement' && r.expense_splits.length > 0 && r.expense_splits.every(s => isSelfRepayment(r.paid_by, s.user_id))
+
 const BECAME_SELF = '合併成員後變成自己還自己'
 /** True in every state: confirmed it cancels itself out, waiting or refused it never counted. */
 export const SELF_REPAYMENT = `${BECAME_SELF}，不影響欠款`
@@ -238,3 +242,7 @@ export function choiceText(
       : `另外 ${ids.length} 人各付 ${money(amount)}`),
   ].join('，')
 }
+
+/** Next to what is settled: these are still in the list of what waits. */
+export const selfWaitingText = (count: number, mine: boolean): string =>
+  `有 ${count} 筆自己還自己的還款${mine ? '等你確認' : '還沒確認'}，不影響欠款`

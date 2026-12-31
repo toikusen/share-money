@@ -79,7 +79,7 @@ export async function loadAppLedger(tripId: string): Promise<AppLedger | null> {
       foreignCurrency: trip.foreign_currency,
       exchangeRate: trip.exchange_rate,
     })
-    settlement = { view, line: settlementLine(view.mine, user.id, id => members.find(m => m.id === id)?.display_name ?? '未知成員') }
+    settlement = { view, line: settlementLine(view, user.id, id => members.find(m => m.id === id)?.display_name ?? '未知成員') }
   } catch (err) {
     console.error('Failed to work out the settlement', { tripId, error: err })
   }

@@ -96,6 +96,36 @@ describe('MergeReview', () => {
       expect(refused).toContain('「爸爸」還給你NT$500')
       for (const t of [waiting, refused]) expect(t).not.toMatch(/抵銷|不能再刪除/)
     })
+    describe('whole amounts can still move by a dollar', () => {
+      const MAY_DIFFER = '金額取整數後，可能會差NT$1。'
+      const nobody = { expenses: [], choices: {}, nets: [] }
+      const others = [self({ from_user: 'mei', to_user: 'dad', becomes_self: false })]
+
+      it('said right after who stays the same, once a confirmed one becomes one to oneself', () => {
+        for (const settlements of [[self()], [self({ status: 'pending' }), self({ expense_id: 's2' })]]) {
+          expect(view({ ...nobody, settlements })).toContain(`每個人要付、要收的金額都不變。${MAY_DIFFER}`)
+          expect(view({ settlements })).toContain(`其他1人不變。${MAY_DIFFER}`)
+        }
+      })
+      it('not said when nobody is said to stay the same', () => {
+        const nets = ['me', 'wang', 'mei'].map(user_id => ({ user_id, currency: 'TWD' as const, before: 0, after: 5 }))
+        const t = view({ nets, settlements: [self()] })
+        expect(t).not.toContain('不變。')
+        expect(t).not.toContain('取整數')
+      })
+      it.each([
+        ['no repayment', []],
+        ['one with somebody else', others],
+        ['only a waiting one between the two', [self({ status: 'pending', becomes_locked: false }), ...others]],
+        ['only a refused one between the two', [self({ status: 'rejected', becomes_locked: false }), ...others]],
+      ])('not said for an ordinary merge: %s', (_, settlements) => {
+        for (const patch of [nobody, {}]) {
+          const t = view({ ...patch, settlements })
+          expect(t).toMatch(/(金額都|其他1人)不變。/)
+          expect(t).not.toContain('取整數')
+        }
+      })
+    })
     it('tells the two apart when they share a name, in both directions', () => {
       const both = [self(), self({ expense_id: 's2', amount: 70, from_user: 'wang', to_user: 'dad' })]
       const other = view({ settlements: both }, 'me', '王大明')

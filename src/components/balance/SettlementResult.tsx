@@ -1,5 +1,7 @@
-import { MyTransfer, StatusCard, type PersonOf } from '@/components/balance/SettlementCards'
-import type { SettlementRow, SettlementView } from '@/lib/utils/settlement-view'
+import Link from 'next/link'
+import { actionClass, MyTransfer, StatusCard, type PersonOf } from '@/components/balance/SettlementCards'
+import { selfWaitingText } from '@/lib/utils/member-merge'
+import { selfWaiting, type SettlementRow, type SettlementView } from '@/lib/utils/settlement-view'
 
 /**
  * Sent someone more than the current pairing asks for (it changed since): once
@@ -22,6 +24,7 @@ export function SettlementResult({ view, meId, everyone, personOf, estimate, act
   const waitFirst = waitFor.length > 0
   // Somebody sent me more than the pairing asks for: what I still get changes too
   const overReceived = view.mine.some(r => r.to === meId && r.remainingTWD > 0) ? view.mine.filter(r => r.to === meId && r.overTWD > 0) : []
+  const toSelf = selfWaiting(view.payments, meId)
 
   return (
     <div className="rounded-2xl border border-edge bg-white px-[18px]">
@@ -42,13 +45,22 @@ export function SettlementResult({ view, meId, everyone, personOf, estimate, act
           ))}
         </ul>
       ) : view.status === 'allSettled' ? (
-        <StatusCard people={everyone.map(personOf)} title="大家都結清了">這本帳沒有未付或待確認的款項。</StatusCard>
+        <StatusCard people={everyone.map(personOf)} title="大家都結清了">
+          {toSelf.mine + toSelf.others === 0 ? '這本帳沒有未付或待確認的款項。' : '這本帳沒有未付的款項。'}
+          {toSelf.others > 0 && `${selfWaitingText(toSelf.others, false)}。`}
+        </StatusCard>
       ) : view.status === 'meSettled' ? (
         <StatusCard people={[personOf(meId)]} title="你已經結清了">你沒有要付或要收的錢。</StatusCard>
       ) : view.hasExcludedExpenses ? (
         <StatusCard people={null} title="目前沒有算進結算的費用">曾被拒絕的費用不會算進來，請記這筆帳的人修改後再存一次。</StatusCard>
       ) : (
         <StatusCard people={null} title="還沒有費用">記下第一筆費用後，這裡會列出誰要給誰多少錢。</StatusCard>
+      )}
+      {toSelf.mine > 0 && (
+        <div className="border-t border-edge py-4 text-center text-[1.0625rem] text-ink-2 text-pretty">
+          <p>{selfWaitingText(toSelf.mine, true)}。</p>
+          {confirm ?? <Link href="/review" className={`${actionClass} mt-[15px]`}>查看並處理</Link>}
+        </div>
       )}
       {view.leftoverText && (
         <p className="border-t border-edge py-4 text-center text-[1.0625rem] text-ink-2 text-pretty">{view.leftoverText}</p>

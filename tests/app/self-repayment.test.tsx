@@ -181,7 +181,9 @@ describe('what is settled, and who is waited for', () => {
       expect(v.status).toBe('allSettled')
       expect([...v.mine, ...v.others]).toEqual([])
       expect(v.breakdowns.every(b => b.pendingTWD === 0)).toBe(true)
-      expect(settlementLine(v.mine, reader, nameOf).text).toBe('你已結清')
+      expect(settlementLine(v, reader, nameOf)).toMatchObject({
+        text: '你已結清', notes: reader === id ? [{ text: '有 1 筆自己還自己的還款等你確認，不影響欠款', amountTWD: null }] : [],
+      })
       // Still on record
       expect(v.payments.filter(p => p.status === 'pending')).toHaveLength(1)
     }
