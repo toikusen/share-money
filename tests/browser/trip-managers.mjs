@@ -308,6 +308,9 @@ const FLOWS = {
     const balance = (await main.innerText()).replace(/\s+/g, '')
     check(balance.includes('匯率沒有填好') && balance.includes('¥1,000') && !balance.includes('NT$1,000'), `the balance page: ${balance}`)
     await t.step('norate-balance', main)
+    // My own card, where what waits is the large amount
+    await main.getByText('對方已登記付款').first().scrollIntoViewIfNeeded()
+    await t.step('norate-card', main)
     await main.getByRole('heading', { name: '全員流向' }).evaluate(el => el.scrollIntoView())
     await t.step('norate-flow', main)
     await t.page.goBack()
