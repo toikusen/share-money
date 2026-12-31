@@ -25,7 +25,8 @@ export type SettlementLine = {
  * and names no total that will turn out wrong. Only when I am the one who sent
  * it, and nobody sent me one, does it still say what others owe me, with a note
  * that it will change. What waits in a foreign currency without a rate is part
- * of the text, as recorded: every page that draws this line then has it right. My repayments to myself that wait are a note of their own.
+ * of the text, as recorded: every page that draws this line then has it right.
+ * My repayments to myself that wait are a note of their own.
  */
 export function settlementLine({ mine, payments }: Pick<SettlementView, 'mine' | 'payments'>, meId: string, nameOf: (userId: string) => string): SettlementLine {
   const other = (r: SettlementRow) => (r.from === meId ? r.to : r.from)
