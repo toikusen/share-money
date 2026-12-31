@@ -3,6 +3,7 @@ import { readLedger } from '@/lib/ledger'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { needsRate } from '@/lib/utils/daily-spend'
+import { goneIds } from '@/lib/utils/member-merge'
 import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
 import { buildSettlementView, type LedgerRecord, type SettlementView } from '@/lib/utils/settlement-view'
 import type { Trip } from '@/types/database'
@@ -78,6 +79,7 @@ export async function loadAppLedger(tripId: string): Promise<AppLedger | null> {
       meId: user.id,
       foreignCurrency: trip.foreign_currency,
       exchangeRate: trip.exchange_rate,
+      gone: goneIds(members),
     })
     settlement = { view, line: settlementLine(view, user.id, id => members.find(m => m.id === id)?.display_name ?? '未知成員') }
   } catch (err) {

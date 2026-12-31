@@ -2,7 +2,7 @@ import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 import { calculateNetBalances, minimizeTransfers, type Transfer } from './balance'
 import { convertToTWD, formatTWD, isRate, usableRate } from './currency'
 import { countsTowardBalance, isRejected } from './expenses'
-import { isSelfRepayment, isToSelf } from './member-merge'
+import { isSelfRepayment, isStuckToSelf, isToSelf } from './member-merge'
 import { wholeNets } from './whole-amounts'
 
 export type LedgerRecord = {
@@ -11,6 +11,8 @@ export type LedgerRecord = {
   amount: number
   currency: Currency
   paid_by: string
+  /** Not needed for any amount */
+  created_by?: string
   paid_at: string
   created_at: string
   kind: ExpenseKind
@@ -56,7 +58,11 @@ export type MemberBreakdown = {
   tailTWD: number
 }
 
-export type PaymentRecord = { id: string; from: string; to: string; amount: number; currency: Currency; paidAt: string; status: ApprovalStatus }
+export type PaymentRecord = {
+  id: string; from: string; to: string; amount: number; currency: Currency; paidAt: string; status: ApprovalStatus
+  /** Pending, but nobody is left who could change that (isStuckToSelf) */
+  stuck?: true
+}
 
 export type SettlementView = {
   /** empty = nothing counted yet, which is not the same as settled */
@@ -113,13 +119,15 @@ function withWaiting(rows: Payment[]): SettlementRow[] {
  * who repaid and come earlier in that order, which can move NT$1 between the
  * others. So it is left out of everything but `payments`, whatever its state.
  */
-export function buildSettlementView({ records: queried, memberIds, meId, exchangeRate: storedRate }: {
+export function buildSettlementView({ records: queried, memberIds, meId, exchangeRate: storedRate, gone = [] }: {
   records: LedgerRecord[]
   memberIds: string[]
   meId: string
   /** null = TWD-only ledger. Not needed here: what matters is the currency of each record. */
   foreignCurrency: Currency | null
   exchangeRate: number | null
+  /** goneIds of the members. Changes no amount, only whether a repayment to oneself still waits for somebody */
+  gone?: string[]
 }): SettlementView {
   // Compared with NaN every balance looks settled: rather no page than that one
   if (queried.some(r => ![r.amount, ...r.expense_splits.map(sp => sp.amount)].every(Number.isFinite))) {
@@ -150,6 +158,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
       id: r.id, from: r.paid_by, to: r.expense_splits[0].user_id,
       amount: r.amount, currency: r.currency, paidAt: r.paid_at,
       status: r.expense_splits[0].approval_status,
+      ...(isStuckToSelf(r, gone) && { stuck: true as const }),
     }))
     .sort(newestFirst)
 
@@ -273,7 +282,7 @@ function leftoverText({ netTWD, sentTWD, receivedTWD }: MemberBreakdown, people:
 
 /** How many repayments to oneself still wait: for me, and for others. They hold up nothing, but can be answered. */
 export function selfWaiting(payments: PaymentRecord[], meId: string): { mine: number; others: number } {
-  const waiting = payments.filter(p => p.status === 'pending' && isSelfRepayment(p.from, p.to))
+  const waiting = payments.filter(p => p.status === 'pending' && !p.stuck && isSelfRepayment(p.from, p.to))
   const mine = waiting.filter(p => p.to === meId).length
   return { mine, others: waiting.length - mine }
 }

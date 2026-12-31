@@ -12,10 +12,10 @@ import { formatAmount } from '@/lib/utils/currency'
 import { buildDailyChart, countsAsSpend, sumSpend, UNKNOWN_AMOUNT } from '@/lib/utils/daily-spend'
 import { dayKey, formatExpenseDateTime, formatExpenseTime, groupByPaidDate, longDay } from '@/lib/utils/datetime'
 import { countsTowardBalance, isRejected, isSettlementConfirmed, myInvolvement } from '@/lib/utils/expenses'
-import { isSelfRepayment, selfRepaymentNote } from '@/lib/utils/member-merge'
+import { goneIds, isSelfRepayment, isStuckToSelf, SELF_REPAYMENT, selfRepaymentNote } from '@/lib/utils/member-merge'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
-type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id?: string | null }
+type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id?: string | null; deleted_at?: string | null }
 
 export type ExpenseDisplayRow = {
   id: string
@@ -92,7 +92,8 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
   const tab = view?.tab ?? plainTab
   const visible = tab === 'mine' ? mySpending : spending
   const settlements = expenses.filter(e => e.kind === 'settlement' && (tab === 'all' || mine(e).related))
-  const pending = settlements.filter(e => !isSettlementConfirmed(e.expense_splits) && !isRejected(e.expense_splits))
+  const gone = goneIds(members)
+  const pending = settlements.filter(e => !isSettlementConfirmed(e.expense_splits) && !isRejected(e.expense_splits) && !isStuckToSelf(e, gone))
   const handled = settlements.filter(e => !pending.includes(e))
 
   const total = sumSpend(spending, exchangeRate)
@@ -157,8 +158,9 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
     requestAnimationFrame(() => { if (opener.current?.isConnected) opener.current.focus({ preventScroll: true }) })
   }
 
+  /** null = it waits, but for nobody */
   const settlementStatus = (e: ExpenseDisplayRow) =>
-    isRejected(e.expense_splits) ? '已拒絕，不計入'
+    isStuckToSelf(e, gone) ? null : isRejected(e.expense_splits) ? '已拒絕，不計入'
       : isSettlementConfirmed(e.expense_splits) ? '已確認'
         : `等${nameOf(e.expense_splits[0]?.user_id)}確認`
 
@@ -196,6 +198,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
     const refused = isRejected(e.expense_splits)
     const [receiver] = e.expense_splits
     const self = isSelfRepayment(e.paid_by, receiver?.user_id)
+    const status = settlementStatus(e)
     return (
       <li key={e.id} className="border-b border-edge last:border-b-0">
         <button type="button" data-expense={e.id} onClick={event => openDetails(e.id, event.currentTarget)} className={rowClass}>
@@ -205,8 +208,8 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
           <Amount share={95} className={`ml-auto ${refused ? 'text-ink-3 line-through' : 'text-ink'}`}>{formatAmount(e.amount, e.currency)}</Amount>
           <span className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[.9375rem] text-ink-2">
             <time suppressHydrationWarning dateTime={e.paid_at}>{formatExpenseDateTime(e.paid_at, timeZone)}</time>
-            <span className={counts ? '' : `${badgeClass} ${refused ? 'bg-owe/10 text-owe' : 'bg-amber-500/15 text-amber-800'}`}>{settlementStatus(e)}</span>
-            {self && <span className="w-full">{selfRepaymentNote(receiver.approval_status)}</span>}
+            {status && <span className={counts ? '' : `${badgeClass} ${refused ? 'bg-owe/10 text-owe' : 'bg-amber-500/15 text-amber-800'}`}>{status}</span>}
+            {self && <span className="w-full">{status ? selfRepaymentNote(receiver.approval_status) : SELF_REPAYMENT}</span>}
           </span>
         </button>
       </li>

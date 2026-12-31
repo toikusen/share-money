@@ -75,7 +75,7 @@ it('stays in the list of repayments, and is counted as waiting for whom it waits
   expect([selfWaiting(payments, 'a'), selfWaiting(payments, 'b'), selfWaiting(payments, 'c')]).toEqual([{ mine: 2, others: 1 }, { mine: 1, others: 2 }, { mine: 0, others: 3 }])
 })
 
-it('random ledgers: with and without, every field and the notice 全部結清 are the same', () => {
+it('random ledgers: with and without, every field and the notice 全部結清 (but for a word on what waits) are the same', () => {
   let random = 11
   const int = (n: number) => (random = (random * 48271) % 2147483647) % n
   const members = new Map(IDS.map(id => [id, { name: id, reachable: true }]))
@@ -99,7 +99,10 @@ it('random ledgers: with and without, every field and the notice 全部結清 ar
       const before = amounts(records, me, rate)
       expect(amounts([...records, ...own], me, rate)).toEqual(before)
       const told = (rows: Row[]) => allSettledNotices('a', last, { name: 'x', foreign_currency: 'JPY', exchange_rate: rate, records: rows }, members)
-      expect(told([...records, ...own])).toEqual(told(records))
+      // Only the end of the text knows that one waits: it says nothing about confirmations then
+      const waits = own.some(r => r.expense_splits[0].approval_status === 'pending')
+      const without = told(records)?.map(n => ({ ...n, payload: { ...n.payload, body: waits ? n.payload.body.replace('未付或待確認', '未付') : n.payload.body } }))
+      expect(told([...records, ...own]) ?? undefined).toEqual(without)
       if (before.status === 'allSettled') seen.settled++
     }
     if (records.some(r => r.amount % 1 !== 0)) seen.cents++

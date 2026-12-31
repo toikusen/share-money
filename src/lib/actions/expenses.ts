@@ -45,7 +45,7 @@ async function loadMembers(supabase: SupabaseClient, tripId: string, actorId: st
   if (error) throw new Error('Failed to load whom to notify', { cause: error })
   const rows = data as unknown as { user_id: string; profiles: { display_name: string; offline_trip_id: string | null; deleted_at: string | null } | null }[]
   if (!rows.some(r => r.user_id === actorId)) throw new Error('No longer in the trip: cannot tell whom to notify')
-  return new Map(rows.map(({ user_id, profiles: p }) => [user_id, { name: p?.display_name ?? '成員', reachable: !!p && !p.offline_trip_id && !p.deleted_at }]))
+  return new Map(rows.map(({ user_id, profiles: p }) => [user_id, { name: p?.display_name ?? '成員', reachable: !!p && !p.offline_trip_id && !p.deleted_at, gone: !!p && (!!p.offline_trip_id || !!p.deleted_at) }]))
 }
 
 /** A repayment that counts from now on, with the ledger as it left it (0034). */

@@ -195,6 +195,20 @@ export const isSelfRepayment = (from: string | null | undefined, to: string | nu
 export const isToSelf = (r: { kind: ExpenseKind; paid_by: string; expense_splits: { user_id: string }[] }): boolean =>
   r.kind === 'settlement' && r.expense_splits.length > 0 && r.expense_splits.every(s => isSelfRepayment(r.paid_by, s.user_id))
 
+/** Members who can neither answer nor delete anything: as far as was read, a deleted account or a 臨時成員. */
+export const goneIds = (members: { id: string; offline_trip_id?: string | null; deleted_at?: string | null }[]): string[] =>
+  members.filter(m => m.deleted_at || m.offline_trip_id).map(m => m.id)
+
+/**
+ * A repayment to oneself that waits for good: neither its receiver, the only one
+ * to answer it, nor whoever recorded it, the only one to delete it, can still do
+ * so. Anybody not known to be gone may.
+ */
+export const isStuckToSelf = (
+  r: { kind: ExpenseKind; paid_by: string; created_by?: string; expense_splits: { user_id: string; approval_status: ApprovalStatus }[] },
+  gone: string[],
+): boolean => isToSelf(r) && r.expense_splits.every(s => s.approval_status === 'pending') && gone.includes(r.paid_by) && !!r.created_by && gone.includes(r.created_by)
+
 const BECAME_SELF = '合併成員後變成自己還自己'
 /** True in every state: confirmed it cancels itself out, waiting or refused it never counted. */
 export const SELF_REPAYMENT = `${BECAME_SELF}，不影響欠款`

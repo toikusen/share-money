@@ -5,6 +5,7 @@ import { loadTripPhotos } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
 import { approxForeign, usableRate } from '@/lib/utils/currency'
 import { needsRate } from '@/lib/utils/daily-spend'
+import { goneIds } from '@/lib/utils/member-merge'
 import { buildSettlementView, type LedgerRecord, type SettlementRow } from '@/lib/utils/settlement-view'
 import { actionClass, waitFirstText, type Person } from '@/components/balance/SettlementCards'
 import { SettlementResult, waitingFor } from '@/components/balance/SettlementResult'
@@ -15,12 +16,12 @@ import { RecordSettlementButton } from '@/components/balance/RecordSettlementBut
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import type { Trip } from '@/types/database'
 
-type MemberProfile = { id: string; display_name: string; offline_trip_id: string | null }
+type MemberProfile = { id: string; display_name: string; offline_trip_id: string | null; deleted_at: string | null }
 
 const COLUMNS = {
   trip: '*',
-  members: 'user_id, profiles(id, display_name, offline_trip_id)',
-  expenses: 'id, title, amount, currency, paid_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)',
+  members: 'user_id, profiles(id, display_name, offline_trip_id, deleted_at)',
+  expenses: 'id, title, amount, currency, paid_by, created_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)',
 }
 
 export default async function BalancePage({ params }: { params: Promise<{ id: string }> }) {
@@ -65,6 +66,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     meId,
     foreignCurrency: trip.foreign_currency,
     exchangeRate: trip.exchange_rate,
+    gone: goneIds([...profiles.values()]),
   })
 
   const estimate = (amountTWD: number) =>

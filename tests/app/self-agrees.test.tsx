@@ -4,8 +4,8 @@ import type { ApprovalStatus, Currency } from '@/types/database'
 
 /** Repayments to oneself: the ledger page, the balance page, the app and the list 待確認還款 say the same about them. */
 const TRIP = '00000000-0000-4000-8000-0000000000ff'
-const db = vi.hoisted(() => ({ me: 'me', rate: null as number | null, rows: [] as Row[] }))
-type Row = { id: string; kind: string; paid_by: string; amount: number; currency: Currency; paid_at: string; expense_splits: { user_id: string; amount: number; approval_status: ApprovalStatus }[] }
+const db = vi.hoisted(() => ({ me: 'me', rate: null as number | null, rows: [] as Row[], deleted: [] as string[], guests: [] as string[], unread: [] as string[] }))
+type Row = { id: string; kind: string; paid_by: string; created_by?: string; amount: number; currency: Currency; paid_at: string; expense_splits: { user_id: string; amount: number; approval_status: ApprovalStatus }[] }
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), notFound: () => { throw new Error('404') } }))
 vi.mock('@/lib/actions/expenses', () => ({}))
@@ -20,7 +20,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     from: (table: string) => (table === 'expense_splits' ? waitingForMe() : ledgerQuery({
       trip: { id: TRIP, name: '旅行', type: 'travel', created_by: 'x', invite_token: 'x', start_date: null, end_date: null, foreign_currency: 'JPY', exchange_rate: db.rate },
-      members: Object.entries(NAMES).map(([id, display_name]) => ({ user_id: id, profiles: { id, display_name, offline_trip_id: null, deleted_at: null } })),
+      members: Object.entries(NAMES).map(([id, display_name]) => ({ user_id: id, profiles: { id, display_name, offline_trip_id: db.guests.includes(id) ? TRIP : null, ...(!db.unread.includes(id) && { deleted_at: db.deleted.includes(id) ? '2026-08-01T00:00:00Z' : null }) } })),
       expenses: db.rows,
     })),
     rpc: async () => ({ data: [], error: null }),
@@ -31,7 +31,9 @@ import { ledgerQuery } from '../fake-ledger.mjs'
 import BalancePage from '@/app/(app)/trips/[id]/balance/page'
 import TripPage from '@/app/(app)/trips/[id]/page'
 import { SettlementResult } from '@/components/balance/SettlementResult'
+import { ExpenseDetailModal } from '@/components/expenses/ExpenseDetailModal'
 import { loadAppLedger } from '@/lib/app-ledger'
+import { allSettledNotices, appMessage, type NoticeMembers, type NoticeRecord } from '@/lib/notify'
 import { getPendingSettlements } from '@/lib/reviews'
 
 const NAMES: Record<string, string> = { me: '林小華', mei: '張小美', fen: '王淑芬', ming: '陳大明' }
@@ -78,7 +80,7 @@ async function everywhere(me: string, rows: Row[]) {
     warned: [ledger, text(balancePage)].map(t => t.includes('匯率沒有填好')),
   }
 }
-beforeEach(() => { db.rate = 0.2 })
+beforeEach(() => { Object.assign(db, { rate: 0.2, deleted: [], guests: [], unread: [] }) })
 
 const settled = () => [spend('mei', { me: 800 }), repay('me', 'mei', 800)]
 const MINE = (n: number) => `有${n}筆自己還自己的還款等你確認，不影響欠款`
@@ -151,4 +153,84 @@ it('both sent too much: ledger page and app name no total that will change', asy
   const { line, app } = await everywhere('me', [spend('me', { mei: 1000 }), repay('me', 'fen', 300, 'pending'), repay('ming', 'me', 200, 'pending')])
   expect(line).toBe('已付給王淑芬，等對方確認NT$300陳大明已付給你，等你確認NT$200確認後會重新計算')
   expect(app.line).toBe(line)
+})
+
+/** What the others are told once everything is settled: on the website's push, and on the iPhone */
+function notice(rows: Row[]) {
+  const members: NoticeMembers = new Map(Object.entries(NAMES).map(([id, name]) => {
+    const gone = db.deleted.includes(id) || db.guests.includes(id)
+    return [id, { name, reachable: !gone, ...(gone && { gone }) }]
+  }))
+  const [first] = allSettledNotices('me', rows[1] as unknown as NoticeRecord, { name: '待確認', foreign_currency: 'JPY', exchange_rate: db.rate, records: rows as never }, members) ?? []
+  return first && [first.payload.body, appMessage(first.payload).body]
+}
+const ALL_DONE = ['「待確認」沒有未付或待確認的款項了', '有一本帳沒有未付或待確認的款項了。']
+
+describe('the notice 全部結清 says what the page says', () => {
+  it('nothing about confirmations while one to oneself waits, whoever it is', () => {
+    for (const id of ['me', 'fen']) {
+      expect(notice([...settled(), repay(id, id, 300, 'pending')])).toEqual(['「待確認」沒有未付的款項了', '有一本帳沒有未付的款項了。'])
+    }
+  })
+  it('as before when none waits', () => {
+    for (const more of [[], [repay('fen', 'fen', 300)], [repay('fen', 'fen', 300, 'rejected')]]) expect(notice([...settled(), ...more])).toEqual(ALL_DONE)
+  })
+  it('is not sent as long as something is open, as before', () => {
+    expect(notice([...settled(), repay('fen', 'mei', 300, 'pending'), repay('fen', 'fen', 300, 'pending')])).toBeUndefined()
+  })
+})
+
+describe('one to oneself of a deleted account', () => {
+  const left = (created_by?: string) => ({ ...repay('fen', 'fen', 300, 'pending'), created_by })
+  const shown = async (rows: Row[]) => {
+    const { card, app, list, line } = await everywhere('me', rows)
+    const history = text(renderToStaticMarkup(await BalancePage({ params: Promise.resolve({ id: TRIP }) }))).split('查看付款紀錄')[1]
+    return { card, appCard: app.card, line, list, history }
+  }
+
+  it('that nobody can answer or delete waits for nobody, on any page', async () => {
+    db.deleted = ['fen']
+    const rows = [...settled(), left('fen')]
+    const { card, appCard, line, list, history } = await shown(rows)
+    for (const c of [card, appCard]) expect(c).toContain('大家都結清了這本帳沒有未付或待確認的款項。')
+    expect(line).toBe('你已結清')
+    for (const part of [card, appCard, list, history]) expect(part).not.toMatch(/還沒確認|等王淑芬確認|確不確認|自己還自己的還款/)
+    // Still on record, among those that are done with
+    expect(list).toMatch(/已處理2筆.*王淑芬還給自己NT\$300.*合併成員後變成自己還自己，不影響欠款/)
+    expect(history).toContain('王淑芬還給自己NT$300。合併成員後變成自己還自己，不影響欠款。')
+    expect(notice(rows)).toEqual(ALL_DONE)
+  })
+  it.each(['deleted', 'guests'] as const)('nor when whoever recorded it cannot either: %s', async how => {
+    db.deleted = ['fen']
+    db[how] = [...db[how], 'ming']
+    const { card, list } = await shown([...settled(), left('ming')])
+    expect(card).toContain('沒有未付或待確認的款項。')
+    expect(list).not.toContain('等王淑芬確認')
+  })
+  it('the details read like the row', () => {
+    const row = { ...left('fen'), title: '還款', note: null, version: 1, payer: null } as never
+    const details = (gone: boolean) => text(renderToStaticMarkup(<ExpenseDetailModal tripId={TRIP} expense={row} currentUserId="me" status={null} onEdit={null} canDelete={false} onClose={() => {}}
+      members={Object.entries(NAMES).map(([id, display_name]) => ({ id, display_name, created_at: '', deleted_at: gone && id === 'fen' ? '2026-08-01T00:00:00Z' : null }))} />))
+    expect(details(true)).toContain('變成自己還自己，不影響欠款')
+    expect(details(true)).not.toContain('確不確認')
+    expect(details(false)).toContain('確不確認都不影響欠款')
+  })
+  it.each([
+    ['whoever recorded it can still delete it', () => { db.deleted = ['fen'] }, 'mei'],
+    ['who recorded it is not known', () => { db.deleted = ['fen'] }, undefined],
+    ['who recorded it is not in the ledger', () => { db.deleted = ['fen'] }, 'somebody'],
+    ['the receiver is still there', () => { db.deleted = ['ming'] }, 'ming'],
+    ['whether the account was deleted could not be read', () => { db.unread = ['fen'] }, 'fen'],
+  ])('is still said to wait: %s', async (_, prepare, creator) => {
+    prepare()
+    const { card, appCard, list, history } = await shown([...settled(), left(creator)])
+    for (const c of [card, appCard]) expect(c).toContain(`這本帳沒有未付的款項。${OTHERS(1)}。`)
+    expect(list).toContain('等王淑芬確認')
+    expect(history).toContain('還沒確認')
+  })
+  it('a repayment to somebody else who deleted the account stays open', async () => {
+    db.deleted = ['fen']
+    const { card } = await shown([...settled(), { ...repay('mei', 'fen', 300, 'pending'), created_by: 'fen' }])
+    expect(card).not.toContain('大家都結清了')
+  })
 })

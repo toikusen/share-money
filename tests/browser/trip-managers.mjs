@@ -45,12 +45,22 @@ function answer(tripId, table, body) {
           setting_versions: { manager: trip.calls.length }, is_manager: trip.managers.has(id) || (role === 'manager' && id === 'me') }),
         profiles: { id, display_name: NAMES[id], offline_trip_id: id === 'dad' || id === 'aunt' ? tripId : null, deleted_at: null },
       }))
-    case 'expenses':
-      return [{
-        id: 'pay', kind: 'settlement', title: '還款', amount: 100, currency: 'TWD', paid_by: 'me', created_by: 'me', note: null,
-        paid_at: '2026-01-02T00:00:00Z', created_at: '2026-01-02T00:00:00Z', payer: { id: 'me', display_name: NAMES.me },
-        expense_splits: [{ expense_id: 'pay', user_id: 'friend', amount: 100, approval_status: 'pending' }],
-      }]
+    case 'expenses': {
+      const now = id => (trip.merged && id === 'dad' ? 'wang' : id)
+      const row = (id, kind, title, paid_by, shares, approval_status) => ({
+        id, kind, title, currency: 'TWD', paid_by: now(paid_by), created_by: 'me', note: null, version: 1, amount: Object.values(shares).reduce((a, b) => a + b, 0),
+        paid_at: '2026-01-02T00:00:00Z', created_at: '2026-01-02T00:00:00Z', payer: { id: now(paid_by), display_name: NAMES[now(paid_by)] },
+        expense_splits: Object.entries(shares).map(([user_id, amount]) => ({ expense_id: id, user_id: now(user_id), amount, approval_status })),
+      })
+      return [
+        row('pay', 'settlement', '還款', 'me', { friend: 100 }, 'pending'),
+        // What the preview below is about
+        row('e1', 'expense', '晚餐', 'me', trip.merged ? { me: 400, friend: 400, wang: 400 } : { me: 300, friend: 300, dad: 300, wang: 300 }, 'approved'),
+        row('s1', 'settlement', '還款', 'me', { dad: 1000 }, 'approved'),
+        row('s2', 'settlement', '還款', 'dad', { wang: 500 }, 'approved'),
+        row('s3', 'settlement', '還款', 'dad', { wang: 80 }, 'pending'),
+      ]
+    }
     case 'profiles': return { display_name: NAMES.me }
     case 'rpc/trip_member_bindings': return [{ user_id: 'friend', offline_name: '小美（舊）', merged: false, can_undo: true }]
     case 'rpc/save_trip_manager':
@@ -67,7 +77,6 @@ function answer(tripId, table, body) {
         settlements: [{ expense_id: 's1', amount: 1000, currency: 'TWD', from_user: 'me', to_user: 'dad', status: 'approved', becomes_self: false, becomes_locked: true },
           { expense_id: 's2', amount: 500, currency: 'TWD', from_user: 'dad', to_user: 'wang', status: 'approved', becomes_self: true, becomes_locked: true },
           { expense_id: 's3', amount: 80, currency: 'TWD', from_user: 'dad', to_user: 'wang', status: 'pending', becomes_self: true, becomes_locked: false }],
-        nets: [['me', -100, -200], ['friend', -300, -400], ['dad', 700, 0], ['wang', -300, 600]].map(([user_id, before, after]) => ({ user_id, currency: 'TWD', before, after })),
       }
     case 'rpc/merge_offline_member':
       trip.calls.push(body); trip.merged = true
@@ -138,6 +147,15 @@ async function openTrip(browser, tripId, size) {
   return { page, step, menu, openMenu, openMembers, dialog: page.getByRole('dialog'), trip: trips.get(tripId) }
 }
 
+/** What the balance page asks for after the merge, in a page of its own */
+async function balanceNow(page) {
+  const other = await page.context().newPage()
+  await other.goto(`${page.url()}/balance`)
+  const balance = (await other.locator('main').innerText()).replace(/\s+/g, '')
+  await other.close()
+  return { asked: ['NT$1,400', 'NT$400'], balance }
+}
+
 const items = async menu => (await menu.getByRole('menuitem').locator('span:first-child').allInnerTexts()).join(' ')
 
 async function merge({ page, step, menu, openMembers, dialog, trip }) {
@@ -150,6 +168,9 @@ async function merge({ page, step, menu, openMembers, dialog, trip }) {
   await step('pick-account', dialog)
   await dialog.getByRole('button', { name: '下一步，看金額怎麼變' }).click()
   await dialog.getByText('你還給王大明').waitFor()
+  // What the balance page asks for: before, and in this very ledger once it is merged
+  const money = (await dialog.getByRole('region', { name: '誰的錢會變' }).innerText()).replace(/\s+/g, '')
+  for (const line of ['王大明原本要付NT$800', '之後要付NT$1,400', '「爸爸」原本要付NT$800', '你原本要收NT$1,900', '張小美原本要付NT$300', '其他1人不變。']) check(money.includes(line), `${line} is not in ${money}`)
   await step('preview', dialog)
   await dialog.getByText('你還給王大明').scrollIntoViewIfNeeded()
   await step('preview-repayments', dialog)
@@ -162,6 +183,8 @@ async function merge({ page, step, menu, openMembers, dialog, trip }) {
   check(trip.calls.at(-1).p_offline_id === 'dad' && trip.calls.at(-1).p_user_id === 'wang', 'merged someone else')
   await dialog.getByRole('button', { name: '知道了' }).click()
   await page.getByRole('button', { name: '4 人含 1 位臨時成員' }).waitFor()
+  const { asked, balance } = await balanceNow(page)
+  check(asked.every(line => balance.includes(line)), `the balance page says otherwise: ${balance}`)
   await openMembers(); await step('members', dialog)
   check(await dialog.getByText('爸爸').count() === 0, 'merged away')
   await dialog.getByRole('button', { name: '關閉' }).click()
