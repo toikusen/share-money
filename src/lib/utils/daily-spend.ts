@@ -2,6 +2,7 @@ import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 import { convertToTWD, formatAmount, isRate } from './currency'
 import { dayKey } from './datetime'
 import { countsTowardBalance } from './expenses'
+import { isToSelf } from './member-merge'
 
 type SpendRecord = {
   amount: number
@@ -42,9 +43,11 @@ export function sumSpend(records: SpendRecord[], rate: number | null, inTWD = fa
   return { value, text: `約 ${formatAmount(value, 'TWD')}` }
 }
 
-/** The balance counts foreign amounts 1:1 without a usable rate (usableRate); people have to be told. */
-export const needsRate = (records: Omit<SpendRecord, 'paid_at'>[], rate: number | null): boolean =>
-  !isRate(rate) && records.some(r => r.currency !== 'TWD' && countsTowardBalance(r))
+/** The balance counts foreign amounts 1:1 without a usable rate (usableRate); people have to be told. It leaves repayments to oneself out. */
+export const needsRate = (
+  records: { currency: Currency; kind: ExpenseKind; paid_by: string; expense_splits: { user_id: string; approval_status: ApprovalStatus }[] }[],
+  rate: number | null,
+): boolean => !isRate(rate) && records.some(r => r.currency !== 'TWD' && countsTowardBalance(r) && !isToSelf(r))
 
 /** A longer range is most likely a typo (or a ledger that runs for years): only days with spending are drawn. */
 export const MAX_RANGE_DAYS = 366

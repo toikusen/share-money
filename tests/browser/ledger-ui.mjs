@@ -381,7 +381,7 @@ const TESTS = {
     const { page } = await open(browser, 'merged')
     await page.getByText('已處理 4 筆').click()
     await shot(page, 'merged-1-ledger', true)
-    await says(page, 'ledger', ['你已結清', '你還給自己', '陳志明還給自己', `${became}，不影響欠款`, `${became}，確不確認都不影響欠款`, '你還給張小美'])
+    await says(page, 'ledger', ['你已結清', '有 1 筆自己還自己的還款等你確認，不影響欠款', '你還給自己', '陳志明還給自己', `${became}，不影響欠款`, `${became}，確不確認都不影響欠款`, '你還給張小美'])
     await page.getByRole('button', { name: /你還給自己.*300/ }).click()
     await shot(page, 'merged-2-details')
     check((await page.getByRole('dialog').innerText()).includes(`${became}，確不確認都不影響欠款`), 'the details')
@@ -389,7 +389,7 @@ const TESTS = {
 
     const { page: balance } = await open(browser, 'merged', { page: '/balance' })
     await shot(balance, 'merged-3-balance', true)
-    await says(balance, 'balance', ['大家都結清了'])
+    await says(balance, 'balance', ['大家都結清了', '這本帳沒有未付的款項。', '有 1 筆自己還自己的還款等你確認，不影響欠款。', '查看並處理'])
     await balance.getByText('金額怎麼算？').click()
     await balance.getByText('查看付款紀錄').click()
     await shot(balance, 'merged-4-payments', true)

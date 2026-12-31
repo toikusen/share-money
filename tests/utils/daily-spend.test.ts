@@ -4,7 +4,7 @@ import { longDay } from '@/lib/utils/datetime'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
 const spend = (day: string, amount: number, currency: Currency = 'JPY', status: ApprovalStatus = 'approved', kind: ExpenseKind = 'expense') =>
-  ({ amount, currency, kind, paid_at: `${day}T04:00:00Z`, expense_splits: [{ approval_status: status }] })
+  ({ amount, currency, kind, paid_by: 'me', paid_at: `${day}T04:00:00Z`, expense_splits: [{ user_id: 'mei', approval_status: status }] })
 
 const build = (records: ReturnType<typeof spend>[], opts: Partial<Parameters<typeof buildDailyChart>[0]> = {}) =>
   buildDailyChart({ records, startDate: '2026-06-10', endDate: '2026-06-14', rate: 0.2, today: '2026-06-13', ...opts })
@@ -34,6 +34,11 @@ describe('sumSpend: the one rule for every total', () => {
     }
     expect(needsRate(mixed, 0.2)).toBe(false)
     expect(needsRate([spend('2026-06-10', 1000, 'JPY', 'rejected'), spend('2026-06-10', 1, 'TWD')], null)).toBe(false)
+  })
+  it('a repayment to oneself needs no rate: it is not counted; every other one does', () => {
+    const repaid = spend('2026-06-10', 1000, 'JPY', 'approved', 'settlement')
+    expect(needsRate([repaid], null)).toBe(true)
+    expect(needsRate([{ ...repaid, paid_by: 'mei' }], null)).toBe(false)
   })
   it('an unreadable amount has no total', () => {
     expect(sumSpend([spend('2026-06-10', NaN), spend('2026-06-10', 5)], 0.2)).toBeNull()

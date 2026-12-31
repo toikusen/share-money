@@ -69,14 +69,14 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const nameOf = (userId: string) => members.find(m => m.id === userId)?.display_name ?? '未知成員'
   let settlement: { line: SettlementLine } | null = null
   try {
-    const { mine } = buildSettlementView({
+    const view = buildSettlementView({
       records: expenseRows as unknown as LedgerRecord[],
       memberIds: members.map(m => m.id),
       meId: user!.id,
       foreignCurrency: trip.foreign_currency,
       exchangeRate: trip.exchange_rate,
     })
-    settlement = { line: settlementLine(mine, user!.id, nameOf) }
+    settlement = { line: settlementLine(view, user!.id, nameOf) }
   } catch (error) {
     console.error('Failed to work out the settlement', { tripId: id, error })
   }

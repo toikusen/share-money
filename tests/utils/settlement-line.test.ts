@@ -5,7 +5,7 @@ import type { SettlementRow } from '@/lib/utils/settlement-view'
 const row = (from: string, to: string, remainingTWD: number, pendingTWD = 0): SettlementRow =>
   ({ from, to, amountTWD: remainingTWD + pendingTWD, remainingTWD, pendingTWD, overTWD: 0, waitFor: [], recount: false })
 const line = (...rows: SettlementRow[]) => {
-  const { text, amountTWD, notes } = settlementLine(rows, 'me', id => ({ mei: '張小美', fen: '王淑芬' })[id] ?? id)
+  const { text, amountTWD, notes } = settlementLine({ mine: rows, payments: [] }, 'me', id => ({ mei: '張小美', fen: '王淑芬' })[id] ?? id)
   return [`${text} ${amountTWD}`, ...notes.map(n => `${n.text} ${n.amountTWD}`)]
 }
 
