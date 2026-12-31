@@ -200,6 +200,9 @@ export function MergeReview({ preview, state, offline, target, members, currentU
   const between = [...states, null]
     .map(status => ({ status, rows: preview.settlements.filter(s => s.becomes_self && knownState(s) === status) }))
     .filter(group => group.rows.length > 0)
+  // The nets are exact. A repayment to oneself no longer makes anybody count as
+  // done (settlement-view.ts), so what is asked can move although they do not.
+  const mayDiffer = (changes.length === 0 || unchanged > 0) && between.some(group => group.status === 'approved')
   // Quoted, because the 臨時成員 often has the same name as the account
   const beforeName = (id: string) => (id === offline.id ? `「${offline.name}」` : nameOf(id))
   const afterName = (id: string) => nameOf(id === offline.id ? target.id : id)
@@ -255,7 +258,10 @@ export function MergeReview({ preview, state, offline, target, members, currentU
             </li>
           ))}
         </ul>
-        <p className="text-ink-2">{changes.length === 0 ? '每個人要付、要收的金額都不變。' : unchanged > 0 && `其他 ${unchanged} 人不變。`}</p>
+        <p className="text-ink-2 text-pretty">
+          {changes.length === 0 ? '每個人要付、要收的金額都不變。' : unchanged > 0 && `其他 ${unchanged} 人不變。`}
+          {mayDiffer && <MoneyText>金額取整數後，可能會差 NT$1。</MoneyText>}
+        </p>
         {locked.length > 0 && (
           <div className="mt-2 text-ink-2 text-pretty wrap-anywhere">
             <p>另外，和「{offline.name}」有關的 {locked.length} 筆還款，合併後會算成{nameOf(target.id)}的，直接當作已確認，不會再問，也不能再刪除：</p>
