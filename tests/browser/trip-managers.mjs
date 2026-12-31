@@ -10,6 +10,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
+import { writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium } from 'playwright-core'
@@ -120,6 +121,29 @@ const doubleText = () => {
   document.head.append(style)
 }
 
+/** Runs in the page: lines of text that are on top in `el`, yet one flat colour in the screenshot */
+async function undrawnText(el, png) {
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))]))
+  const context = new OffscreenCanvas(image.width, image.height).getContext('2d')
+  context.drawImage(image, 0, 0)
+  const scale = image.width / innerWidth
+  const out = []
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let text; (text = texts.nextNode());) {
+    if (!text.data.trim() || text.parentElement.closest('.sr-only')) continue
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    for (const r of range.getClientRects()) {
+      if (r.width < 4 || r.height < 4) continue
+      const onTop = [[r.left + 1, r.top + 1], [r.right - 1, r.bottom - 1]].every(([x, y]) => text.parentElement.contains(document.elementFromPoint(x, y)))
+      if (!onTop) continue // scrolled away, cut off, or under something else
+      const { data } = context.getImageData(Math.round(r.left * scale), Math.round(r.top * scale), Math.round(r.width * scale), Math.round(r.height * scale))
+      if (!data.some((value, i) => value !== data[i % 4])) out.push(text.data.trim())
+    }
+  }
+  return out
+}
+
 async function openTrip(browser, tripId, size) {
   trips.set(tripId, newTrip())
   const context = await browser.newContext({ viewport: { width: size.width, height: 844 }, serviceWorkers: 'block' })
@@ -138,7 +162,17 @@ async function openTrip(browser, tripId, size) {
       return wide.length
     })
     check(over === 0, `${name}: ${over} elements stick out of the screen`)
-    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${tripId}-${++n}-${name}.png`) })
+    // Right after a scroll the browser may not have drawn the new part yet. Give it
+    // two seconds; text that is still missing by then really is missing.
+    let png, missing
+    for (const end = Date.now() + 2000; ;) {
+      await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame) })
+      png = await page.screenshot()
+      missing = await box.evaluate(undrawnText, png.toString('base64'))
+      if (!missing.length || Date.now() > end) break
+    }
+    check(!missing.length, `${name}: not drawn: ${missing.join(' / ')}`)
+    if (SHOTS) await writeFile(path.join(SHOTS, `${tripId}-${++n}-${name}.png`), png)
   }
   const menu = page.getByRole('menu')
   const openMenu = async () => { await page.getByRole('button', { name: '＋ 成員' }).click(); await menu.waitFor() }
