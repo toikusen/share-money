@@ -232,14 +232,17 @@ export function MergeReview({ preview, state, offline, target, members, currentU
           </div>
         )}
         <ul>
-          {changes.map(c => (
+          {changes.map(c => {
+            // What waits is an aside: only the amount stands out
+            const [amount, aside] = c.after.split(/(?=（)/)
+            return (
             <li key={c.userId} className="flex items-start gap-3 py-3 @max-[15rem]:flex-col @max-[15rem]:gap-1.5">
               <MemberAvatar id={c.userId} name={plainName(c.userId)} self={c.userId === currentUserId} className="text-lg" />
               <div className="min-w-0 max-w-full">
                 <p className="font-semibold wrap-anywhere">{nameOf(c.userId)}</p>
                 <p className="tabular-nums wrap-anywhere">
                   <span className="block text-ink-2"><MoneyText>{`原本${c.before}`}</MoneyText></span>
-                  <span className="block"><span aria-hidden="true">→ </span>之後<strong className={`font-semibold ${c.askedAfter < 0 ? 'text-owe' : c.askedAfter > 0 ? 'text-gain' : ''}`}><MoneyText>{c.after}</MoneyText></strong></span>
+                  <span className="block"><span aria-hidden="true">→ </span>之後<strong className={`font-semibold ${c.askedAfter < 0 ? 'text-owe' : c.askedAfter > 0 ? 'text-gain' : ''}`}><MoneyText>{amount}</MoneyText></strong>{aside && <span className="text-ink-2"><MoneyText>{aside}</MoneyText></span>}</span>
                 </p>
                 {c.userId === target.id && absorbed && (
                   <p className="mt-1.5 text-base text-ink-2 text-pretty wrap-anywhere">
@@ -248,7 +251,8 @@ export function MergeReview({ preview, state, offline, target, members, currentU
                 )}
               </div>
             </li>
-          ))}
+            )
+          })}
         </ul>
         <p className="text-ink-2 text-pretty">
           {changes.length === 0 ? '每個人要付、要收的金額都不變。' : unchanged > 0 && `其他 ${unchanged} 人不變。`}

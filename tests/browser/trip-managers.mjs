@@ -151,7 +151,7 @@ async function openTrip(browser, tripId, size) {
 async function balanceNow(page) {
   const other = await page.context().newPage()
   await other.goto(`${page.url()}/balance`)
-  const balance = (await other.locator('main').innerText()).replace(/\s+/g, '')
+  const balance = (await other.locator('main:not([aria-busy])').innerText()).replace(/\s+/g, '')
   await other.close()
   return { asked: ['NT$1,400', 'NT$400'], balance }
 }
@@ -172,6 +172,8 @@ async function merge({ page, step, menu, openMembers, dialog, trip }) {
   const money = (await dialog.getByRole('region', { name: '誰的錢會變' }).innerText()).replace(/\s+/g, '')
   for (const line of ['王大明原本要付NT$800', '之後要付NT$1,400', '「爸爸」原本要付NT$800', '你原本要收NT$1,900', '張小美原本要付NT$300', '其他1人不變。']) check(money.includes(line), `${line} is not in ${money}`)
   await step('preview', dialog)
+  await dialog.getByRole('heading', { name: '誰的錢會變' }).evaluate(el => el.scrollIntoView())
+  await step('preview-money', dialog)
   await dialog.getByText('你還給王大明').scrollIntoViewIfNeeded()
   await step('preview-repayments', dialog)
   await dialog.getByText('「爸爸」還給王大明').last().scrollIntoViewIfNeeded()
