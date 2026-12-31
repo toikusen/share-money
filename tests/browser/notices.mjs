@@ -136,6 +136,14 @@ async function open(browser, where) {
   await page.waitForLoadState('networkidle')
   return page
 }
+/** Notes what the page asks for from now on: paths and times only. Returns what to print. */
+function timeline(page) {
+  const from = Date.now(), seen = []
+  const track = request => { seen.push({ request, at: Date.now() - from }) }
+  const ended = request => { const entry = seen.find(x => x.request === request); if (entry) entry.took = Date.now() - from - entry.at }
+  page.on('request', track); page.on('requestfinished', ended); page.on('requestfailed', ended)
+  return () => seen.map(({ request, at, took }) => `${request.method()} ${new URL(request.url()).pathname} at ${at} ms, ${request.failure() ? 'failed after' : 'took'} ${took ?? '(no end)'} ms`)
+}
 /** Waits for the notices, then a little longer for one too many. */
 async function told(expected) {
   for (let i = 0; i < 40 && received.length < Object.keys(expected).length; i++) await sleep(100)
@@ -180,8 +188,16 @@ const TESTS = {
     rows = [record('expense', '拉麵', 'ming', 'me', { me: 200, mei: 300 })]
     const page = await open(browser, '/trips/t1')
     await page.getByRole('button', { name: /拉麵/ }).first().click()
+    const requests = timeline(page)
     await page.getByRole('button', { name: '刪除費用' }).click()
-    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    try {
+      await page.getByRole('dialog').waitFor({ state: 'detached' })
+    } catch (error) {
+      // Failed once for a reason nobody found: say what it was waiting for
+      const text = await page.getByRole('dialog').innerText({ timeout: 1000 }).catch(() => '(closed by now)')
+      console.log(['the dialog says: ' + text.replace(/\s+/g, ' '), ...requests()].join('\n     '))
+      throw error
+    }
     await told({ mei: '費用已刪除｜林小華 刪除了「拉麵」NT$500，已不計入結算。你原本分攤 NT$300', ming: '費用已刪除｜林小華 刪除了「拉麵」NT$500，已不計入結算' })
   },
   async 'the last repayment confirmed: everybody hears that all is settled'(browser) {
