@@ -1,6 +1,6 @@
 import { Amount } from '@/components/Amount'
 import { MemberAvatar } from '@/components/MemberAvatar'
-import { formatTWD } from '@/lib/utils/currency'
+import { formatTWD, waitingText } from '@/lib/utils/currency'
 import { flowGroups, type FlowGroup, type SettlementRow } from '@/lib/utils/settlement-view'
 import type { PersonOf } from './SettlementCards'
 import { callName } from './SettlementDetails'
@@ -52,8 +52,8 @@ export function FlowSection({ rows, everyone, meId, personOf }: {
 function Group({ group, personOf }: { group: FlowGroup; personOf: PersonOf }) {
   const receiver = personOf(group.to)
   const { remainingTWD, pendingTWD, recount, rows } = group
-  const amounts = [remainingTWD, pendingTWD, ...rows.flatMap(r => [r.remainingTWD, r.pendingTWD])]
-  const beside = amounts.every(a => formatTWD(a).length <= LONG_AMOUNT)
+  const amounts = [group, ...rows].flatMap(r => [formatTWD(r.remainingTWD), waitingText(r)])
+  const beside = amounts.every(a => a.length <= LONG_AMOUNT)
   // `beside`: payers | bracket and arrow | receiver. Otherwise, and in narrow boxes, one below the other.
   return (
     <li data-flow={group.to} className={`border-t border-edge py-3.5 ${beside ? 'grid grid-cols-[minmax(0,1fr)_1.75rem_minmax(0,auto)] items-center gap-x-1.5 @max-[18rem]:block' : ''}`}>
@@ -68,10 +68,10 @@ function Group({ group, personOf }: { group: FlowGroup; personOf: PersonOf }) {
                 <MemberAvatar {...payer} className="text-base @max-[250px]:hidden" />
                 <div className="min-w-0">
                   <p className={`wrap-anywhere ${strong}`}>{callName(personOf, row.from)}{payer.guest && '（臨時）'}</p>
-                  <p><Amount share={SHARE} className={strong}>{formatTWD(waiting ? row.pendingTWD : row.remainingTWD)}</Amount></p>
+                  <p><Amount share={SHARE} className={strong}>{waiting ? waitingText(row) : formatTWD(row.remainingTWD)}</Amount></p>
                   {row.pendingTWD > 0 && (
                     <p className="mt-0.5 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-sm font-semibold text-amber-800 wrap-anywhere">
-                      {!waiting && <>另有 <Amount share={50} rem={.875}>{formatTWD(row.pendingTWD)}</Amount> </>}等{callName(personOf, row.to)}確認
+                      {!waiting && <>另有 <Amount share={50} rem={.875}>{waitingText(row)}</Amount> </>}等{callName(personOf, row.to)}確認
                     </p>
                   )}
                   {row.waitFor.length > 0 && (
@@ -113,7 +113,7 @@ function Group({ group, personOf }: { group: FlowGroup; personOf: PersonOf }) {
             </p>
           )}
           {pendingTWD > 0 && (
-            <p className="text-[.9375rem] text-ink-2">{remainingTWD > 0 && !recount ? '另有待確認' : '待確認'} <Amount share={SHARE} rem={1} className="block">{formatTWD(pendingTWD)}</Amount></p>
+            <p className="text-[.9375rem] text-ink-2">{remainingTWD > 0 && !recount ? '另有待確認' : '待確認'} <Amount share={SHARE} rem={1} className="block">{waitingText(group)}</Amount></p>
           )}
         </div>
       </div>

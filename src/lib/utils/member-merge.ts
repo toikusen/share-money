@@ -1,5 +1,6 @@
-import { formatAmount, formatTWD } from '@/lib/utils/currency'
+import { formatAmount, formatTWD, waitingText } from '@/lib/utils/currency'
 import { accessError, type AccessError } from '@/lib/utils/access'
+import { OLD_PAGE } from '@/lib/utils/setting'
 import type { Asked, MergeAmounts } from '@/lib/utils/merge-amounts'
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 
@@ -53,7 +54,9 @@ export type MergeError = { code: string; error: string; access?: AccessError['ac
 
 const AMOUNTS_FAILED = '現在算不出合併後的金額，可能是網路不穩。請再試一次。'
 const OUTCOME_UNKNOWN = '出了點問題，不確定有沒有完成。請檢查網路後再按一次，不會重複處理。'
-export const LEDGER_CHANGED = '帳目剛剛有人改過，下面是最新的金額。請重新看過再按。'
+export const LEDGER_CHANGED = '帳目或匯率剛剛有人改過，下面是最新的金額。請重新看過再按。'
+/** Foreign money and no rate: what the merge does to it can be looked at, but nobody can know the amounts. */
+export const RATE_MISSING = '這本帳的匯率沒有填好，合併後的金額不準，所以現在不能合併。請先到帳本的「設定」更新匯率，再回來合併。'
 
 const MESSAGES: Record<string, string> = {
   NOT_MEMBER: '你已經不在這個帳本裡，不能處理成員。',
@@ -63,6 +66,8 @@ const MESSAGES: Record<string, string> = {
   ALREADY_BOUND_ANOTHER: '你選的人已經接過另一位臨時成員的帳，一個帳號只能接一位。請選別人。',
   PREVIEW_OUTDATED: LEDGER_CHANGED,
   INVALID_CHOICES: LEDGER_CHANGED,
+  RATE_MISSING,
+  OLD_PAGE,
   TRY_AGAIN: '剛好有人同時在改帳，這次沒有完成，帳目都沒有動。請再按一次。',
   NOT_BOUND: '這位已經復原過了。請關閉後看最新的成員。',
   MERGED_BINDING: '這次合併比較早，當時沒有留下紀錄，所以不能復原。',
@@ -119,12 +124,12 @@ export function moneyText(amount: number, currency: Currency): string {
  * it waits for a confirmation. People whose text stays the same are asked the
  * same, so everything that can differ has to be in here.
  */
-export function askedText({ asked, left, sent, received }: Asked): string {
+export function askedText({ asked, left, sent, received, sentIn, receivedIn }: Asked): string {
   const money = (n: number) => moneyText(n, 'TWD')
   const waits = sent !== 0 || received !== 0
   const parts = [
-    sent !== 0 && `付出的 ${money(sent)} 等確認`,
-    received !== 0 && `收到的 ${money(received)} 等確認`,
+    sent !== 0 && `付出的 ${waitingText({ pendingTWD: sent, pendingIn: sentIn })} 等確認`,
+    received !== 0 && `收到的 ${waitingText({ pendingTWD: received, pendingIn: receivedIn })} 等確認`,
     left === null ? `${waits ? '' : '別人的還款'}確認後會重新計算`
       : left !== asked && (left !== 0 || !waits) && `還剩 ${money(left)}`,
   ].filter(Boolean)

@@ -40,6 +40,10 @@ describe('sumSpend: the one rule for every total', () => {
     expect(needsRate([repaid], null)).toBe(true)
     expect(needsRate([{ ...repaid, paid_by: 'mei' }], null)).toBe(false)
   })
+  it('a repayment that waits needs a rate, a refused one does not', () => {
+    const repaid = (status: 'pending' | 'rejected') => [spend('2026-06-10', 1000, 'JPY', status, 'settlement')]
+    expect([needsRate(repaid('pending'), null), needsRate(repaid('pending'), 0.2), needsRate(repaid('rejected'), null)]).toEqual([true, false, false])
+  })
   it('an unreadable amount has no total', () => {
     expect(sumSpend([spend('2026-06-10', NaN), spend('2026-06-10', 5)], 0.2)).toBeNull()
     expect(build([spend('2026-06-10', NaN)])).toBe('error')

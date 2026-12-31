@@ -1,6 +1,6 @@
 import type { ApprovalStatus, Currency, ExpenseKind } from '@/types/database'
 import { calculateNetBalances, minimizeTransfers, type Transfer } from './balance'
-import { convertToTWD, formatTWD, isRate, usableRate } from './currency'
+import { convertToTWD, formatTWD, isRate, sumMoney, sumPendingIn, usableRate, type Money, type Waiting } from './currency'
 import { countsTowardBalance, isRejected } from './expenses'
 import { isSelfRepayment, isStuckToSelf, isToSelf } from './member-merge'
 import { wholeNets } from './whole-amounts'
@@ -28,8 +28,9 @@ export type LedgerRecord = {
  * one of them may differ by NT$1; while others' repayments wait too, so may the total.
  * `overTWD`: how much more is pending than the transfer asks for, from NT$1.
  * All whole TWD, except a pending amount somebody typed with cents.
+ * `pendingIn`: write that instead of `pendingTWD`, see Waiting.
  */
-type Payment = Transfer & { pendingTWD: number; remainingTWD: number; overTWD: number }
+type Payment = Transfer & Waiting & { remainingTWD: number; overTWD: number }
 
 /**
  * What a payment with `overTWD` does to the others, see withWaiting.
@@ -52,6 +53,8 @@ export type MemberBreakdown = {
   netTWD: number
   shares: ShareItem[]
   rows: SettlementRow[]
+  /** Instead of `pendingTWD`, see Waiting */
+  pendingIn?: Money[]
   /** Sent (or, for someone who gets money back, received) but not confirmed; not part of the net */
   pendingTWD: number
   /** net − what the transfers ask for: cents that rounding to whole TWD left, below 0 too */
@@ -82,7 +85,7 @@ export type SettlementView = {
 }
 
 /** Everybody who pays one person. Money not confirmed yet is never part of `remainingTWD`. */
-export type FlowGroup = { to: string; rows: SettlementRow[]; remainingTWD: number; pendingTWD: number; recount: boolean }
+export type FlowGroup = { to: string; rows: SettlementRow[]; remainingTWD: number; recount: boolean } & Waiting
 
 export type RepaymentTerm = { sign: '' | '−' | '＋' | '＝'; label: string; amountTWD: number }
 
@@ -162,7 +165,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
     }))
     .sort(newestFirst)
 
-  const pending = new Map<string, Transfer & { foreignTWD: number }>()
+  const pending = new Map<string, Transfer & { foreignTWD: number; recorded: Money[] }>()
   for (const p of payments) {
     if (p.status !== 'pending' || isSelfRepayment(p.from, p.to)) continue
     const key = `${p.from}>${p.to}`
@@ -172,13 +175,19 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
       from: p.from, to: p.to,
       amountTWD: round2((earlier?.amountTWD ?? 0) + amountTWD),
       foreignTWD: round2((earlier?.foreignTWD ?? 0) + (p.currency === 'TWD' ? 0 : amountTWD)),
+      recorded: [...(earlier?.recorded ?? []), { amount: p.amount, currency: p.currency }],
     })
   }
   const paymentOf = (t: Transfer): Payment => {
     const sent = pending.get(`${t.from}>${t.to}`)
     if (!sent) return { ...t, pendingTWD: 0, remainingTWD: t.amountTWD, overTWD: 0 }
     const gap = round2(t.amountTWD - sent.amountTWD)
-    if (exact) return { ...t, pendingTWD: sent.amountTWD, remainingTWD: Math.max(0, gap), overTWD: Math.max(0, -gap) }
+    if (exact) {
+      return {
+        ...t, pendingTWD: sent.amountTWD, remainingTWD: Math.max(0, gap), overTWD: Math.max(0, -gap),
+        ...(sent.foreignTWD !== 0 && { pendingIn: sumMoney(sent.recorded) }),
+      }
+    }
     return {
       ...t,
       // A converted amount is shown whole as well, but never as nothing
@@ -229,6 +238,7 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
     const receivedTWD = sum('settlement', 'split')
     const netTWD = round2(paidTWD - shareTWD + sentTWD - receivedTWD)
     const askedTWD = transfers.reduce((s, t) => s + (t.to === userId ? t.amountTWD : 0) - (t.from === userId ? t.amountTWD : 0), 0)
+    const waiting = rows.filter(r => ((askedTWD || netTWD) > 0 ? r.to : r.from) === userId)
     return {
       userId, paidTWD, shareTWD, sentTWD, receivedTWD, netTWD,
       shares: counted
@@ -241,7 +251,8 @@ export function buildSettlementView({ records: queried, memberIds, meId, exchang
           })))
         .sort(newestFirst),
       rows: rows.filter(r => r.amountTWD > 0 && involves(userId)(r)),
-      pendingTWD: round2(rows.filter(r => ((askedTWD || netTWD) > 0 ? r.to : r.from) === userId).reduce((s, r) => s + r.pendingTWD, 0)),
+      pendingTWD: round2(waiting.reduce((s, r) => s + r.pendingTWD, 0)),
+      ...sumPendingIn(waiting),
       tailTWD: round2(netTWD - askedTWD),
     }
   }
@@ -296,7 +307,7 @@ export function flowGroups(rows: SettlementRow[], meId: string): FlowGroup[] {
     .map(to => {
       const own = rows.filter(r => r.to === to)
         .sort((a, b) => Number(b.from === meId) - Number(a.from === meId) || b.remainingTWD - a.remainingTWD || b.pendingTWD - a.pendingTWD)
-      return { to, rows: own, remainingTWD: sum(own, 'remainingTWD'), pendingTWD: sum(own, 'pendingTWD'), recount: own.some(r => r.recount) }
+      return { to, rows: own, remainingTWD: sum(own, 'remainingTWD'), pendingTWD: sum(own, 'pendingTWD'), ...sumPendingIn(own), recount: own.some(r => r.recount) }
     })
     .sort((a, b) => isMine(b.rows) - isMine(a.rows) || size(b) - size(a))
 }

@@ -1,4 +1,5 @@
 import type { MergePreview } from './member-merge'
+import { sumPendingIn, type Money } from './currency'
 import { needsRate } from './daily-spend'
 import { buildSettlementView, type LedgerRecord, type SettlementRow } from './settlement-view'
 
@@ -15,6 +16,9 @@ export type Asked = {
   /** Repayments that wait for a confirmation */
   sent: number
   received: number
+  /** Instead of these two, as recorded: some of it is foreign and there is no rate */
+  sentIn?: Money[]
+  receivedIn?: Money[]
 }
 
 export type MergeAmounts = {
@@ -22,7 +26,7 @@ export type MergeAmounts = {
   people: { userId: string; before: Asked; after: Asked }[]
   /** What the 臨時成員 had to pay or collect, now on the account */
   absorbed: Asked
-  /** Foreign amounts are counted 1:1, which the balance page warns about */
+  /** Foreign amounts are counted 1:1, which the balance page warns about: to look at, not to merge by */
   rateMissing: boolean
 }
 
@@ -67,7 +71,11 @@ function askedOf(rows: SettlementRow[], userId: string): Asked {
   const net = (key: 'amountTWD' | 'remainingTWD') => round2(total(back, key) - total(out, key))
   // As the page puts it: wait with paying, or with counting on what comes in
   const recount = out.some(r => r.waitFor.length > 0 || r.overTWD > 0) || back.some(r => r.recount)
-  return { asked: net('amountTWD'), left: recount ? null : net('remainingTWD'), sent: round2(total(out, 'pendingTWD')), received: round2(total(back, 'pendingTWD')) }
+  const [{ pendingIn: sentIn }, { pendingIn: receivedIn }] = [sumPendingIn(out), sumPendingIn(back)]
+  return {
+    asked: net('amountTWD'), left: recount ? null : net('remainingTWD'), sent: round2(total(out, 'pendingTWD')), received: round2(total(back, 'pendingTWD')),
+    ...(sentIn && { sentIn }), ...(receivedIn && { receivedIn }),
+  }
 }
 
 /** `memberIds`: everybody in the ledger, the 臨時成員 too, in the order of joining. */

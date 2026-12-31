@@ -14,6 +14,8 @@ import { memberBoundPayload, memberUndonePayload, pushRecipients, type Notificat
 import { writeError } from '@/lib/utils/rpc-outcome'
 import { howToGoOn, isStamp, OLD_PAGE, settingReply, stampParams, type SettingReply, type Stamp } from '@/lib/utils/setting'
 import { mergeError, type MergeChoices, type MergeError, type MergePreview, type MergeReviewData, type UndoResult } from '@/lib/utils/member-merge'
+import { isRate } from '@/lib/utils/currency'
+import { needsRate } from '@/lib/utils/daily-spend'
 import { mergeAmounts } from '@/lib/utils/merge-amounts'
 import type { LedgerRecord } from '@/lib/utils/settlement-view'
 
@@ -202,24 +204,41 @@ export async function previewMemberMergeAction(
   }
 }
 
+/** Why a merge confirmed at `seen` (undefined = not sent) must not happen; null = as far as the rate goes, it may. */
+async function refusedForRate(supabase: SupabaseClient, tripId: string, seen: number | null | undefined): Promise<MergeError | null> {
+  try {
+    // Without a row the caller is not in the trip, which the merge itself says better
+    if (isRate(seen ?? null)) {
+      const { data: trip, error } = await supabase.from('trips').select('exchange_rate').eq('id', tripId).maybeSingle()
+      if (error) throw error
+      return trip && trip.exchange_rate !== seen ? mergeError({ message: 'PREVIEW_OUTDATED' }, false) : null
+    }
+    const ledger = await readLedger<{ exchange_rate: number | null }, { user_id: string }, LedgerRecord>(supabase, tripId, LEDGER)
+    if (!ledger) return null
+    const { trip: { exchange_rate: rate }, expenses } = ledger
+    if (seen === undefined) return needsRate(expenses, null) ? mergeError({ message: 'OLD_PAGE' }, false) : null
+    if (isRate(rate)) return mergeError({ message: 'PREVIEW_OUTDATED' }, false)
+    return needsRate(expenses, rate) ? mergeError({ message: 'RATE_MISSING' }, false) : null
+  } catch (error) {
+    // An earlier try may have got through, so this does not say that nothing happened
+    return reportMergeError('Failed to read the rate before a member merge', error as { message: string; code?: string }, true)
+  }
+}
+
 /**
  * Trip creator or a manager (RPC enforces). `version`, `choices` and `exchangeRate`
  * come unchanged from the preview on screen. The version does not cover the rate,
  * which moves the amounts as well, so that is compared here (null = none is a
- * value like any other). A page from before it was sent leaves it out: that one
- * showed amounts no rate has a part in.
+ * value like any other). With foreign money in the ledger nothing is merged by a
+ * page from before it was sent, which has to be loaded again, or without a rate,
+ * because a merge cannot simply be taken back and nobody knows the amounts.
  */
 export async function mergeOfflineMemberAction(
   tripId: string, offlineId: string, userId: string, version: string, choices: MergeChoices, exchangeRate?: number | null,
 ): Promise<{ offlineName: string } | MergeError> {
   const supabase = await createClient()
-  if (exchangeRate !== undefined) {
-    const { data: trip, error } = await supabase.from('trips').select('exchange_rate').eq('id', tripId).maybeSingle()
-    // An earlier try may have got through, so this does not say that nothing happened
-    if (error) return reportMergeError('Failed to read the rate before a member merge', error, true)
-    // Without a row the caller is not in the trip, which the function below says better
-    if (trip && trip.exchange_rate !== exchangeRate) return mergeError({ message: 'PREVIEW_OUTDATED' }, false)
-  }
+  const refused = await refusedForRate(supabase, tripId, exchangeRate)
+  if (refused) return refused
   const { data, error } = await supabase.rpc('merge_offline_member', {
     p_trip_id: tripId, p_offline_id: offlineId, p_user_id: userId, p_version: version, p_choices: choices,
   })

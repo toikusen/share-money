@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { MemberAvatar } from '@/components/MemberAvatar'
-import { formatTWD, twdDigits } from '@/lib/utils/currency'
+import { twdDigits, waitingText } from '@/lib/utils/currency'
 import type { SettlementRow } from '@/lib/utils/settlement-view'
 
 export type Person = { id: string; name: string; guest: boolean; self: boolean; photo: string | null }
@@ -31,6 +31,15 @@ function BigAmount({ amountTWD }: { amountTWD: number }) {
   )
 }
 
+/** What waits without a rate: as recorded, on one line like the other amounts */
+function BigWaiting({ children }: { children: string }) {
+  return (
+    <p style={{ '--fit': `${Math.floor(95 / (children.length * 0.62 + 0.5))}cqi` } as React.CSSProperties} className="mt-2.5 whitespace-nowrap font-mono text-[min(3rem,15cqi,var(--fit))] font-bold leading-[1.2] tracking-[-.055em] tabular-nums">
+      {children}
+    </p>
+  )
+}
+
 /** Who has to confirm before this one is paid, or null when nobody has to */
 export const waitFirstText = (row: SettlementRow, personOf: PersonOf): string | null =>
   row.waitFor.length > 0 ? `先等${row.waitFor.map(id => personOf(id).self ? '你' : personOf(id).name).join('、')}確認，再看這筆要不要付。` : null
@@ -55,7 +64,8 @@ export function MyTransfer({ row, personOf, estimate, action, confirm }: {
   const partial = !waiting && row.pendingTWD > 0
   const amount = waiting ? row.pendingTWD : row.remainingTWD
   const tone = waiting || row.waitFor.length > 0 ? 'text-ink-2' : from.self ? 'text-owe' : 'text-gain'
-  const approx = estimate(amount)
+  const asRecorded = waiting && row.pendingIn ? waitingText(row) : null
+  const approx = asRecorded ? null : estimate(amount)
   const waitFirst = waitFirstText(row, personOf)
 
   return (
@@ -72,12 +82,12 @@ export function MyTransfer({ row, personOf, estimate, action, confirm }: {
           <Face person={to} />
         </h2>
         {partial && <p className="mt-3 text-[1.0625rem] font-semibold text-ink-2">剩餘</p>}
-        <BigAmount amountTWD={amount} />
+        {asRecorded ? <BigWaiting>{asRecorded}</BigWaiting> : <BigAmount amountTWD={amount} />}
       </div>
       {approx && <p className="mt-2 text-[1.0625rem] text-ink-2">{approx}</p>}
       {partial && (
         <p className="mt-3 flex flex-wrap items-baseline justify-between gap-x-2.5 rounded-lg bg-fill px-3 py-2 text-[1.0625rem] text-ink-2">
-          待確認 <span className={`${mono} text-ink`}>{formatTWD(row.pendingTWD)}</span>
+          待確認 <span className={`${mono} text-ink`}>{waitingText(row)}</span>
         </p>
       )}
       {waitFirst && <p className="mt-2 text-[1.0625rem] font-semibold text-amber-800 text-pretty wrap-anywhere">{waitFirst}</p>}

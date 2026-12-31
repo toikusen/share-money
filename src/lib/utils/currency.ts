@@ -55,6 +55,33 @@ export const twdDigits = (amount: number): string => digits(Math.abs(amount), CU
 
 export const formatTWD = (amount: number) => `NT$${twdDigits(amount)}`
 
+export type Money = { amount: number; currency: Currency }
+
+/** One entry per currency, TWD first: the same money always reads the same. */
+export function sumMoney(list: Money[]): Money[] {
+  const order: Currency[] = ['TWD', ...FOREIGN_CURRENCIES]
+  return order.flatMap(currency => {
+    const own = list.filter(m => m.currency === currency)
+    return own.length > 0 ? [{ currency, amount: Math.round(own.reduce((sum, m) => sum + m.amount, 0) * 100) / 100 }] : []
+  })
+}
+
+/**
+ * What waits for a confirmation. `pendingIn` is there only when some of it is
+ * foreign and there is no rate: then it is written as it was recorded.
+ */
+export type Waiting = { pendingTWD: number; pendingIn?: Money[] }
+
+/** `pendingIn` of several together. One without it waits in TWD, which must not get lost next to the others. */
+export function sumPendingIn(list: Waiting[]): Pick<Waiting, 'pendingIn'> {
+  if (!list.some(w => w.pendingIn)) return {}
+  return { pendingIn: sumMoney(list.flatMap(w => w.pendingIn ?? (w.pendingTWD ? [{ amount: w.pendingTWD, currency: 'TWD' as const }] : []))) }
+}
+
+/** NT$200, or without a rate NT$200＋¥1,000 */
+export const waitingText = ({ pendingTWD, pendingIn }: Waiting): string =>
+  pendingIn ? pendingIn.map(m => formatAmount(m.amount, m.currency)).join('＋') : formatTWD(pendingTWD)
+
 /** Estimate in the ledger's foreign currency, e.g. "約 14,185 日圓". */
 export function approxForeign(amountTWD: number, currency: Currency, rate: number): string {
   const { label, decimals } = CURRENCIES[currency]
