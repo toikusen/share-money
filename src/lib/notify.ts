@@ -1,6 +1,7 @@
 // Pure helpers for push notifications: recipient selection and copy. No I/O.
 import type { Currency } from '@/types/database'
 import { formatAmount } from '@/lib/utils/currency'
+import { needsRate } from '@/lib/utils/daily-spend'
 import { isRejected } from '@/lib/utils/expenses'
 import { isSelfRepayment, SELF_REPAYMENT, selfRepaymentNote } from '@/lib/utils/member-merge'
 import { buildSettlementView, selfWaiting, type LedgerRecord } from '@/lib/utils/settlement-view'
@@ -170,11 +171,13 @@ export function recordDeletedNotices(actorId: string, record: NoticeRecord, memb
 
 /**
  * To every other account in the trip when `record`, a repayment that just
- * counted, left nothing to pay and nothing waiting; null when something is left.
+ * counted, left nothing to pay and nothing waiting; null when something is left, or
+ * when that cannot be known: foreign amounts without a rate.
  * Whoever recorded it reads here that it was confirmed, instead of in a notice
  * of its own.
  */
 export function allSettledNotices(actorId: string, record: NoticeRecord, ledger: NoticeLedger, members: NoticeMembers): Notice[] | null {
+  if (needsRate(ledger.records, ledger.exchange_rate)) return null
   const { status, payments } = buildSettlementView({
     records: ledger.records, memberIds: [...members.keys()], meId: actorId,
     foreignCurrency: ledger.foreign_currency, exchangeRate: ledger.exchange_rate,

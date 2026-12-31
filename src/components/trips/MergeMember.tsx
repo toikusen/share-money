@@ -9,7 +9,7 @@ import { useShowDone } from '@/lib/use-write'
 import { isTrouble, write, type Trouble } from '@/lib/write'
 import type { MergeError } from '@/lib/utils/member-merge'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
-import { choiceText, mergeError, moneyText, selfRepaymentText, summarizeAmounts, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview, type MergeReviewData } from '@/lib/utils/member-merge'
+import { choiceText, mergeError, moneyText, RATE_MISSING, selfRepaymentText, summarizeAmounts, type MergeChoice, type MergeChoices, type MergeExpense, type MergePreview, type MergeReviewData } from '@/lib/utils/member-merge'
 import { createMergeSession, type MergeSession, type MergeState } from '@/lib/utils/merge-session'
 import { refreshInPlace } from '@/lib/utils/refresh'
 import { MemberSheet, MoneyText, primaryClass, quietClass, SheetAlert } from './MemberSheet'
@@ -38,6 +38,12 @@ function coded<Reply extends object>(reply: Reply | Trouble): Exclude<Reply, Tro
   return reply as Exclude<Reply, Trouble> | MergeError
 }
 
+/** What the session asks the server. The merge takes everything from the preview on screen, its rate too. */
+export const mergeCalls = (tripId: string, offlineId: string, userId: string) => ({
+  fetchPreview: async (picked: MergeChoices) => coded(await write('previewMemberMerge', tripId, offlineId, userId, picked)),
+  merge: async ({ version, choices, exchangeRate }: MergeReviewData) => coded(await write('mergeOfflineMember', tripId, offlineId, userId, version, choices, exchangeRate)),
+})
+
 /** 「這位已經用自己的帳號加入了」: pick the account → see what changes → merge. */
 export function MergeMember({ tripId, offline, candidates, members, currentUserId, onClose }: Props) {
   const router = useRouter()
@@ -49,8 +55,7 @@ export function MergeMember({ tripId, offline, candidates, members, currentUserI
   function showPreview() {
     if (!target) return
     const next = createMergeSession({
-      fetchPreview: async picked => coded(await write('previewMemberMerge', tripId, offline.id, target.id, picked)),
-      merge: async preview => coded(await write('mergeOfflineMember', tripId, offline.id, target.id, preview.version, preview.choices, preview.exchangeRate)),
+      ...mergeCalls(tripId, offline.id, target.id),
       thrown: sent => mergeError(null, sent),
       onStale: () => void refreshInPlace(() => router.refresh(), true),
     })
@@ -133,10 +138,12 @@ type ReviewProps = Pick<Props, 'offline' | 'members' | 'currentUserId'> & {
   onBack: () => void
 }
 
-function Review({ session, offline, target, members, currentUserId, isPending, confirmLabel, onConfirm, onBack }: ReviewProps) {
+/** Exported for the tests. */
+export function Review({ session, offline, target, members, currentUserId, isPending, confirmLabel, onConfirm, onBack }: ReviewProps) {
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState)
   const { preview, loading, outdated, error, final } = state
   const busy = isPending || state.merging
+  const rateMissing = !!preview?.amounts.rateMissing
   const [looked, setLooked] = useState<Trouble | null>(null)
 
   return (
@@ -158,9 +165,10 @@ function Review({ session, offline, target, members, currentUserId, isPending, c
       {error && (state.unsure
         ? <TroubleNote key={error} trouble={looked ?? { error, unsure: true }} onChange={left => setLooked(left ?? { error: '下面是最新的資料。還沒合併的話，可以再按一次。' })} />
         : <SheetAlert>{error}</SheetAlert>)}
+      {rateMissing && <SheetAlert>{RATE_MISSING}</SheetAlert>}
       <div className="flex flex-col gap-2">
         {preview && (
-          <button type="button" disabled={busy || loading} onClick={() => { setLooked(null); onConfirm() }} className={primaryClass}>
+          <button type="button" disabled={busy || loading || rateMissing} onClick={() => { setLooked(null); onConfirm() }} className={primaryClass}>
             {busy ? '合併中…' : loading ? '重新計算中…' : confirmLabel}
           </button>
         )}

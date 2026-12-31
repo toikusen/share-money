@@ -135,7 +135,7 @@ describe('merge session: confirm', () => {
     expect(await session.confirm()).toBeNull()
     expect(session.getState()).toMatchObject({
       picked: { a: 'add' }, loading: false, merging: false, error: null,
-      outdated: expect.stringContaining('帳目剛剛有人改過'), preview: { choices: { a: 'add', c: 'resplit' } },
+      outdated: expect.stringContaining('帳目或匯率剛剛有人改過'), preview: { choices: { a: 'add', c: 'resplit' } },
     })
     expect(merge).toHaveBeenCalledTimes(1)
     expect(await session.confirm()).toBe('爸爸')

@@ -1,6 +1,7 @@
 /**
  * Browser test for SHARE-MANAGER-1: what the creator, a manager and a plain
- * member see in 「＋ 成員」, and the merge from there.
+ * member see in 「＋ 成員」, the merge from there, and that nothing can be merged
+ * while foreign money has no rate.
  *
  *   node tests/browser/trip-managers.mjs
  *
@@ -29,6 +30,9 @@ function check(condition, message) {
 
 // ---------- In-memory Supabase: the session's email is `${role}-${n}@…` ----------
 
+// manager: the rate has to come back with the merge. norate: cannot be used, see FLOWS
+const RATES = { manager: { foreign_currency: 'JPY', exchange_rate: 0.2187 }, norate: { foreign_currency: 'JPY', exchange_rate: 0 } }
+
 const trips = new Map()
 const newTrip = () => ({ managers: new Set(), merged: false, calls: [] })
 
@@ -37,13 +41,13 @@ function answer(tripId, table, body) {
   const trip = trips.get(tripId)
   switch (table) {
     case 'trips':
-      return { id: tripId, name: '測試帳本', type: 'travel', created_by: role === 'creator' ? 'me' : 'friend', foreign_currency: null, exchange_rate: null, invite_token: 'x', start_date: null, end_date: null }
+      return { id: tripId, name: '測試帳本', type: 'travel', created_by: role === 'creator' ? 'me' : 'friend', ...RATES[role] ?? { foreign_currency: null, exchange_rate: null }, invite_token: 'x', start_date: null, end_date: null }
     case 'trip_members':
       return Object.keys(NAMES).filter(id => !(id === 'dad' && trip.merged)).map(id => ({
         trip_id: tripId, user_id: id, joined_at: '2026-01-01T00:00:00Z',
         // olddb: the database from before 0032
         ...(role !== 'olddb' && {
-          setting_versions: { manager: trip.calls.length }, is_manager: trip.managers.has(id) || (role === 'manager' && id === 'me') }),
+          setting_versions: { manager: trip.calls.length }, is_manager: trip.managers.has(id) || (['manager', 'norate'].includes(role) && id === 'me') }),
         profiles: { id, display_name: NAMES[id], offline_trip_id: id === 'dad' || id === 'aunt' ? tripId : null, deleted_at: null },
       }))
     case 'expenses': {
@@ -60,6 +64,7 @@ function answer(tripId, table, body) {
         row('s1', 'settlement', '還款', 'me', { dad: 1000 }, 'approved'),
         row('s2', 'settlement', '還款', 'dad', { wang: 500 }, 'approved'),
         row('s3', 'settlement', '還款', 'dad', { wang: 80 }, 'pending'),
+        ...(role === 'norate' ? [{ ...row('s4', 'settlement', '還款', 'friend', { me: 1000 }, 'pending'), currency: 'JPY' }] : []),
       ]
     }
     case 'profiles': return { display_name: NAMES.me }
@@ -121,13 +126,14 @@ const doubleText = () => {
   document.head.append(style)
 }
 
-/** Runs in the page: lines of text that are on top in `el`, yet one flat colour in the screenshot */
+/** Runs in the page: how many lines of text are on top in `el`, and those that are one flat colour in the screenshot all the same */
 async function undrawnText(el, png) {
   const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))]))
   const context = new OffscreenCanvas(image.width, image.height).getContext('2d')
   context.drawImage(image, 0, 0)
   const scale = image.width / innerWidth
-  const out = []
+  const missing = []
+  let seen = 0
   const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
   for (let text; (text = texts.nextNode());) {
     if (!text.data.trim() || text.parentElement.closest('.sr-only')) continue
@@ -137,11 +143,12 @@ async function undrawnText(el, png) {
       if (r.width < 4 || r.height < 4) continue
       const onTop = [[r.left + 1, r.top + 1], [r.right - 1, r.bottom - 1]].every(([x, y]) => text.parentElement.contains(document.elementFromPoint(x, y)))
       if (!onTop) continue // scrolled away, cut off, or under something else
+      seen++
       const { data } = context.getImageData(Math.round(r.left * scale), Math.round(r.top * scale), Math.round(r.width * scale), Math.round(r.height * scale))
-      if (!data.some((value, i) => value !== data[i % 4])) out.push(text.data.trim())
+      if (!data.some((value, i) => value !== data[i % 4])) missing.push(text.data.trim())
     }
   }
-  return out
+  return { seen, missing }
 }
 
 async function openTrip(browser, tripId, size) {
@@ -152,7 +159,8 @@ async function openTrip(browser, tripId, size) {
   page.setDefaultTimeout(8000)
   await page.goto(`${APP}/trips/${tripId}`, { timeout: 60_000 })  // the first one starts the server up
   await page.waitForLoadState('networkidle')
-  if (size.text) await page.evaluate(doubleText)
+  const enlarge = async () => { if (size.text) await page.evaluate(doubleText) }
+  await enlarge()
   let n = 0
   const step = async (name, box) => {
     // nothing in the open menu or dialog may stick out sideways
@@ -164,13 +172,14 @@ async function openTrip(browser, tripId, size) {
     check(over === 0, `${name}: ${over} elements stick out of the screen`)
     // Right after a scroll the browser may not have drawn the new part yet. Give it
     // two seconds; text that is still missing by then really is missing.
-    let png, missing
+    let png, seen, missing
     for (const end = Date.now() + 2000; ;) {
       await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame) })
       png = await page.screenshot()
-      missing = await box.evaluate(undrawnText, png.toString('base64'))
-      if (!missing.length || Date.now() > end) break
+      ;({ seen, missing } = await box.evaluate(undrawnText, png.toString('base64')))
+      if ((seen && !missing.length) || Date.now() > end) break
     }
+    check(seen > 0, `${name}: not one line of text is on top, something covers all of it`)
     check(!missing.length, `${name}: not drawn: ${missing.join(' / ')}`)
     if (SHOTS) await writeFile(path.join(SHOTS, `${tripId}-${++n}-${name}.png`), png)
   }
@@ -178,7 +187,7 @@ async function openTrip(browser, tripId, size) {
   const openMenu = async () => { await page.getByRole('button', { name: '＋ 成員' }).click(); await menu.waitFor() }
   /** 「5 人含 2 位臨時成員」: everybody by name, 臨時成員 and bound ones open their card */
   const openMembers = async () => { await page.getByRole('button', { name: /^\d+ 人/ }).click(); await page.getByRole('dialog').getByRole('heading', { name: /^成員/ }).waitFor() }
-  return { page, step, menu, openMenu, openMembers, dialog: page.getByRole('dialog'), trip: trips.get(tripId) }
+  return { page, step, enlarge, menu, openMenu, openMembers, dialog: page.getByRole('dialog'), trip: trips.get(tripId) }
 }
 
 /** What the balance page asks for after the merge, in a page of its own */
@@ -192,7 +201,7 @@ async function balanceNow(page) {
 
 const items = async menu => (await menu.getByRole('menuitem').locator('span:first-child').allInnerTexts()).join(' ')
 
-async function merge({ page, step, menu, openMembers, dialog, trip }) {
+async function toPreview({ step, menu, dialog }) {
   await menu.getByRole('menuitem', { name: /合併重複成員/ }).click()
   await dialog.getByRole('heading', { name: '要合併哪一位臨時成員？' }).waitFor()
   await step('pick-guest', dialog)
@@ -202,6 +211,11 @@ async function merge({ page, step, menu, openMembers, dialog, trip }) {
   await step('pick-account', dialog)
   await dialog.getByRole('button', { name: '下一步，看金額怎麼變' }).click()
   await dialog.getByText('你還給王大明').waitFor()
+}
+
+async function merge(t) {
+  const { page, step, openMembers, dialog, trip } = t
+  await toPreview(t)
   // What the balance page asks for: before, and in this very ledger once it is merged
   const money = (await dialog.getByRole('region', { name: '誰的錢會變' }).innerText()).replace(/\s+/g, '')
   for (const line of ['王大明原本要付NT$800', '之後要付NT$1,400', '「爸爸」原本要付NT$800', '你原本要收NT$1,900', '張小美原本要付NT$300', '其他1人不變。']) check(money.includes(line), `${line} is not in ${money}`)
@@ -213,7 +227,11 @@ async function merge({ page, step, menu, openMembers, dialog, trip }) {
   await dialog.getByText('「爸爸」還給王大明').last().scrollIntoViewIfNeeded()
   check(await dialog.getByText('「爸爸」還給王大明').count() === 2 && await dialog.getByText('王大明還給王大明').count() === 0, 'a repayment between the two names both')
   await step('preview-self-repayments', dialog)
+  const sent = page.waitForRequest(r => r.url().endsWith('/api/write') && !!r.postData()?.includes('mergeOfflineMember'))
   await dialog.getByRole('button', { name: /把「爸爸」合併到/ }).click()
+  const args = JSON.parse((await sent).postData().match(/name="\$args"\r\n\r\n(.*)\r\n/)[1])
+  const { exchange_rate: rate } = RATES[page.url().match(/trips\/(\w+)-/)[1]] ?? { exchange_rate: null }
+  check(args.length === 6 && args[5] === rate, `the rate of the preview is not sent: ${JSON.stringify(args)}`)
   await dialog.getByRole('heading', { name: '合併好了' }).waitFor()
   await step('done', dialog)
   check(trip.calls.at(-1).p_offline_id === 'dad' && trip.calls.at(-1).p_user_id === 'wang', 'merged someone else')
@@ -270,6 +288,35 @@ const FLOWS = {
     await t.page.getByRole('button', { name: '阿姨（臨時成員）' }).click()
     await t.dialog.getByRole('button', { name: '這位已經用自己的帳號加入了' }).waitFor()
     check(await t.dialog.getByRole('button', { name: '產生專屬綁定連結' }).count() === 1, 'claim link')
+  },
+  // Foreign money that waits, and a rate that cannot be used
+  async norate(t) {
+    await t.openMenu(); await toPreview(t)
+    const money = (await t.dialog.getByRole('region', { name: '誰的錢會變' }).innerText()).replace(/\s+/g, '')
+    for (const line of ['匯率沒有填好', '收到的¥1,000等確認']) check(money.includes(line), `${line} is not in ${money}`)
+    await t.dialog.getByRole('heading', { name: '誰的錢會變' }).evaluate(el => el.scrollIntoView())
+    await t.step('norate-money', t.dialog)
+    const button = t.dialog.getByRole('button', { name: /把「爸爸」合併到/ })
+    await button.scrollIntoViewIfNeeded()
+    check(await button.isDisabled(), 'merges without a rate')
+    await t.dialog.getByText('所以現在不能合併').waitFor()
+    await t.step('norate-blocked', t.dialog)
+    await t.page.goto(`${t.page.url()}/balance`)
+    const main = t.page.locator('main:not([aria-busy])')
+    await main.getByRole('heading', { name: '全員流向' }).waitFor()
+    await t.enlarge()
+    const balance = (await main.innerText()).replace(/\s+/g, '')
+    check(balance.includes('匯率沒有填好') && balance.includes('¥1,000') && !balance.includes('NT$1,000'), `the balance page: ${balance}`)
+    await t.step('norate-balance', main)
+    // My own card, where what waits is the large amount
+    await main.getByText('對方已登記付款').first().scrollIntoViewIfNeeded()
+    await t.step('norate-card', main)
+    await main.getByRole('heading', { name: '全員流向' }).evaluate(el => el.scrollIntoView())
+    await t.step('norate-flow', main)
+    await t.page.goBack()
+    await t.page.getByText('（¥1,000）').first().waitFor()
+    await t.enlarge()
+    await t.step('norate-ledger', t.page.locator('main:not([aria-busy])'))
   },
   async plain(t) {
     await t.openMenu(); await t.step('menu', t.menu)

@@ -102,7 +102,7 @@ export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Cal
     /** Merges what is on screen. Resolves to the merged name, or null when it did not happen. */
     async confirm(): Promise<string | null> {
       const { preview, loading, merging, final } = state
-      if (finished || !preview || loading || merging || final) return null
+      if (finished || !preview || loading || merging || final || preview.amounts.rateMissing) return null
       set({ merging: true, error: null, unsure: false, outdated: null })
       const reply = await merge(preview).catch(() => thrown(true))
       if ('offlineName' in reply) {
@@ -112,6 +112,12 @@ export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Cal
       }
       if (reply.code === 'PREVIEW_OUTDATED' || reply.code === 'INVALID_CHOICES') {
         set({ merging: false, preview: null, outdated: LEDGER_CHANGED })
+        await load()
+        return null
+      }
+      if (reply.code === 'RATE_MISSING') {
+        // The new preview has no rate either, and says so itself
+        set({ merging: false, preview: null })
         await load()
         return null
       }

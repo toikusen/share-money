@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { rpc, sendPush, getUser } = vi.hoisted(() => ({ rpc: vi.fn(), sendPush: vi.fn(), getUser: vi.fn() }))
+const { rpc, sendPush, getUser, ledger } = vi.hoisted(() => {
+  const rpc = vi.fn()
+  // The database refuses a table like it refuses a function
+  const query = { select: () => query, eq: () => query, order: () => query, maybeSingle: () => rpc() }
+  return { rpc, sendPush: vi.fn(), getUser: vi.fn(), ledger: () => query }
+})
 vi.mock('next/server', () => ({ after: vi.fn() }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/push', () => ({ sendPushToUsers: sendPush }))
@@ -9,7 +14,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     rpc,
     auth: { getUser },
-    from: () => ({ select: () => ({ in: () => ({ not: async () => ({ data: [] }) }) }) }),
+    from: (table: string) => table === 'trips' ? ledger() : { select: () => ({ in: () => ({ not: async () => ({ data: [] }) }) }) },
   }),
 }))
 import { POST } from '@/app/api/write/route'

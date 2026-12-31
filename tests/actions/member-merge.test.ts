@@ -87,10 +87,33 @@ describe('mergeOfflineMemberAction and the rate of the preview', () => {
     db.trip = { exchange_rate: rate }
     expect(await mergeAt(rate)).toEqual({ offlineName: '爸爸' })
   })
-  it('a page from before the rate was sent merges as it did', async () => {
-    db.trip = { exchange_rate: 0.2 }
+  const yen = (status = 'approved', kind = 'expense') =>
+    ({ id: 'y', kind, currency: 'JPY', amount: 1000, paid_by: 'wang', expense_splits: [{ expense_id: 'y', user_id: 'mei', amount: 1000, approval_status: status }] })
+  it.each([0.2, null])('a page from before the rate was sent, now %s: merges as it did without foreign money', async rate => {
+    Object.assign(db, { trip: { exchange_rate: rate }, expenses: [{ ...yen(), id: 'twd', currency: 'TWD' }, yen('rejected')] })
     expect(await mergeAt()).toEqual({ offlineName: '爸爸' })
-    expect(db.reads).toBe(0)
+  })
+  it.each([[0.2, yen()], [null, yen()], [0.2, yen('pending', 'settlement')]])('such a page, now %s: has to be loaded again when there is foreign money', async (rate, record) => {
+    Object.assign(db, { trip: { exchange_rate: rate }, expenses: [record] })
+    expect(await mergeAt()).toMatchObject({ code: 'OLD_PAGE', error: '網站剛剛更新，這次沒有存。請重新整理後再試一次。' })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  describe.each([null, 0, NaN, 'NaN', ''] as (number | null)[])('there is no rate: %j', rate => {
+    it.each([yen(), yen('approved', 'settlement'), yen('pending', 'settlement')])('merges nothing with foreign money', async record => {
+      Object.assign(db, { trip: { exchange_rate: rate }, expenses: [record] })
+      expect(await mergeAt(rate)).toMatchObject({ code: 'RATE_MISSING', error: expect.stringContaining('更新匯率') })
+      expect(rpc).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+    })
+    it('merges when the only foreign money was refused', async () => {
+      Object.assign(db, { trip: { exchange_rate: rate }, expenses: [yen('rejected', 'settlement')] })
+      expect(await mergeAt(rate)).toEqual({ offlineName: '爸爸' })
+    })
+  })
+  it.each([undefined, null])('merges nothing when the ledger cannot be read, seen with %s', async seen => {
+    db.fails = true
+    expect(await mergeAt(seen)).toMatchObject({ code: 'UNKNOWN', error: expect.stringContaining('不確定') })
+    expect(rpc).not.toHaveBeenCalled()
   })
   it('merges nothing when the rate cannot be read, without claiming that nothing happened', async () => {
     db.fails = true

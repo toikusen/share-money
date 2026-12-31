@@ -1,3 +1,4 @@
+import { sumPendingIn, waitingText } from './currency'
 import { selfWaitingText } from './member-merge'
 import { selfWaiting, type SettlementRow, type SettlementView } from './settlement-view'
 
@@ -6,7 +7,7 @@ const sum = (rows: SettlementRow[], key: 'remainingTWD' | 'pendingTWD') =>
 
 export type SettlementLine = {
   text: string
-  /** null = nothing to pay or receive */
+  /** null = nothing to pay or receive, or `text` already says how much */
   amountTWD: number | null
   tone: 'owe' | 'gain' | 'wait' | 'settled'
   /** The only other person involved, for their face; null = several, or nobody */
@@ -23,7 +24,9 @@ export type SettlementLine = {
  * pairing is waiting (SettlementRow.waitFor, recount), it asks for no payment
  * and names no total that will turn out wrong. Only when I am the one who sent
  * it, and nobody sent me one, does it still say what others owe me, with a note
- * that it will change. My repayments to myself that wait are a note of their own.
+ * that it will change. What waits in a foreign currency without a rate is part
+ * of the text, as recorded: every page that draws this line then has it right.
+ * My repayments to myself that wait are a note of their own.
  */
 export function settlementLine({ mine, payments }: Pick<SettlementView, 'mine' | 'payments'>, meId: string, nameOf: (userId: string) => string): SettlementLine {
   const other = (r: SettlementRow) => (r.from === meId ? r.to : r.from)
@@ -46,7 +49,11 @@ export function settlementLine({ mine, payments }: Pick<SettlementView, 'mine' |
   const lines: Omit<SettlementLine, 'notes'>[] = []
   const add = (rows: SettlementRow[], text: () => string, key: 'remainingTWD' | 'pendingTWD', tone: SettlementLine['tone']) => {
     if (rows.length === 0) return
-    lines.push({ text: text().trim(), amountTWD: sum(rows, key), tone, person: people(rows).length === 1 ? people(rows)[0] : null })
+    const { pendingIn } = key === 'pendingTWD' ? sumPendingIn(rows) : {}
+    lines.push({
+      ...(pendingIn ? { text: `${text().trim()}（${waitingText({ pendingTWD: 0, pendingIn })}）`, amountTWD: null } : { text: text().trim(), amountTWD: sum(rows, key) }),
+      tone, person: people(rows).length === 1 ? people(rows)[0] : null,
+    })
   }
   add(toPay, () => `你要給${who(toPay)}`, 'remainingTWD', 'owe')
   add(toGet, () => `${who(toGet)}要給你`, 'remainingTWD', 'gain')

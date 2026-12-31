@@ -1,6 +1,6 @@
 import { Amount } from '@/components/Amount'
 import { MemberAvatar } from '@/components/MemberAvatar'
-import { CURRENCIES, formatAmount, formatTWD } from '@/lib/utils/currency'
+import { CURRENCIES, formatAmount, formatTWD, waitingText } from '@/lib/utils/currency'
 import { formatExpenseDate } from '@/lib/utils/datetime'
 import { isSelfRepayment, SELF_REPAYMENT, selfRepaymentNote } from '@/lib/utils/member-merge'
 import { askedTWD, paidAheadTWD, repaymentTerms, type MemberBreakdown, type PaymentRecord } from '@/lib/utils/settlement-view'
@@ -61,7 +61,7 @@ function PendingPart({ member, className = '' }: { member: MemberBreakdown; clas
   if (member.pendingTWD === 0) return null
   return (
     <p className={`text-base text-ink-2 ${className}`}>
-      {member.pendingTWD <= Math.abs(askedTWD(member)) ? '其中' : '有'} <Amount rem={1}>{formatTWD(member.pendingTWD)}</Amount> 等確認
+      {!member.pendingIn && member.pendingTWD <= Math.abs(askedTWD(member)) ? '其中' : '有'} <Amount rem={1}>{waitingText(member)}</Amount> 等確認
     </p>
   )
 }

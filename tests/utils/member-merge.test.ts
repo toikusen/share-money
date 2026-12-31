@@ -14,8 +14,8 @@ describe('mergeError', () => {
       return mapped.error
     })
     expect(new Set(texts).size).toBe(codes.length)
-    expect(mergeError({ message: 'PREVIEW_OUTDATED' }, true).error).toContain('帳目剛剛有人改過')
-    expect(mergeError({ message: 'INVALID_CHOICES' }, false).error).toContain('帳目剛剛有人改過')
+    expect(mergeError({ message: 'PREVIEW_OUTDATED' }, true).error).toContain('帳目或匯率剛剛有人改過')
+    expect(mergeError({ message: 'INVALID_CHOICES' }, false).error).toContain('帳目或匯率剛剛有人改過')
     expect(mergeError({ message: 'ALREADY_BOUND_ANOTHER' }, false).error).toContain('一個帳號只能接一位')
   })
   it('treats a deadlock as TRY_AGAIN', () => {
