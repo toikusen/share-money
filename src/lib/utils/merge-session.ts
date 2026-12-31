@@ -1,11 +1,11 @@
-import { isFinalError, isStaleAfter, LEDGER_CHANGED, type MergeChoice, type MergeChoices, type MergeError, type MergePreview } from '@/lib/utils/member-merge'
+import { isFinalError, isStaleAfter, LEDGER_CHANGED, type MergeChoice, type MergeChoices, type MergeError, type MergeReviewData } from '@/lib/utils/member-merge'
 
-export type PreviewReply = { preview: MergePreview } | MergeError
+export type PreviewReply = { preview: MergeReviewData } | MergeError
 export type MergeReply = { offlineName: string } | MergeError
 
 export type MergeState = {
   /** The amounts on screen; null = none that may be trusted */
-  preview: MergePreview | null
+  preview: MergeReviewData | null
   /** What the user picked by hand. The rest follows the default, even if that changes. */
   picked: MergeChoices
   loading: boolean
@@ -21,7 +21,7 @@ export type MergeState = {
 
 type Calls = {
   fetchPreview: (picked: MergeChoices) => Promise<PreviewReply>
-  merge: (preview: MergePreview) => Promise<MergeReply>
+  merge: (preview: MergeReviewData) => Promise<MergeReply>
   /** For a call that threw: no connection, or a reply that never came */
   thrown: (sent: boolean) => MergeError
   /** The members and amounts behind the dialog may be old */
@@ -80,7 +80,7 @@ export function createMergeSession({ fetchPreview, merge, thrown, onStale }: Cal
     const final = isFinalError(reply.code)
     // The amounts on screen are still right for the choices they were made
     // with, so go back to those, unless the ledger is known to have changed.
-    const keep = state.preview && !final && !dropped
+    const keep = state.preview && !final && !dropped && reply.code !== 'TRY_AGAIN'
     set({ loading: false, error: reply.error, final, ...(keep ? { picked: settled } : { preview: null }) })
     if (final) onStale()
   }

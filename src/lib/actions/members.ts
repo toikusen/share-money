@@ -7,12 +7,15 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { claimErrorMessage, offlineMemberErrorMessage } from '@/lib/utils/offline-member'
 import { getRequestSiteUrl } from '@/lib/site-url'
+import { readLedger } from '@/lib/ledger'
 import { inBackground } from '@/lib/background'
 import { sendPushToUsers } from '@/lib/push'
 import { memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
 import { writeError } from '@/lib/utils/rpc-outcome'
 import { howToGoOn, isStamp, OLD_PAGE, settingReply, stampParams, type SettingReply, type Stamp } from '@/lib/utils/setting'
-import { mergeError, type MergeChoices, type MergeError, type MergePreview, type UndoResult } from '@/lib/utils/member-merge'
+import { mergeError, type MergeChoices, type MergeError, type MergePreview, type MergeReviewData, type UndoResult } from '@/lib/utils/member-merge'
+import { mergeAmounts } from '@/lib/utils/merge-amounts'
+import type { LedgerRecord } from '@/lib/utils/settlement-view'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
@@ -151,23 +154,72 @@ export async function claimOfflineMemberAction(token: string) {
   redirect(`/trips/${row.trip_id}`)
 }
 
-/** Trip creator or a manager (RPC enforces). Changes nothing; `picked` may name only some of the expenses. */
-export async function previewMemberMergeAction(
-  tripId: string, offlineId: string, userId: string, picked: MergeChoices,
-): Promise<{ preview: MergePreview } | MergeError> {
-  const supabase = await createClient()
-  const { data, error } = await supabase.rpc('preview_member_merge', {
-    p_trip_id: tripId, p_offline_id: offlineId, p_user_id: userId, p_choices: picked,
-  })
-  if (error || !data) return reportMergeError('Failed to preview a member merge', error, false)
-  return { preview: data as MergePreview }
+const LEDGER = {
+  trip: 'id, exchange_rate',
+  members: 'user_id',
+  expenses: 'id, title, amount, currency, paid_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)',
 }
 
-/** Trip creator or a manager (RPC enforces). `version` and `choices` come unchanged from the preview on screen. */
+/** How often to start over when somebody changes the ledger while it is being read */
+const MAX_READS = 3
+
+/**
+ * Trip creator or a manager (RPC enforces). Changes nothing; `picked` may name only some of the expenses.
+ *
+ * The version is that of the ledger the amounts were worked out from: it was the
+ * same before and after reading it. Otherwise a merge could be confirmed from
+ * amounts that never were.
+ */
+export async function previewMemberMergeAction(
+  tripId: string, offlineId: string, userId: string, picked: MergeChoices,
+): Promise<{ preview: MergeReviewData } | MergeError> {
+  const supabase = await createClient()
+  const ask = async () => {
+    const { data, error } = await supabase.rpc('preview_member_merge', {
+      p_trip_id: tripId, p_offline_id: offlineId, p_user_id: userId, p_choices: picked,
+    })
+    return error || !data ? { refused: reportMergeError('Failed to preview a member merge', error, false) } : { preview: data as MergePreview }
+  }
+  try {
+    let before = await ask()
+    for (let read = 0; read < MAX_READS; read++) {
+      if (before.refused) return before.refused
+      const { preview } = before
+      const ledger = await readLedger<{ exchange_rate: number | null }, { user_id: string }, LedgerRecord>(supabase, tripId, LEDGER)
+      if (!ledger) return mergeError({ message: 'NOT_MEMBER' }, false)
+      const after = await ask()
+      if (after.preview?.version === preview.version) {
+        const exchangeRate = ledger.trip.exchange_rate
+        const amounts = mergeAmounts({ records: ledger.expenses, memberIds: ledger.members.map(m => m.user_id), exchangeRate, offlineId, userId, preview })
+        return { preview: { ...preview, amounts, exchangeRate } }
+      }
+      before = after
+    }
+    return mergeError({ message: 'TRY_AGAIN' }, false)
+  } catch (error) {
+    console.error('Failed to work out the amounts after a member merge', { tripId, error })
+    return mergeError(null, false)
+  }
+}
+
+/**
+ * Trip creator or a manager (RPC enforces). `version`, `choices` and `exchangeRate`
+ * come unchanged from the preview on screen. The version does not cover the rate,
+ * which moves the amounts as well, so that is compared here (null = none is a
+ * value like any other). A page from before it was sent leaves it out: that one
+ * showed amounts no rate has a part in.
+ */
 export async function mergeOfflineMemberAction(
-  tripId: string, offlineId: string, userId: string, version: string, choices: MergeChoices,
+  tripId: string, offlineId: string, userId: string, version: string, choices: MergeChoices, exchangeRate?: number | null,
 ): Promise<{ offlineName: string } | MergeError> {
   const supabase = await createClient()
+  if (exchangeRate !== undefined) {
+    const { data: trip, error } = await supabase.from('trips').select('exchange_rate').eq('id', tripId).maybeSingle()
+    // An earlier try may have got through, so this does not say that nothing happened
+    if (error) return reportMergeError('Failed to read the rate before a member merge', error, true)
+    // Without a row the caller is not in the trip, which the function below says better
+    if (trip && trip.exchange_rate !== exchangeRate) return mergeError({ message: 'PREVIEW_OUTDATED' }, false)
+  }
   const { data, error } = await supabase.rpc('merge_offline_member', {
     p_trip_id: tripId, p_offline_id: offlineId, p_user_id: userId, p_version: version, p_choices: choices,
   })
