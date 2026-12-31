@@ -38,7 +38,7 @@ A refused write answers 200 like the website's own refusals: `lib/write.ts` take
 | Many people at once | Each stays who they are | `many at once` in `tests/browser/app-login.mjs` |
 | Same expense sent again, also at the same time | One expense, one notice (0033) | `the same expense sent again` |
 | Token expires between Auth and the database | A write says `login`; reading says try again, then 401 | `write-route.test.ts` (PGRST303) |
-| The database cuts a long list short (`max_rows`) | No ledger instead of a wrong sum | `cut short by the database` |
+| The database cuts a long list short (`max_rows`) | A ledger is read again in pages (SHARE-LIMIT-1); still not whole: no ledger instead of a wrong sum | `tests/app/big-ledgers.test.tsx`, `cut short by the database` |
 | Removed from the ledger while it is read | One query: all of it or 404 | `is not there for somebody who is not in it` |
 | An amount that cannot be read | `settlement: null`, never settled | `an amount that cannot be read` |
 | No exchange rate | `rateMissing: true` | `foreign amounts without a rate` |

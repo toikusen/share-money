@@ -12,7 +12,7 @@ vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: 'me' }),
   createClient: async () => ({
     from: () => {
-      const query = { select: () => query, eq: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve({ data: db.rows, error: null }).then(ok) }
+      const query = { select: () => query, eq: () => query, order: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve({ data: db.rows, count: db.rows.length, error: null }).then(ok) }
       return query
     },
   }),

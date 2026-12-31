@@ -3,13 +3,14 @@ import { notFound } from 'next/navigation'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { loadTripPhotos } from '@/lib/avatars'
+import { readLedger } from '@/lib/ledger'
 import { SettlementLineText } from '@/components/balance/SettlementLineText'
 import { RateWarning } from '@/components/balance/RateWarning'
 import { TripDates } from '@/components/trips/TripDates'
 import { TripMembers } from '@/components/trips/TripMembers'
 import { fetchForeignRates } from '@/lib/actions/trips'
 import type { Versions } from '@/lib/utils/setting'
-import type { ForeignCurrency } from '@/types/database'
+import type { ForeignCurrency, Trip } from '@/types/database'
 import { TripSettings } from '@/components/trips/TripSettings'
 import { getRequestSiteUrl } from '@/lib/site-url'
 import { CURRENCIES, isRate } from '@/lib/utils/currency'
@@ -22,60 +23,34 @@ import Link from 'next/link'
 type Membership = { is_manager?: boolean; setting_versions?: Versions; profiles: MemberProfile | null }
 type MemberProfile = { id: string; display_name: string; created_at: string; offline_trip_id: string | null; deleted_at: string | null; setting_versions?: Versions }
 
+// '*': a database without is_manager (0032) then simply has no managers,
+// and without setting_versions (0036) nothing that can be saved.
+const COLUMNS = {
+  trip: '*',
+  members: '*, profiles(*)',
+  expenses: '*, expense_splits(*), payer:profiles!paid_by(id, display_name, created_at)',
+}
+
 export default async function TripPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const supabase = await createClient()
 
   // All reads are independent (RLS authorizes each) — run them in one round trip's time
-  const [
-    user,
-    siteUrl,
-    { data: trip, error: tripError },
-    { data: memberships, error: membershipsError },
-    { data: expenses, error: expensesError },
-    photos,
-  ] = await Promise.all([
+  const [user, siteUrl, ledger, photos] = await Promise.all([
     getAuthUser(),
     getRequestSiteUrl(),
-    supabase.from('trips').select('*').eq('id', id).single(),
-    supabase
-      .from('trip_members')
-      .select('*, profiles(*)')
-      .eq('trip_id', id)
-      // '*': a database without is_manager (0032) then simply has no managers,
-      // and without setting_versions (0036) nothing that can be saved.
-      // Fixed order: the first one pays the odd cents of a new equal split.
-      .order('joined_at')
-      .order('user_id'),
-    supabase
-      .from('expenses')
-      .select('*, expense_splits(*), payer:profiles!paid_by(id, display_name, created_at)')
-      .eq('trip_id', id)
-      .order('paid_at', { ascending: false })
-      .order('created_at', { ascending: false }),
+    readLedger<Trip, Membership, ExpenseDisplayRow>(supabase, id, COLUMNS).catch(error => {
+      console.error('Failed to load the ledger', { tripId: id, error })
+      throw new Error('無法載入帳本')
+    }),
     loadTripPhotos(supabase, id),
   ])
+  if (!ledger) notFound()
+  const { trip, members: memberships, expenses: expenseRows } = ledger
 
-  if (tripError && tripError.code !== 'PGRST116') {
-    console.error('Failed to load trip', { tripId: id, error: tripError })
-    throw new Error('無法載入帳本')
-  }
-  if (!trip) notFound()
-
-  if (membershipsError) {
-    console.error('Failed to load trip members', { tripId: id, error: membershipsError })
-    throw new Error('無法載入帳本成員')
-  }
-
-  const members = ((memberships ?? []) as unknown as Membership[]).flatMap(m =>
+  const members = memberships.flatMap(m =>
     m.profiles ? [{ ...m.profiles, is_manager: m.is_manager === true && !m.profiles.deleted_at, manager_versions: m.setting_versions }] : [])
 
-  if (expensesError) {
-    console.error('Failed to load trip expenses', { tripId: id, error: expensesError })
-    throw new Error('無法載入費用明細')
-  }
-
-  const expenseRows = (expenses ?? []) as unknown as ExpenseDisplayRow[]
   // 匯率表只在幣別還能動時要:純 TWD 帳本(隨時可開外幣),或外幣帳本還沒有費用。
   // fetchForeignRates 有一小時快取,純 TWD 帳本多帶這一次幾乎零成本。
   const currencyEditable = trip.foreign_currency == null || expenseRows.length === 0
@@ -95,7 +70,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   let settlement: { line: SettlementLine } | null = null
   try {
     const { mine } = buildSettlementView({
-      records: (expenses ?? []) as unknown as LedgerRecord[],
+      records: expenseRows as unknown as LedgerRecord[],
       memberIds: members.map(m => m.id),
       meId: user!.id,
       foreignCurrency: trip.foreign_currency,

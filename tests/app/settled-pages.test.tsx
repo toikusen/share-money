@@ -16,16 +16,12 @@ vi.mock('@/components/expenses/ExpenseList', () => ({ ExpenseList: () => null })
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: db.me }),
   createClient: async () => ({
-    from(table: string) {
-      // Newest first only where the page asks for it, as in the real queries
-      const result = { data: db.tables[table], error: null }
-      const query = { select: () => query, eq: () => query, order: () => { if (table === 'expenses') result.data = [...db.tables.expenses as unknown[]].reverse(); return query }, single: () => query, then: (ok: (r: unknown) => unknown) => Promise.resolve(result).then(ok) }
-      return query
-    },
+    from: () => ledgerQuery({ trip: db.tables.trips, members: db.tables.trip_members as unknown[], expenses: db.tables.expenses as unknown[] }),
     rpc: async () => ({ data: [], error: null }),
   }),
 }))
 
+import { ledgerQuery } from '../fake-ledger.mjs'
 import BalancePage from '@/app/(app)/trips/[id]/balance/page'
 import TripPage from '@/app/(app)/trips/[id]/page'
 

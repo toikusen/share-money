@@ -21,6 +21,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { chromium, webkit } from 'playwright-core'
+import { countOf, restAnswer } from '../fake-ledger.mjs'
 import { endWithMe } from './leave-nothing.mjs'
 
 const ONLY = process.argv.slice(2)
@@ -63,15 +64,15 @@ function answer(world, table, single) {
 
 const api = http.createServer(async (req, res) => {
   for await (const chunk of req) void chunk
-  const { pathname } = new URL(req.url, 'http://api')
+  const url = new URL(req.url, 'http://api'), { pathname } = url
   const world = worlds.get(emailIn(req.headers.authorization))
   // Nobody signed in, a preflight or the Realtime socket: refused.
   if (!world) { res.writeHead(401).end(); return }
   const result = pathname === '/auth/v1/user'
     ? { id: 'me', aud: 'authenticated', role: 'authenticated', email: world.email }
-    : answer(world, pathname.replace('/rest/v1/', ''), (req.headers.accept ?? '').includes('vnd.pgrst.object'))
+    : restAnswer(url, table => answer(world, table, (req.headers.accept ?? '').includes('vnd.pgrst.object')))
   const failure = result?.failure
-  res.writeHead(failure ? 400 : 200, { 'content-type': 'application/json' })
+  res.writeHead(failure ? 400 : 200, { 'content-type': 'application/json', ...countOf(result) })
   res.end(JSON.stringify(failure ? { code: 'P0001', message: failure } : result))
 })
 

@@ -22,19 +22,12 @@ vi.mock('@/lib/avatars', () => ({ loadTripPhotos: async () => ({}) }))
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: db.me }),
   createClient: async () => ({
-    from(table: string) {
-      const data = table === 'expenses' ? db.expenses : table === 'trip_members' ? db.members : db.trip
-      const query = {
-        select: () => query, eq: () => query, order: () => query, single: () => query,
-        maybeSingle: async () => ({ data: { ...db.trip, members: db.members, member_count: [{ count: db.members.length }], expenses: db.expenses, expense_count: [{ count: db.expenses.length }] }, error: null }),
-        then: (ok: (r: unknown) => unknown) => Promise.resolve({ data, error: null }).then(ok),
-      }
-      return query
-    },
+    from: () => ledgerQuery({ trip: db.trip, members: db.members, expenses: db.expenses }),
     rpc: async () => ({ data: [], error: null }),
   }),
 }))
 
+import { ledgerQuery } from '../fake-ledger.mjs'
 import BalancePage from '@/app/(app)/trips/[id]/balance/page'
 import TripPage from '@/app/(app)/trips/[id]/page'
 import { loadAppLedger } from '@/lib/app-ledger'

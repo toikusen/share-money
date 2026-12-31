@@ -8,6 +8,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/push', () => ({ sendPushToUsers: sendPush, sendNotices: notices }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 
+import { ledgerRow } from '../fake-ledger.mjs'
 import * as write from '@/app/api/write/route'
 import * as photo from '@/app/avatars/[userId]/[version]/route'
 import * as trips from '@/app/api/app/trips/route'
@@ -55,7 +56,7 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   selects.push(searchParams.get('select') ?? '')
   // Row security: only 乙 is in the ledger
   const rows = who !== 'user-b' ? [] : tables.trips.map(trip => searchParams.has('id')
-    ? { ...trip as object, members: tables.members, member_count: [{ count: total.members ?? tables.members.length }], expenses: tables.expenses, expense_count: [{ count: total.expenses ?? tables.expenses.length }] }
+    ? { ...ledgerRow(searchParams, { trip, members: tables.members, expenses: tables.expenses }), ...Object.fromEntries(Object.entries(total).map(([list, count]) => [`${list}_count`, [{ count }]])) }
     : { ...trip as object, mine: [{ user_id: who }], members: [{ count: tables.members.length }] })
   return json(rows, 200, { 'content-range': `${rows.length ? `0-${rows.length - 1}` : '*'}/${total.trips ?? rows.length}` })
 }

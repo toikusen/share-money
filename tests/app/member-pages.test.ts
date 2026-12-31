@@ -5,16 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const rpc = vi.fn()
 const orders: string[] = []
 
-/** Chainable query; the trip_members one records its order and fails, which stops the page right there. */
-function query(table: string) {
-  const result = table === 'trip_members' ? { data: null, error: { message: 'stop' } } : { data: {}, error: null }
-  const chain = {
-    select: () => chain, eq: () => chain, single: () => chain,
-    order: (column: string) => { if (table === 'trip_members') orders.push(column); return chain },
-    then: (resolve: (value: unknown) => void) => resolve(result),
-  }
-  return chain
-}
+/** Records the order of the members and fails, which stops the page right there. */
+const query = () => ledgerQuery({}, (asked: URLSearchParams) => {
+  orders.push(...asked.get('members_0.order')!.split(','))
+  return { data: null, error: { message: 'stop' } }
+})
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/actions/members', () => ({ claimOfflineMemberAction: vi.fn() }))
@@ -24,6 +19,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: 'me' } } }) }, rpc, from: query }),
 }))
 
+import { ledgerQuery } from '../fake-ledger.mjs'
 import ClaimPage from '@/app/(auth)/claim/[token]/page'
 import TripPage from '@/app/(app)/trips/[id]/page'
 
@@ -52,7 +48,7 @@ describe('/claim/[token]', () => {
 
 describe('/trips/[id]', () => {
   it('reads the members in a fixed order: the first one pays the odd cents', async () => {
-    await expect(TripPage({ params: Promise.resolve({ id: 't' }) })).rejects.toThrow('無法載入帳本成員')
-    expect(orders).toEqual(['joined_at', 'user_id'])
+    await expect(TripPage({ params: Promise.resolve({ id: 't' }) })).rejects.toThrow('無法載入帳本')
+    expect(orders).toEqual(['joined_at.asc', 'user_id.asc'])
   })
 })

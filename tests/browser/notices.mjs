@@ -14,6 +14,7 @@ import { createDecipheriv, createECDH, generateKeyPairSync, hkdfSync, randomByte
 import { once } from 'node:events'
 import http from 'node:http'
 import { chromium } from 'playwright-core'
+import { countOf, restAnswer } from '../fake-ledger.mjs'
 import { endWithMe } from './leave-nothing.mjs'
 
 const APP_PORT = Number(process.env.APP_PORT ?? 3277)
@@ -109,11 +110,11 @@ function answer(table, query, body, single) {
 const api = http.createServer(async (req, res) => {
   let raw = ''
   for await (const chunk of req) raw += chunk
-  const { pathname, searchParams } = new URL(req.url, 'http://api')
+  const url = new URL(req.url, 'http://api'), { pathname, searchParams } = url
   if (!pathname.startsWith('/rest/') && !pathname.startsWith('/auth/')) { res.writeHead(404).end(); return }
   const result = pathname.startsWith('/auth/') ? { id: 'me', aud: 'authenticated', role: 'authenticated', email: 'me@example.com' }
-    : answer(pathname.replace('/rest/v1/', ''), searchParams, raw ? JSON.parse(raw) : {}, (req.headers.accept ?? '').includes('pgrst.object'))
-  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result ?? null))
+    : restAnswer(url, table => answer(table, searchParams, raw ? JSON.parse(raw) : {}, (req.headers.accept ?? '').includes('pgrst.object')))
+  res.writeHead(200, { 'content-type': 'application/json', ...countOf(result) }).end(JSON.stringify(result ?? null))
 })
 function sessionCookie() {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')

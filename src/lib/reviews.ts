@@ -15,6 +15,7 @@ export type PendingSettlement = {
 }
 
 type Row = {
+  expense_id: string
   settlement: {
     id: string
     amount: number
@@ -37,25 +38,36 @@ export async function getPendingSettlements(): Promise<PendingSettlement[]> {
   const user = await getAuthUser()
   if (!user) return []
 
-  const { data, error } = await supabase
-    .from('expense_splits')
-    .select(`
-      settlement:expenses!inner(
-        id, amount, currency, paid_at, trip_id, paid_by,
-        trip:trips!inner(name),
-        payer:profiles!paid_by(display_name)
-      )
-    `)
-    .eq('user_id', user.id)
-    .eq('approval_status', 'pending')
-    .eq('settlement.kind', 'settlement')
-
-  if (error) {
-    console.error('Failed to load pending settlements', error)
-    throw new Error('無法載入待確認的還款')
+  // The database cuts a long list short without an error (max_rows), so each
+  // answer comes with how many there were to give. Going on after the last id,
+  // not after so many rows: what is confirmed meanwhile moves none out of sight.
+  const rows: Row[] = []
+  for (;;) {
+    const query = supabase
+      .from('expense_splits')
+      .select(`
+        expense_id,
+        settlement:expenses!inner(
+          id, amount, currency, paid_at, trip_id, paid_by,
+          trip:trips!inner(name),
+          payer:profiles!paid_by(display_name)
+        )
+      `, { count: 'exact' })
+      .eq('user_id', user.id)
+      .eq('approval_status', 'pending')
+      .eq('settlement.kind', 'settlement')
+      .order('expense_id')
+    const last = rows.at(-1)
+    const { data, error, count } = await (last ? query.gt('expense_id', last.expense_id) : query)
+    if (error || count === null || (data.length === 0 && count > 0)) {
+      console.error('Failed to load pending settlements', error ?? { got: data?.length, of: count })
+      throw new Error('無法載入待確認的還款')
+    }
+    rows.push(...data as unknown as Row[])
+    if (data.length === count) break
   }
 
-  return ((data ?? []) as unknown as Row[])
+  return rows
     .flatMap(({ settlement: s }) => s ? [{
       id: s.id,
       tripId: s.trip_id,
