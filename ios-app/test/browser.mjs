@@ -494,6 +494,7 @@ const TESTS = {
       await phone.page.getByRole('link', { name: '操作紀錄' }).click()
       await phone.page.getByRole('listitem').filter({ hasText: '拉麵午餐' }).waitFor()
       check(phone.bar.title === '操作紀錄' && phone.bar.swipe, JSON.stringify(phone.bar))
+      await phone.page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished)))
       await phone.shot('activity')
       await phone.page.evaluate(() => { window.location.hash = '/review' })
       await until('the repayments', () => phone.bar.title === '待確認還款')
