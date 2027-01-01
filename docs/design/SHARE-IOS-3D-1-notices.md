@@ -7,7 +7,7 @@ Part of a stack of four: 1 notices, 2 invite links that open the app, 3 reading 
 | Case | Now |
 |---|---|
 | A notice is tapped and it takes long until the phone is certain to be this login's | Dropped after 15 seconds. The times are compared when the answer is there: a timer stands still while the app is in the background. A clock that was set back counts as too late. |
-| Signing out while the token is being renewed | The list of sign-outs never uses the same refresh token next to that renewal. The new token replaces the one on the list, and the server is told with it. It never becomes the login again. Somebody else who signs in meanwhile waits for that renewal, 10 seconds at most. |
+| Signing out while the token is being renewed | The list of sign-outs never uses the same refresh token next to that renewal. The new token replaces the one on the list, and the server is told with it. It never becomes the login again. Somebody else who signs in meanwhile waits for that renewal, 10 seconds at most. All in all they wait about 20 seconds at most: 10 for the renewal, then 5 for taking the phone off and 5 for ending the login. |
 | The server refuses an old token of somebody who left | They come off the list only when no newer token of the same login is on it or on its way. Otherwise that login would stay open on the server. |
 | Notices are allowed in the settings of the iPhone | Read again whenever the app comes back. The phone is registered when its notices are off and the login is still the same. The words in the settings follow. |
 | Notices are refused | A button opens the settings of the iPhone, at the page for the notices of this app. |
@@ -15,7 +15,7 @@ Part of a stack of four: 1 notices, 2 invite links that open the app, 3 reading 
 
 ## "Something is being filled in"
 
-`filling.ts`: a window is open, a field has the focus, a write still waits for its answer (deleting the account, joining a ledger), or something was typed, chosen or pressed in a form that is still on the page. The last one covers what is filled in on the page itself: a new ledger, the settings of a ledger, the display name, a pasted invite. After saving the display name the form stays on the page, so a notice is still offered instead of opened; that costs one tap and loses nothing.
+`filling.ts`: a window is open, a field has the focus, a write still waits for its answer (deleting the account, joining a ledger), or something was typed, chosen or pressed in a form that is still on the page. The last one covers what is filled in on the page itself: a new ledger, the settings of a ledger, the display name, a pasted invite. After saving the display name the form stays on the page, so a notice is still offered instead of opened; that costs one tap and loses nothing. What the app sends by itself (the token of the phone, what Apple gave at the sign-in) counts as a write too, so a notice tapped in that second or two is offered first.
 
 `visits.ts` decides between opening and offering, for everything that comes from outside. PR 2 hands it the invite links. Already on that page: only its data is loaded again.
 

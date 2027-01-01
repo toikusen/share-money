@@ -19,6 +19,8 @@ const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PAGE = 'http://localhost:3399'
 const { ONLY, SHOTS } = process.env
 const UNSURE = /不確定有沒有記到/
+/** Text at twice its size */
+const TEXT_200 = 'html{font-size:200%} .text-xs{font-size:24px!important} .text-\\[15px\\]{font-size:30px!important}'
 const check = (condition, message) => { if (!condition) throw new Error(message) }
 const rows = title => sql(`SELECT count(*) FROM expenses WHERE title = :'title';`, { title }).then(Number)
 async function until(what, test, ms = 8_000) {
@@ -503,6 +505,26 @@ const TESTS = {
       await phone.shot('offer-on-page')
       await accept()
 
+      // The shortest window, on the smallest screen and with large text: the button that sends can still be reached
+      await page.setViewportSize({ width: 320, height: 600 })
+      const large = await page.addStyleTag({ content: TEXT_200 })
+      await go(`/trips/${other}/balance`)
+      await page.getByRole('button', { name: '記錄我已付款' }).click()
+      const repayment = page.getByRole('dialog')
+      await tap()
+      await repayment.getByText('有一則通知').waitFor()
+      await repayment.evaluate(form => { form.scrollTop = form.scrollHeight })
+      await phone.shot('offer-in-repayment')
+      const pay = repayment.getByRole('button', { name: '記錄我已付款' })
+      const [payBox, offerBox] = await Promise.all([pay, repayment.getByRole('alert').filter({ has: offer })].map(part => part.boundingBox()))
+      check(payBox.y >= 0 && payBox.y + payBox.height <= offerBox.y && offerBox.y + offerBox.height <= 600, `the offer covers the button of the repayment: ${JSON.stringify([payBox, offerBox])}`)
+      check(await pay.evaluate(button => { const { x, y, width, height } = button.getBoundingClientRect(); return button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) }), 'something lies over the button of the repayment')
+      await page.getByRole('button', { name: '不打開' }).click()
+      await phone.swift('left', {})
+      await repayment.waitFor({ state: 'detached' })
+      await large.evaluate(style => style.remove())
+      await page.setViewportSize({ width: 390, height: 746 })
+
       // A window of the browser itself
       await go(`/trips/${mine}/members`)
       await page.getByRole('button', { name: '設定管理者' }).click()
@@ -585,7 +607,7 @@ const TESTS = {
       await page.setViewportSize({ width, height: 600 })
       await signIn(phone, PEOPLE.mei)
       await page.getByText('墾丁').waitFor()
-      if (text === 2) await page.addStyleTag({ content: 'html{font-size:200%} .text-xs{font-size:24px!important} .text-\\[15px\\]{font-size:30px!important}' })
+      if (text === 2) await page.addStyleTag({ content: TEXT_200 })
       await phone.shot(`years-${size}`)
       const headings = await page.getByRole('heading', { level: 2 }).allInnerTexts()
       check(headings.at(-1) === '沒有日期' && ['2031 年', '2030 年'].every(h => headings.includes(h)), headings.join())
