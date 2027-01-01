@@ -196,7 +196,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     <div className={share ? '' : 'relative flex flex-wrap items-center justify-between gap-x-2 border-b border-edge py-1'}>
       {share && (
         <div className="flex flex-col gap-4">
-          <div className="rounded-2xl bg-white p-2 shadow-card">{list}</div>
+          <div className="@container rounded-2xl bg-white p-2 shadow-card">{list}</div>
           <div className="flex flex-col gap-1 rounded-2xl bg-white p-2 shadow-card">
             <ActionRow name="傳送邀請連結" about="對方用自己的帳號加入" onPress={() => void share(inviteUrl).then(opened => setInviteStuck(!opened))} />
             {inviteStuck && (

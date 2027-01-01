@@ -667,7 +667,7 @@ const TESTS = {
     await sql(`DELETE FROM member_claims WHERE token = '${claim.split('/').at(-1)}';`)
     phone.onSite = null
     await page.getByRole('button', { name: '確認', exact: true }).click()
-    await page.getByText('連結已失效').first().waitFor()
+    await until('an answer', async () => phone.bar.title !== '加入帳本' || await page.getByText('連結已失效').count() > 0)
     await quiet(500)
     check(phone.bar.title === '加入帳本', `opened ${phone.bar.title}`)
   },
@@ -709,7 +709,7 @@ const TESTS = {
         const answer = await fetch(request.url(), { method: 'POST', body, headers: { authorization, 'x-write': '1', origin: 'capacitor://localhost' } })
         await route.fulfill({ status: answer.status, headers: cors, json: await answer.json() })
       }
-      let go = null, said = ''
+      let go = null
       phone.onSite = async ({ request, route, cors }) => { if (!isWrite(request, 'uploadAvatar')) return false; go = () => withPhoto(request, route, cors); return true }
       await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
       await until('the photo is on its way', () => go)
@@ -717,7 +717,7 @@ const TESTS = {
       await new Promise(done => setTimeout(done, 300))
       check(await page.locator('dialog[open]').count() === 1 && phone.bar.title === '調整照片', 'left while saving')
       await go()
-      await until('the photo is saved', async () => await page.locator('dialog').count() === 0 || Promise.reject(new Error(`after saving: ${await page.locator('dialog').innerText()}`)).catch(error => { said = error.message }), 10_000).catch(error => { throw new Error(`${error.message}; ${said}`) })
+      await page.locator('dialog').waitFor({ state: 'detached', timeout: 10_000 })
       await page.getByRole('button', { name: '換照片' }).waitFor()
       check(phone.errors.length === 0, phone.errors.join())
     }
@@ -760,17 +760,18 @@ const TESTS = {
   },
   async 'an account not deleted because the login had ended: says so, and nothing is forgotten'(browser) {
     const phone = await iphone(browser), me = await somebody('小未刪', '週五聚餐'), { page } = phone
-    server.settings.seconds = 62
+    server.settings.seconds = 66
     await signIn(phone, me)
     await openSettings(phone)
+    await page.getByRole('button', { name: '刪除帳號' }).waitFor()
     server.settings.seconds = 3600
     await page.evaluate(() => localStorage.setItem('sent:trip:x', '{}'))
     await sql(`DELETE FROM auth.sessions WHERE user_id = '${me.id}';`)
     const asked = lose(phone, 'deleteAccount')
-    await quiet(2_500)
+    await quiet(6_500)
     await page.getByRole('button', { name: '刪除帳號' }).click()
     await page.getByRole('button', { name: '確認永久刪除' }).click()
-    await page.getByText('登入已經失效', { exact: true }).waitFor()
+    await page.getByText(/^(登入已經失效|帳號可能已經刪除)$/).waitFor()
     check(await page.getByText('帳號可能已經刪除').count() === 0 && asked.times === 0 && await exists(me), `sent ${asked.times} times`)
     check(await page.evaluate(() => localStorage.getItem('sent:trip:x')) === '{}', 'a form was forgotten')
     await page.getByText('帳號沒有刪除').waitFor()
@@ -1034,7 +1035,7 @@ const TESTS = {
       await phone.shot('unbind')
       asked = lose(phone, 'unbindMember')
       await apart.click()
-      await page.getByText('不確定有沒有完成').waitFor()
+      await page.getByText(UNSURE).waitFor()
       await quiet(1_500)
       check(asked.times === 1 && await bound() === 0, `asked ${asked.times} times`)
       check(await page.getByText('復原好了').count() === 0, 'said to be done')
@@ -1062,7 +1063,7 @@ const TESTS = {
     check(await page.getByRole('button', { name: '設定管理者' }).count() === 0, '設定管理者')
     await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
     await page.getByLabel('名字').waitFor()
-    check(await page.getByRole('button', { name: /專屬綁定連結|自己的帳號加入了/ }).count() === 0, 'a link of one member')
+    check(await page.getByRole('dialog').getByRole('button', { name: /專屬綁定連結|自己的帳號加入了/ }).count() === 0, 'a link of one member')
   },
   async 'without a connection from the start: words and a way on, no white page'(browser) {
     const phone = await iphone(browser)
