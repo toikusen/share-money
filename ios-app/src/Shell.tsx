@@ -27,6 +27,9 @@ function watchWindows(changed: () => void) {
   return () => observer.disconnect()
 }
 
+/** The window that covers the page now: what has to be seen and pressed belongs inside it. */
+export const useWindowOnTop = () => useSyncExternalStore(watchWindows, windowOnTop)
+
 /**
  * The native bar at the top. The website's windows are pages here: their title
  * goes into the bar, and its left button presses their own 取消, or Escape.

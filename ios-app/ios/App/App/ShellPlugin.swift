@@ -11,7 +11,7 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     let identifier = "ShellPlugin"
     let jsName = "Shell"
     let pluginMethods: [CAPPluginMethod] = [
-        "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices",
+        "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices", "openSettings",
         "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
@@ -143,6 +143,14 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     @objc func askForNotices(_ call: CAPPluginCall) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
             call.resolve(["state": granted ? "granted" : "denied"])
+        }
+    }
+
+    /// The page with the notices of this app. Somebody who refused once is never asked again by iOS.
+    @objc func openSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return call.reject("cannot open") }
+            UIApplication.shared.open(url) { $0 ? call.resolve() : call.reject("cannot open") }
         }
     }
 

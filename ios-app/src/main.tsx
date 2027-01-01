@@ -1,13 +1,15 @@
 import { Component, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { StaleText, useDataState, useSavedUnseen } from '@/components/pwa/StaleNote'
+import { noticeWords, StaleText, useDataState, useSavedUnseen } from '@/components/pwa/StaleNote'
 import { RefreshOnFocus } from '@/components/realtime/RefreshOnFocus'
 import { linkAsked } from '@/lib/link-asked'
 import { pageRefresh } from '@/lib/utils/refresh'
 import { Activity } from './Activity'
 import { Balance } from './Balance'
-import { device, session } from './boot'
+import { device, permission, session } from './boot'
 import { deletion, forgetWhatWasTyped } from './deletion'
+import { isFilling, watchFilling } from './filling'
 import { Claim, ClaimAgain, Join, LinkGone, wasClaimed } from './Join'
 import { Ledger } from './Ledger'
 import { native } from './native'
@@ -16,14 +18,15 @@ import { NewTrip } from './NewTrip'
 import { Review } from './Review'
 import { isInApp } from './routes'
 import { Settings } from './Settings'
-import { OPEN_WINDOW, Shell } from './Shell'
+import { OPEN_WINDOW, Shell, useWindowOnTop } from './Shell'
 import { SignIn } from './SignIn'
 import { checkApple, finishApple } from './sign-in'
 import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
-import { leave, usePathname, useRouter } from './stand-ins/next-navigation'
+import { currentPath, leave, usePathname, useRouter } from './stand-ins/next-navigation'
 import { createTaps } from './taps'
 import { Trips } from './Trips'
 import { TripSettingsPage } from './TripSettingsPage'
+import { createVisits } from './visits'
 import './app.css'
 
 const big = 'mx-auto mt-4 flex min-h-12 items-center rounded-xl bg-accent px-6 text-base font-semibold text-white disabled:opacity-50'
@@ -37,20 +40,38 @@ function Message({ children, action, label = '再試一次' }: { children: React
   )
 }
 
-/** 「已經記到了，但畫面還沒更新」 on the page; forms have their own (StaleNoteInForm). */
+const atBottom = 'fixed inset-x-0 bottom-0 z-40 flex flex-col gap-2 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]'
+const noticeBox = 'mx-auto flex w-full max-w-lg flex-wrap items-center justify-end gap-1 rounded-2xl border border-edge bg-white py-2 pl-4 pr-1.5'
+const noticeButton = 'min-h-11 min-w-11 shrink-0 rounded-lg px-3 text-sm font-semibold text-accent-deep'
+
+/** A page that came while something was being filled in (visits.ts) */
+const OfferBox = ({ text }: { text: string }) => (
+  <div className={noticeBox}>
+    <p className={`${noticeWords} text-sm font-medium text-ink`}>{text}</p>
+    <button type="button" onClick={visits.accept} className={noticeButton}>打開</button>
+    <button type="button" onClick={visits.dismiss} aria-label="不打開" className={noticeButton}><span aria-hidden="true">✕</span></button>
+  </div>
+)
+
+/** 「已經記到了，但畫面還沒更新」 on the page; forms have their own (StaleNoteInForm). And what is offered to be opened. */
 function Notice() {
   const data = useDataState()
   useSavedUnseen()
+  const offer = useSyncExternalStore(visits.subscribe, visits.getState), onTop = useWindowOnTop()
+  const offered = offer && !onTop, stale = data !== 'fresh'
   return (
-    <div data-app-update={data !== 'fresh' || undefined} role="status">
-      {data !== 'fresh' && (
-        <div className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-          <div className="mx-auto flex max-w-lg flex-wrap items-center justify-end gap-1 rounded-2xl border border-edge bg-white py-2 pl-4 pr-1.5">
-            <StaleText />
+    <>
+      <div data-app-update={stale || offered ? true : undefined} role="status">
+        {(stale || offered) && (
+          <div className={atBottom}>
+            {offered && <OfferBox text={offer.text} />}
+            {stale && <div className={noticeBox}><StaleText /></div>}
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+      {/* Nothing outside of a window can be pressed or is read out while it is open. */}
+      {offer && onTop && createPortal(<aside role="alert" className={atBottom}><OfferBox text={offer.text} /></aside>, onTop)}
+    </>
   )
 }
 
@@ -136,22 +157,30 @@ function followLogin() {
     void finishApple()
     void checkApple()
     if (before.phase === 'expired' && before.user === now.user) void pageRefresh.request(showLatest)
-    void native.noticePermission().then(({ state }) => {
+    void permission.check().then(state => {
       if (session.id() !== id) return
       if (state === 'granted') void device.start(id)
       else taps.drop()
-    }, () => taps.drop())
+    })
   })
 }
 
+const refresh = () => void pageRefresh.request(showLatest)
+const visits = createVisits({
+  session,
+  busy: isFilling,
+  here: currentPath,
+  open(path) {
+    if (isInApp(path)) window.location.hash = path
+    else window.open(__SITE__ + path, '_blank')
+  },
+  refresh,
+})
 const taps = createTaps({
   session,
   device,
-  open(url) {
-    if (isInApp(url) && url !== '/trips') window.location.hash = url
-    else if (url.startsWith('/') && url !== '/trips') window.open(__SITE__ + url, '_blank')
-  },
-  refresh: () => void pageRefresh.request(showLatest),
+  open(url) { if (url.startsWith('/') && url !== '/trips') visits.arrived(url, '有一則通知') },
+  refresh,
   view: () => `${window.location.hash} ${!!document.querySelector(OPEN_WINDOW)}`,
 })
 
@@ -163,16 +192,17 @@ function keepWhatWasSent() {
 function Root() {
   const [ready, setReady] = useState(false)
   useEffect(() => {
-    const stop = pageRefresh.watch()
-    const again = () => { if (document.visibilityState === 'visible') { device.retry(); void session.finishLeaving(); void finishApple(); void checkApple() } }
+    const stop = pageRefresh.watch(), ignore = watchFilling()
+    const again = () => { if (document.visibilityState === 'visible') { device.retry(); void permission.again(); void session.finishLeaving(); void finishApple(); void checkApple() } }
     document.addEventListener('visibilitychange', again)
     window.addEventListener('online', again)
+    window.addEventListener('hashchange', visits.moved)
     const revoked = native.addListener('appleRevoked', () => void checkApple())
     const notices = native.addListener('notice', taps.arrived)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true)
     void session.start()
-    return () => { stop(); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()); void revoked.then(n => n.remove()) }
+    return () => { stop(); ignore(); window.removeEventListener('hashchange', visits.moved); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()); void revoked.then(n => n.remove()) }
   }, [])
   return ready && <App />
 }

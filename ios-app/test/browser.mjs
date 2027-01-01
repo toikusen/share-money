@@ -32,7 +32,7 @@ if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'tr
 
 /** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
 function bridge() {
-  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share']
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share']
   const then = {}
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
   window.fromSwift = (event, value) => then[event]?.(value)
@@ -60,6 +60,7 @@ async function iphone(browser, { scheme = 'light' } = {}) {
     appleState: () => ({ state: phone.appleSays }),
     noticePermission: () => ({ state: phone.permission }),
     askForNotices: () => ({ state: (phone.permission = 'granted') }),
+    openSettings: () => {},
     registerForNotices: () => { phone.registered = true; return { token } },
     unregisterForNotices: () => { phone.registered = false },
     share: ({ url }) => { if (!phone.mayShare) throw new Error('cannot open'); phone.shared.push(url) },
@@ -439,6 +440,101 @@ const TESTS = {
     await phone.belongs()
     check(await at() === '#/trips', 'opened for somebody else')
     check(phone.errors.length === 0, phone.errors.join())
+  },
+  async 'notices refused, then allowed in the settings of the iPhone: registered on coming back'(browser) {
+    const phone = await iphone(browser), { page } = phone
+    phone.permission = 'denied'
+    await signIn(phone)
+    await openSettings(phone)
+    await page.getByText('通知已關閉').waitFor()
+    await phone.shot('notices-refused')
+    await page.getByRole('button', { name: '打開 iPhone 設定' }).click()
+    await until('the settings of the iPhone', () => phone.calls.includes('openSettings'))
+    check(!phone.registered, 'registered although it is not allowed')
+    phone.permission = 'granted'
+    await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await page.getByText('通知已開啟').waitFor()
+    await phone.belongs()
+    check(phone.registered, 'not registered')
+    phone.permission = 'denied'
+    await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await page.getByText('通知已關閉').waitFor()
+    check(phone.errors.length === 0, phone.errors.join())
+  },
+  async 'a notice never takes away what is being filled in: offered instead, and gone after signing out'(browser) {
+    await managed('改設定的')
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone
+      phone.permission = 'granted'
+      await signIn(phone)
+      await page.getByText('京都五天').waitFor()
+      await phone.belongs()
+      const idOf = name => sql(`SELECT id FROM trips WHERE name = :'name';`, { name })
+      const [target, other, mine] = await Promise.all(['室友日常', '京都五天', '改設定的'].map(idOf))
+      const at = () => page.evaluate(() => window.location.hash), go = path => page.evaluate(p => { window.location.hash = p }, path)
+      const tap = () => phone.swift('notice', { url: `/trips/${target}`, opened: true })
+      const offer = page.getByText('有一則通知'), accept = async () => {
+        await page.locator('div', { has: offer }).last().getByRole('button', { name: '打開', exact: true }).click()
+        await until('the ledger of the notice', async () => await at() === `#/trips/${target}`)
+        await page.getByRole('heading', { name: '費用明細' }).waitFor()
+        check(await offer.count() === 0, 'the offer stays')
+      }
+
+      // In a window: it has to be inside, or it can neither be seen nor pressed
+      await openLedger(phone, '京都五天')
+      await fill(phone, '打到一半')
+      await tap()
+      await page.getByRole('dialog').getByText('有一則通知').waitFor()
+      await phone.shot('offer-in-form')
+      check(await at() === `#/trips/${other}` && await page.getByLabel('費用名稱').inputValue() === '打到一半', 'what was typed is gone')
+      check(phone.bar.title === '記一筆' && phone.bar.left === '取消', JSON.stringify(phone.bar))
+      await page.getByRole('button', { name: '不打開' }).click()
+      await offer.waitFor({ state: 'detached' })
+      await tap()
+      // Closed without opening it: it is still there, now on the page
+      await phone.swift('left', {})
+      await page.getByRole('dialog').waitFor({ state: 'detached' })
+      await offer.waitFor()
+      await phone.shot('offer-on-page')
+      await accept()
+
+      // A window of the browser itself
+      await go(`/trips/${mine}/members`)
+      await page.getByRole('button', { name: '設定管理者' }).click()
+      await tap()
+      await page.locator('dialog[open]').getByText('有一則通知').waitFor()
+      await accept()
+
+      // On the page itself, also without the keyboard
+      for (const [path, label, value] of [['/trips/new', '名稱', '還沒建立'], [`/trips/${mine}/settings`, '名稱', '還沒儲存'], ['/settings', '顯示名稱', '還沒改']]) {
+        await go(path)
+        const field = page.getByRole('textbox', { name: label }).first()
+        await field.fill(value)
+        await field.blur()
+        await tap()
+        await offer.waitFor()
+        check(await at() === `#${path}` && await field.inputValue() === value, `${path}: what was typed is gone`)
+        await accept()
+      }
+
+      // Only looked at: nothing to lose
+      await go('/settings')
+      await page.getByRole('textbox', { name: '顯示名稱' }).waitFor()
+      await tap()
+      await until('opened at once', async () => await at() === `#/trips/${target}`)
+
+      await go('/settings')
+      await page.getByRole('textbox', { name: '顯示名稱' }).fill('甲')
+      await tap()
+      await offer.waitFor()
+      await page.getByRole('button', { name: '登出' }).click()
+      await page.getByLabel('信箱').waitFor()
+      check(await offer.count() === 0, 'offered after signing out')
+      await signIn(phone, PEOPLE.mei)
+      await page.getByText('京都五天').waitFor()
+      check(await offer.count() === 0, 'offered to somebody else')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
   },
   async 'ledgers by year: headings that stay, and the whole dates and name on the page'(browser) {
     const LONG = '和大學同學一起去北海道看雪泡溫泉的跨年自由行'

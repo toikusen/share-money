@@ -22,6 +22,8 @@ export type Native = {
   phone(): Promise<Phone>
   noticePermission(): Promise<{ state: Permission }>
   askForNotices(): Promise<{ state: Permission }>
+  /** The settings of the iPhone, where the notices of this app are. Fails when they do not open. */
+  openSettings(): Promise<void>
   /** Resolves to the token of this phone, as hexadecimal digits */
   registerForNotices(): Promise<{ token: string }>
   unregisterForNotices(): Promise<void>

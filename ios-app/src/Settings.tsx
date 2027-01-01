@@ -5,10 +5,10 @@ import { DisplayNameForm } from '@/components/settings/DisplayNameForm'
 import type { AppSettings } from '@/lib/app-ledger'
 import { waitingText } from '@/lib/utils/reports'
 import { write } from '@/lib/write'
-import { device, session } from './boot'
+import { device, permission, session } from './boot'
 import { deletion, forgetWhatWasTyped } from './deletion'
 import { invite } from './invite'
-import { native, type Permission } from './native'
+import { native } from './native'
 import { isUnnamed } from './people'
 import { appleState, forgetApple } from './sign-in'
 import { SignInMethods } from './SignInMethods'
@@ -17,33 +17,28 @@ import { SiteLinks } from './SiteLinks'
 const buttonClass = 'min-h-12 w-full rounded-xl text-base font-semibold text-accent-deep disabled:opacity-50'
 
 function usePermission() {
-  const notices = useSyncExternalStore(device.subscribe, device.getState)
-  const [permission, setPermission] = useState<Permission | null>(null)
-  useEffect(() => { native.noticePermission().then(({ state }) => setPermission(state), () => {}) }, [notices])
-
-  async function allow() {
-    const { state } = await native.askForNotices()
-    setPermission(state)
-    const login = session.id()
-    if (state === 'granted' && login) void device.start(login)
-  }
-  return { notices, permission, allow }
+  useEffect(() => { void permission.check() }, [])
+  return useSyncExternalStore(permission.subscribe, permission.getState)
 }
+const allow = () => void permission.ask()
 
 /** On the list as long as nobody was asked: in the settings alone hardly anybody would find it. */
 export function AskForNotices() {
-  const { permission, allow } = usePermission()
-  return permission === 'prompt' && <button type="button" onClick={allow} className={`mb-4 bg-white shadow-card ${buttonClass}`}>開啟通知</button>
+  return usePermission() === 'prompt' && <button type="button" onClick={allow} className={`mb-4 bg-white shadow-card ${buttonClass}`}>開啟通知</button>
 }
 
 /** Not in the trial: it is not allowed to get notices, so they could never be switched on. */
 function Notices() {
-  const { notices, permission, allow } = usePermission()
+  const allowed = usePermission()
+  const notices = useSyncExternalStore(device.subscribe, device.getState)
   return (
     <Part title="通知">
-      {permission === 'prompt' && <button type="button" onClick={allow} className={`bg-fill ${buttonClass}`}>開啟通知</button>}
-      {permission === 'denied' && <p className="text-base text-ink-2 text-pretty">通知已關閉，可以到 iPhone 的「設定」打開。</p>}
-      {permission === 'granted' && (
+      {allowed === 'prompt' && <button type="button" onClick={allow} className={`bg-fill ${buttonClass}`}>開啟通知</button>}
+      {allowed === 'denied' && <>
+        <p className="mb-4 text-base text-ink-2 text-pretty">通知已關閉，可以到 iPhone 的「設定」打開。</p>
+        <button type="button" onClick={() => void native.openSettings().catch(() => {})} className={`bg-fill ${buttonClass}`}>打開 iPhone 設定</button>
+      </>}
+      {allowed === 'granted' && (
         <p role="status" className="text-base text-ink-2 text-pretty">
           {notices === 'on' ? '通知已開啟' : notices === 'refused' ? '這支手機的通知沒有設定好，請登出後重新登入。' : '通知還沒有設定好，會自動再試。'}
         </p>

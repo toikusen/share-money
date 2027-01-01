@@ -1,5 +1,6 @@
 import { native } from './native'
 import { createDevice } from './device'
+import { createPermission } from './permission'
 import { createSession } from './session'
 import { write } from '@/lib/write'
 
@@ -34,3 +35,4 @@ export const device = createDevice({
     set: login => { if (login) localStorage.setItem(PHONE_OF, login); else localStorage.removeItem(PHONE_OF) },
   },
 })
+export const permission = createPermission({ native, session, device })
