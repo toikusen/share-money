@@ -39,6 +39,13 @@ describe('making them', () => {
     await expect(makeAccounts({ ...people, fetcher })).rejects.toThrow('Nothing was changed')
     expect(said.every(s => s.method === 'GET')).toBe(true)
   })
+  it('asks nothing at all when both addresses are the same, however they are written', async () => {
+    for (const email of ['a@trial.test', 'A@Trial.test', ' a@trial.test ']) {
+      const { said, fetcher } = supabase([])
+      await expect(makeAccounts({ ...people, friend: { ...people.friend, email }, fetcher })).rejects.toThrow('the same address')
+      expect(said).toEqual([])
+    }
+  })
   it('makes both, and has the other one write titles and notes', async () => {
     const { said, fetcher } = supabase([])
     expect(await makeAccounts({ ...people, fetcher })).toEqual({ remade: [false, false] })

@@ -5,7 +5,7 @@
  *   node test/release.mjs <path to App.app>  # looks through what Xcode built for Release
  */
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,6 +30,8 @@ if (app) {
   const plist = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', path.join(app, 'Info.plist')], { encoding: 'utf8' }))
   report('the page in the app has nothing of the trial', found(path.join(app, 'public'), TRIAL))
   report('its settings neither', [...PLIST.filter(key => key in plist), ...['試用'].filter(word => JSON.stringify(plist).includes(word))])
+  // At the top: the manifests of the packages lie in bundles of their own and do not count
+  report('it has its privacy manifest', ['PrivacyInfo.xcprivacy'].filter(name => !existsSync(path.join(app, name))).map(name => `${name} is missing`))
   const config = readFileSync(path.join(app, 'capacitor.config.json'), 'utf8')
   report('it shows its own page, not a website', JSON.parse(config).server ? [config] : [])
 } else {

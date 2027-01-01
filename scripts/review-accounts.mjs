@@ -1,7 +1,9 @@
 /**
  * Makes the account App Review signs in with, somebody made up who shares a ledger with it, and
- * that ledger. Running it again repairs what is missing and sets the passwords anew: after a review,
- * or when the reviewer deleted the account. How and when: docs/app-store-review.md.
+ * that ledger. Running it again makes an account that was deleted, sets the passwords anew and finishes
+ * a run that stopped halfway. It does not bring back an expense that was deleted, nor undo blocking or
+ * reporting, and says nothing about them: after a review, delete both accounts in the app first, which
+ * makes everything new. How and when: docs/app-store-review.md.
  *
  *   node scripts/review-accounts.mjs --target <address of Supabase> --reviewer <email> --friend <email> [--real-site <its host>]
  *
@@ -53,6 +55,9 @@ export async function makeAccounts({ origin, anon, service, reviewer, friend, fe
     }
   }
 
+  const [a, b] = [reviewer, friend].map(({ email }) => email.trim().toLowerCase())
+  if (a === b) throw new Error('--reviewer and --friend are the same address. Nothing was changed.')
+
   // Both are looked at before either is changed
   const people = [reviewer, friend]
   const known = []
@@ -74,7 +79,7 @@ export async function makeAccounts({ origin, anon, service, reviewer, friend, fe
   const call = (who, name, body) => ask(`/rest/v1/rpc/${name}`, { token: who.token, body })
   const id = what => requestId(me.id, other.id, what)
   const { trip_id: trip, status } = await call(me, 'create_trip_once', { p_request_id: id('ledger'), p_name: LEDGER, p_exchange_rate: null, p_start_date: null, p_end_date: null, p_foreign_currency: null, p_type: 'travel' })
-  if (status === 'gone') throw new Error('The ledger was deleted. Delete the reviewer account in the app, then run this again.')
+  if (status === 'gone') throw new Error('The ledger was deleted. Delete both accounts in the app, then run this again.')
   const [{ invite_token }] = await ask(`/rest/v1/trips?id=eq.${trip}&select=invite_token`, { method: 'GET', token: me.token })
   await call(other, 'join_trip', { p_invite_token: invite_token })
 
