@@ -232,7 +232,10 @@ final class UITests: XCTestCase {
         seen(text("記一筆")).tap()
         let field = seen(web.textFields.firstMatch), place = field.frame.minY
         pull()
-        XCTAssertEqual(field.frame.minY, place, accuracy: 1, "the form moved"); try shot("pulled-under-a-form")
+        // The page gives way a little and springs back; what stays lower for longer was pulled down
+        let still = expectation(for: NSPredicate { _, _ in abs(field.frame.minY - place) < 1 }, evaluatedWith: nil)
+        still.expectationDescription = "the form is where it was"
+        wait(for: [still], timeout: 5); try shot("pulled-under-a-form")
     }
 
     // MARK: - Pictures for the store
