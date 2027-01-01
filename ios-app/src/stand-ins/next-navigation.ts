@@ -1,8 +1,12 @@
 import { useSyncExternalStore } from 'react'
+import { isInApp } from '@app/routes'
 import { showLatest } from './app-update'
 
-/** Where the app is, as the website would write it: /trips or /trips/<id>. */
-export const currentPath = (): string => /^#(\/trips\/[\w-]+)$/.exec(window.location.hash)?.[1] ?? '/trips'
+/** Where the app is, as the website would write it (routes.ts). */
+export const currentPath = (): string => {
+  const path = window.location.hash.slice(1)
+  return isInApp(path) ? path : '/trips'
+}
 
 function subscribe(listener: () => void) {
   window.addEventListener('hashchange', listener)

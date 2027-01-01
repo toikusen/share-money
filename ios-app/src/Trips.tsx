@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import Link from 'next/link'
 import { TripList } from '@/components/trips/TripList'
 import { ForgetLedgerView } from '@/components/expenses/ForgetLedgerView'
 import type { AppTrips } from '@/lib/app-ledger'
@@ -9,6 +10,10 @@ export function Trips({ data }: { data: AppTrips }) {
   return (
     <main className="mx-auto flex min-h-[inherit] max-w-lg flex-col px-[20px] pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <ForgetLedgerView />
+      <Link href="/review" className="mb-4 flex min-h-12 items-center justify-between gap-3 rounded-xl bg-white px-4 py-2 text-base font-semibold text-accent-deep shadow-card">
+        待確認還款
+        {data.pending > 0 && <span className="min-w-6 rounded-full bg-owe/10 px-2 py-0.5 text-center font-mono tabular-nums text-owe">{data.pending}<span className="sr-only"> 筆</span></span>}
+      </Link>
       {data.trips.length === 0
         ? <p className="py-16 text-center text-base text-ink-2 text-pretty">還沒有帳本。請先到網站建立，再回來這裡記帳。</p>
         : <TripList trips={data.trips} />}

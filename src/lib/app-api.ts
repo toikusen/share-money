@@ -8,7 +8,7 @@ const APP_ORIGIN = 'capacitor://localhost'
 
 /**
  * Which writes the app may ask for. A write that is not listed does not compile.
- * `open`: its two screens or its notices need it. `never`: bank accounts stay out of the app
+ * `open`: its screens or its notices need it. `never`: bank accounts stay out of the app
  * (App Store 5.1.1(ix)), and it ends its own login, there is none here to end.
  * `later`: no screen of the app has it yet; refused until one does.
  */
@@ -17,14 +17,14 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never' | 'later'> = {
   updateExpense: 'open',
   deleteExpense: 'open',
   wasRecorded: 'open',
+  createSettlement: 'open',
+  confirmSettlement: 'open',
+  rejectSettlement: 'open',
   saveDevice: 'open',
   forgetDevice: 'open',
   upsertPaymentAccount: 'never',
   deletePaymentAccount: 'never',
   signOut: 'never',
-  createSettlement: 'later',
-  confirmSettlement: 'later',
-  rejectSettlement: 'later',
   addOfflineMember: 'later',
   renameOfflineMember: 'later',
   removeOfflineMember: 'later',
@@ -51,6 +51,8 @@ export const appMayWrite = (name: keyof Writes): boolean => APP_WRITES[name] ===
  * runtime drops an empty Authorization header before it gets here.
  */
 export const isFromApp = (request: Request): boolean => request.headers.has('authorization') || fromAppOrigin(request)
+
+export const LEDGER_GONE = '找不到這本帳本，可能已經刪除，或你已經不在裡面。'
 
 const isRead = (request: Request) => request.method === 'GET' || request.method === 'HEAD'
 const TRY_LATER = '現在連不上，請稍後再試。'

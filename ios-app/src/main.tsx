@@ -3,9 +3,13 @@ import { createRoot } from 'react-dom/client'
 import { StaleText, useDataState, useSavedUnseen } from '@/components/pwa/StaleNote'
 import { RefreshOnFocus } from '@/components/realtime/RefreshOnFocus'
 import { pageRefresh } from '@/lib/utils/refresh'
+import { Activity } from './Activity'
+import { Balance } from './Balance'
 import { device, session } from './boot'
 import { Ledger } from './Ledger'
 import { native } from './native'
+import { Review } from './Review'
+import { isInApp, parentOf } from './routes'
 import { Shell } from './Shell'
 import { SignIn } from './SignIn'
 import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
@@ -53,12 +57,18 @@ function Pages({ path }: { path: string }) {
   if (!page) return data === 'fresh' ? <Message>載入中…</Message> : <Message action={() => void pageRefresh.retry()}>現在連不上，還沒有載入。</Message>
   if ('gone' in page) return <Message action={() => router.replace('/trips')} label="回到帳本清單">{page.gone}</Message>
   // One ledger never takes over the open form or the tab of another.
-  return 'trips' in page ? <Trips data={page.trips} /> : <Ledger key={path} data={page.ledger} />
+  if ('ledger' in page) return path.endsWith('/balance') ? <Balance key={path} data={page.ledger} /> : <Ledger key={path} data={page.ledger} />
+  if ('activity' in page) return <Activity data={page.activity} />
+  return 'review' in page ? <Review data={page.review} /> : <Trips data={page.trips} />
 }
 
 function titleOf(path: string): string {
+  if (path === '/trips') return '我的帳本'
+  if (path === '/review') return '待確認還款'
+  if (path.endsWith('/balance')) return '結算'
+  if (path.endsWith('/activity')) return '操作紀錄'
   const page = pageAt(path)
-  return page && 'ledger' in page ? page.ledger.trip.name : path === '/trips' ? '我的帳本' : ''
+  return page && 'ledger' in page ? page.ledger.trip.name : ''
 }
 
 function App() {
@@ -71,8 +81,8 @@ function App() {
   const goBack = useCallback(() => {
     // Opened by a notice there may be nothing to go back to.
     if (window.history.length > 1 && window.history.state !== 'first') router.back()
-    else router.replace('/trips')
-  }, [router])
+    else router.replace(parentOf(path))
+  }, [router, path])
 
   return (
     <>
@@ -117,7 +127,7 @@ const taps = createTaps({
   session,
   device,
   open(url) {
-    if (/^\/trips\/[\w-]+$/.test(url)) window.location.hash = url
+    if (isInApp(url) && url !== '/trips') window.location.hash = url
     else if (url.startsWith('/') && url !== '/trips') window.open(__SITE__ + url, '_blank')
   },
   refresh: () => void pageRefresh.request(showLatest),

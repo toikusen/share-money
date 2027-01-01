@@ -1,4 +1,5 @@
 import { session } from '@app/boot'
+import { forgetOtherPages } from './app-update'
 import { NO_ANSWER, SIGN_IN } from '@/lib/utils/access'
 
 const UPDATE_APP = '這個版本的 App 太舊了，沒有送出。請更新 App 後再試一次。'
@@ -17,16 +18,20 @@ const stopped = (signal?: AbortSignal | null) => new Promise<never>((_, fail) =>
  * that is over nothing is sent any more.
  */
 export async function siteFetch(path: string, init: RequestInit): Promise<Response> {
+  try { return await ask(path, init) } finally { if (init.method === 'POST') forgetOtherPages() }
+}
+
+async function ask(path: string, init: RequestInit): Promise<Response> {
   const writes = init.method === 'POST'
   /** Who asks. Somebody else may sign in before the answer is here. */
   const mine = session.id()
-  const ask = async (token: string) => {
+  const send = async (token: string) => {
     if (init.signal?.aborted) throw new DOMException('Given up', 'AbortError')
     return fetch(__SITE__ + path, { ...init, credentials: 'omit', headers: { ...init.headers, authorization: `Bearer ${token}` } })
   }
   const token = await Promise.race([session.token(undefined, mine), stopped(init.signal)])
   if (typeof token !== 'string') return writes ? notSent(token.access) : Response.json({ result: { error: '', access: token.access } }, { status: token.access === 'login' ? 401 : 503 })
-  const response = await ask(token)
+  const response = await send(token)
   if (writes) {
     if (response.status === 404) return Response.json({ result: { error: UPDATE_APP } })
     // Refused although the token looked good: the login may have been ended elsewhere.
@@ -35,5 +40,5 @@ export async function siteFetch(path: string, init: RequestInit): Promise<Respon
   }
   if (response.status !== 401) return response
   const next = await Promise.race([session.token(token, mine), stopped(init.signal)])
-  return typeof next === 'string' ? ask(next) : response
+  return typeof next === 'string' ? send(next) : response
 }

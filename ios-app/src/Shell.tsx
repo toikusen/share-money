@@ -17,7 +17,7 @@ function watchWindows(changed: () => void) {
 
 /**
  * The native bar at the top. The website's windows are pages here: their title
- * goes into the bar, and its left button closes them the way Escape does.
+ * goes into the bar, and its left button presses their own 取消, or Escape.
  */
 export function Shell({ title, back }: { title: string; back: (() => void) | null }) {
   const open = useSyncExternalStore(watchWindows, topWindow)
@@ -34,7 +34,11 @@ export function Shell({ title, back }: { title: string; back: (() => void) | nul
     const listening = native.addListener('left', () => {
       if (!topWindow()) { back?.(); return }
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)
+      // Its own button, hidden with its title by app.css; not every window listens for Escape.
+      const close = [...dialog?.querySelectorAll<HTMLButtonElement>(':scope > :first-child button') ?? []].find(button => /^(取消|關閉)$/.test(button.textContent ?? ''))
+      if (close) close.click()
+      else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     return () => { void listening.then(handle => handle.remove()) }
   }, [back])

@@ -1,4 +1,4 @@
-import { answerApp, appReply, preflight } from '@/lib/app-api'
+import { answerApp, appReply, LEDGER_GONE, preflight } from '@/lib/app-api'
 import { loadAppLedger } from '@/lib/app-ledger'
 
 export const dynamic = 'force-dynamic'
@@ -8,5 +8,5 @@ export const OPTIONS = preflight('GET', 'authorization')
 export const GET = (request: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> =>
   answerApp(request, async () => {
     const ledger = await loadAppLedger((await params).id)
-    return ledger ? appReply(ledger) : appReply({ error: '找不到這本帳本，可能已經刪除，或你已經不在裡面。' }, 404)
+    return ledger ? appReply(ledger) : appReply({ error: LEDGER_GONE }, 404)
   })

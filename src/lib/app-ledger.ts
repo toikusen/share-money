@@ -1,7 +1,9 @@
 import { loadTripPhotos } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
+import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
+import type { ActivityRow } from '@/components/trips/ActivityTimeline'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { goneIds } from '@/lib/utils/member-merge'
 import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
@@ -19,7 +21,11 @@ const EXPENSE = `id, title, amount, currency, paid_by, created_by, paid_at, crea
 type AppTrip = Omit<Trip, 'invite_token' | 'setting_versions'>
 type Member = { id: string; display_name: string; created_at: string; offline_trip_id: string | null; deleted_at: string | null }
 
-export type AppTrips = { me: string; trips: (AppTrip & { members: { count: number }[] })[] }
+/** `pending`: repayments waiting for me to confirm */
+export type AppTrips = { me: string; pending: number; trips: (AppTrip & { members: { count: number }[] })[] }
+export type AppReview = { me: string; settlements: PendingSettlement[] }
+/** `names`: of everybody in the ledger, by user id */
+export type AppActivity = { me: string; trip: { id: string; name: string }; names: Record<string, string>; rows: ActivityRow[] }
 export type AppLedger = {
   me: string
   trip: AppTrip
@@ -44,15 +50,47 @@ function allRows<Row>(what: string, rows: Row[] | null, count: number | null | u
 export async function loadAppTrips(): Promise<AppTrips> {
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
-  const { data, error, count } = await supabase
+  const [pending, { data, error, count }] = await Promise.all([getPendingSettlementCount(), supabase
     .from('trips')
     .select(`${TRIP}, mine:trip_members!inner(user_id), members:trip_members(count)`, { count: 'exact' })
     .eq('mine.user_id', user.id)
-    .order('created_at', { ascending: false })
+    .order('created_at', { ascending: false })])
   if (error) throw error
+  if (!Number.isInteger(pending)) throw new Error('Got no number of pending repayments')
   const rows = allRows('ledgers', data as unknown as (AppTrips['trips'][number] & { mine?: unknown })[] | null, count)
   rows.forEach(row => { delete row.mine })
-  return { me: user.id, trips: rows }
+  return { me: user.id, pending, trips: rows }
+}
+
+/** Repayments waiting for the caller, and nobody else's. */
+export async function loadAppReview(): Promise<AppReview> {
+  const user = await getAuthUser()
+  if (!user) throw new Error('Nobody is signed in')
+  return { me: user.id, settlements: await getPendingSettlements() }
+}
+
+/** The last 50 things done in a ledger, as on the website. null: there is none, or the caller is not in it. */
+export async function loadAppActivity(tripId: string): Promise<AppActivity | null> {
+  if (!UUID.test(tripId)) return null
+  const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
+  if (!user) throw new Error('Nobody is signed in')
+  const [trip, members, logs] = await Promise.all([
+    supabase.from('trips').select('id, name').eq('id', tripId).maybeSingle(),
+    supabase.from('trip_members').select('user_id, profiles(display_name)', { count: 'exact' }).eq('trip_id', tripId),
+    supabase.from('activity_logs').select('id, action, details, created_at, actor_id, actor:profiles!actor_id(display_name)')
+      .eq('trip_id', tripId).order('created_at', { ascending: false }).limit(50),
+  ])
+  const error = trip.error ?? members.error ?? logs.error
+  if (error) throw error
+  const people = allRows('members', members.data as unknown as { user_id: string; profiles: { display_name: string } | null }[] | null, members.count)
+  // Row security hides all of it from everybody else already.
+  if (!trip.data || !people.some(m => m.user_id === user.id)) return null
+  return {
+    me: user.id,
+    trip: trip.data,
+    names: Object.fromEntries(people.flatMap(m => (m.profiles ? [[m.user_id, m.profiles.display_name]] : []))),
+    rows: (logs.data ?? []) as unknown as ActivityRow[],
+  }
 }
 
 /** null: there is none, or the caller is not in it. Bank accounts are not even asked for. */

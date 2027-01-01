@@ -13,6 +13,8 @@ import * as write from '@/app/api/write/route'
 import * as photo from '@/app/avatars/[userId]/[version]/route'
 import * as trips from '@/app/api/app/trips/route'
 import * as ledger from '@/app/api/app/trips/[id]/route'
+import * as activity from '@/app/api/app/trips/[id]/activity/route'
+import * as review from '@/app/api/app/review/route'
 import { buildSettlementView } from '@/lib/utils/settlement-view'
 
 const APP = 'capacitor://localhost'
@@ -52,8 +54,14 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   if (name.endsWith('_device_token')) return devices()
   if (name === 'rpc/get_avatar_image') return json(who ? [{ mime: 'image/png', image: 'AAEC' }] : [])
   if (name.startsWith('rpc/')) return json([])
-  if (name !== 'trips') return json([])
+  if (name !== 'trips') {
+    // Row security: only 乙 is in the ledger
+    const rows = who === 'user-b' ? tables[name] ?? [] : []
+    selects.push(searchParams.get('select') ?? '')
+    return json(rows, 200, { 'content-range': `${rows.length ? `0-${rows.length - 1}` : '*'}/${total[name] ?? rows.length}` })
+  }
   selects.push(searchParams.get('select') ?? '')
+  if (searchParams.get('select') === 'id,name') return json(who === 'user-b' ? tables.trips.map(trip => ({ id: (trip as { id: string }).id, name: (trip as { name: string }).name })) : [])
   // Row security: only 乙 is in the ledger
   const rows = who !== 'user-b' ? [] : tables.trips.map(trip => searchParams.has('id')
     ? { ...ledgerRow(searchParams, { trip, members: tables.members, expenses: tables.expenses }), ...Object.fromEntries(Object.entries(total).map(([list, count]) => [`${list}_count`, [{ count }]])) }
@@ -232,8 +240,8 @@ describe('the phone that notices go to', () => {
 })
 
 describe('which writes the app may ask for', () => {
-  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice']
-  const refused = ['createSettlement', 'confirmSettlement', 'rejectSettlement', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
+  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice', 'createSettlement', 'confirmSettlement', 'rejectSettlement']
+  const refused = ['addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
     'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'createTrip', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip',
     'updateDisplayName', 'upsertPaymentAccount', 'deletePaymentAccount', 'deleteAccount', 'signOut', 'switchAvatar', 'uploadAvatar']
   it('counts all 29', () => expect(open.length + refused.length).toBe(29))
@@ -338,5 +346,49 @@ describe('the ledger for the app', () => {
   it('foreign amounts without a rate are marked', async () => {
     (tables.trips[0] as { exchange_rate: unknown }).exchange_rate = null
     expect((await result(await readLedger(bearer(B)))).rateMissing).toBe(true)
+  })
+})
+
+describe('the other screens', () => {
+  const readActivity = (headers: Record<string, string>, id = TRIP) => activity.GET(get(headers), { params: Promise.resolve({ id }) })
+  const readReview = (headers: Record<string, string>) => review.GET(get(headers))
+  beforeEach(() => {
+    tables.trip_members = tables.members
+    tables.activity_logs = [{ id: 'l1', action: 'expense.created', details: { title: '拉麵' }, created_at: '2026-01-01T00:00:00Z', actor_id: 'user-c', actor: { display_name: 'user-c' } }]
+    tables.expense_splits = [{ expense_id: 'e1', settlement: { id: 'e1', amount: 50, currency: 'TWD', paid_at: '2026-01-01T00:00:00Z', trip_id: TRIP, paid_by: 'user-c', trip: { name: '東京' }, payer: { display_name: 'user-c' } } }]
+  })
+
+  it('what was done in the ledger, and what waits for me', async () => {
+    expect(await result(await readActivity(bearer(B)))).toEqual({
+      me: 'user-b', trip: { id: TRIP, name: '東京' }, names: { 'user-b': 'user-b', 'user-c': 'user-c', 'user-d': 'user-d' }, rows: tables.activity_logs,
+    })
+    expect(await result(await readReview(bearer(B)))).toEqual({ me: 'user-b', settlements: [expect.objectContaining({ id: 'e1', tripId: TRIP, amount: 50, payerName: 'user-c', self: false })] })
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
+    expect(selects.join()).not.toMatch(/payment|account|bank|invite_token|\*/)
+  })
+  it('nothing for somebody who is not in the ledger, also when the database would show it', async () => {
+    expect((await readActivity(bearer(A))).status).toBe(404)
+    expect((await readActivity(bearer(B), 'x')).status).toBe(404)
+    tables.trip_members = ['user-c', 'user-d'].map(person)
+    const left = await readActivity(bearer(B))
+    expect(left.status).toBe(404)
+    expect(await result(left)).toEqual({ error: expect.any(String) })
+    expect((await result(await readReview(bearer(A)))).settlements).toEqual([])
+  })
+  it.each([['no token', {}], ['a token that ended', bearer(tokenOf('nobody'))], ['no token at all in it', { authorization: 'Bearer ' }]])('%s, with a good cookie: refused', async (_, headers) => {
+    for (const reply of [await readActivity(headers as Record<string, string>), await readReview(headers as Record<string, string>)]) expect(reply.status).toBe(401)
+    expect(toDatabase()).toEqual([])
+  })
+  it('Auth does not answer: not a login that ended, and nothing is shown', async () => {
+    auth = () => json({ msg: 'x' }, 500)
+    for (const reply of [await readActivity(bearer(B)), await readReview(bearer(B))]) expect(reply.status).toBe(503)
+  })
+  it.each(['trip_members', 'activity_logs', 'expense_splits'])('%s cannot be read: no page rather than an empty one', async table => {
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => new URL(input).pathname.endsWith(`/${table}`) ? json({ code: 'XX000', message: 'x' }, 500) : network(input, init))
+    expect((await (table === 'expense_splits' ? readReview : readActivity)(bearer(B))).status).toBe(500)
+  })
+  it.each(['createSettlement', 'confirmSettlement', 'rejectSettlement'])('%s with a token that ended: refused before the database', async name => {
+    expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
+    expect(toDatabase()).toEqual([])
   })
 })

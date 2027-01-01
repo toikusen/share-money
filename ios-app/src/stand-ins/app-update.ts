@@ -1,6 +1,6 @@
-import type { AppLedger, AppTrips } from '@/lib/app-ledger'
 import type { VersionCheck } from '@/lib/app-update'
 import { session } from '@app/boot'
+import { dataOf, readPage, type Page } from '@app/routes'
 import { currentPath } from './next-navigation'
 import { siteFetch } from './site-fetch'
 
@@ -12,32 +12,32 @@ import { siteFetch } from './site-fetch'
  */
 export type { VersionCheck }
 
-/** `gone`: deleted, or no longer mine to see */
-export type Page = { gone: string } | { trips: AppTrips } | { ledger: AppLedger }
 const LIMIT_MS = 15_000
 
+/** By where the data comes from, so that a ledger and its settlement are never from two moments */
 const shown = new Map<string, Page>()
 const fetched = new Map<string, Page>()
 const listeners = new Set<() => void>()
 let newest: Promise<VersionCheck> | null = null
 /** Somebody signed out: what is still on its way belongs to nobody */
 let round = 0
-
-const isTrips = (r: Partial<AppTrips>) => Array.isArray(r.trips)
-const isLedger = (r: Partial<AppLedger>) => !!r.trip && Array.isArray(r.expenses) && Array.isArray(r.members) && 'settlement' in r
+/** How many writes have come to an end; whatever was asked for before may not have them */
+let writes = 0
 
 async function load(path: string): Promise<VersionCheck> {
-  const mine = round, me = session.getState().user
+  const source = dataOf(path), mine = round, before = writes, me = session.getState().user
   try {
-    const response = await siteFetch(`/api/app${path}`, { cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS) })
+    const response = await siteFetch(`/api/app${source}`, { cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS) })
     const result = (await response.json())?.result
     if (mine !== round || !result) return 'unknown'
     let page: Page | null = null
     if (response.status === 404 && typeof result.error === 'string') page = { gone: result.error }
     // Whose data it is comes with it: never show one person's to another.
-    else if (response.ok && me && result.me === me) page = path === '/trips' ? (isTrips(result) ? { trips: result } : null) : isLedger(result) ? { ledger: result } : null
+    else if (response.ok && me && result.me === me) page = readPage(path, result)
     if (!page) return 'unknown'
-    fetched.set(path, page)
+    // Nobody will ask again for a page that was left, so it may not come back without what was saved.
+    if (before !== writes && source !== dataOf(currentPath())) return 'unknown'
+    fetched.set(source, page)
     return 'same'
   } catch {
     return 'unknown'
@@ -55,18 +55,27 @@ function check(): Promise<VersionCheck> {
 }
 
 export function showLatest() {
-  const path = currentPath(), page = fetched.get(path)
+  const source = dataOf(currentPath()), page = fetched.get(source)
   if (!page) return
-  shown.set(path, page)
-  fetched.delete(path)
+  shown.set(source, page)
+  fetched.delete(source)
   listeners.forEach(listener => listener())
 }
 
 /** What is known about a page, possibly from before; undefined = nothing yet. */
-export const pageAt = (path: string): Page | undefined => shown.get(path)
+export const pageAt = (path: string): Page | undefined => shown.get(dataOf(path))
 export function subscribePages(listener: () => void) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
+}
+/**
+ * After every write, also one without an answer: a page that was left would come
+ * back as it was before, and 記錄我已付款 could be pressed for the same money again.
+ */
+export function forgetOtherPages() {
+  writes++
+  const here = dataOf(currentPath())
+  for (const pages of [shown, fetched]) for (const source of pages.keys()) if (source !== here) pages.delete(source)
 }
 export function forgetPages() {
   round++
