@@ -242,9 +242,10 @@ final class UITests: XCTestCase {
         try XCTSkipUnless(env["STORE"] != nil, "only for the pictures of the store")
         openApp(); try shot("1-ledgers")
         open("京都五天"); try shot("2-ledger")
-        fill("晚餐"); app.swipeDown(velocity: .slow); try shot("3-record"); closeSheet()
-        let balance = web.links.matching(NSPredicate(format: "label CONTAINS '結算'")).firstMatch
-        scroll(to: balance); seen(balance).tap(); seen(app.navigationBars["結算"]); try shot("4-balance"); back()
+        fill("晚餐"); try shot("3-record")
+        // Started anew instead of closing the form with something in it
+        openApp(); open("京都五天")
+        seen(text("看結算")).tap(); seen(app.navigationBars["結算"]); try shot("4-balance"); back()
         seen(text("位臨時成員")).tap(); seen(text("傳送邀請連結")); try shot("5-members")
         ctl("off")
         app.terminate(); app.launch()
