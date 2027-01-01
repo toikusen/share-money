@@ -36,8 +36,8 @@ export type AppActivity = { me: string; trip: { id: string; name: string }; name
 export type AppNewTrip = { me: string; rates: Record<ForeignCurrency, number | null> }
 /** What an invite link shows to somebody who is not in the ledger: names and how many entries. `joined`: its id, only for its members */
 export type AppJoin = { me: string; candidates: JoinCandidate[]; joined: string | null }
-/** What the link of one offline member shows. `current_name`: who the caller already is in that ledger */
-export type AppClaim = { me: string; trip_name: string; member_name: string; expense_count: number; current_name: string | null }
+/** What the link of one offline member shows. `current_name`: who the caller already is in that ledger. `seen_at`: by the server, from before the link was read; whoever uses it does so later */
+export type AppClaim = { me: string; trip_name: string; member_name: string; expense_count: number; current_name: string | null; seen_at: string }
 /** `deleted`: deleting the account stopped halfway, only the login is left */
 export type AppSettings = { me: string } & ({ deleted: true } | {
   deleted: false; name: string; versions: Versions; email: string; photo: string | null
@@ -246,12 +246,13 @@ export async function loadAppClaim(token: string): Promise<AppClaim | null> {
   if (!UUID.test(token)) return null
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
+  const seenAt = new Date().toISOString()
   const { data, error } = await supabase.rpc('peek_member_claim', { p_token: token })
   if (error?.message.includes('INVALID_CLAIM')) return null
-  const peek = (data as Omit<AppClaim, 'me'>[] | null)?.[0]
+  const peek = (data as Omit<AppClaim, 'me' | 'seen_at'>[] | null)?.[0]
   if (error || !peek) throw error ?? new Error('Got nothing about a link that counts')
   const { trip_name, member_name, expense_count, current_name } = peek
-  return { me: user.id, trip_name, member_name, expense_count, current_name }
+  return { me: user.id, trip_name, member_name, expense_count, current_name, seen_at: seenAt }
 }
 
 /** Without versions nothing could be saved, so that is an error and no form. Bank accounts are not even asked for. */

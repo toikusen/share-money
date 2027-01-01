@@ -653,6 +653,24 @@ const TESTS = {
       check(phone.errors.length === 0, phone.errors.join())
     }
   },
+  async 'a link that did not work does not open an older ledger of the same name'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '年年同名', old = await invitedTo('去年那本', '小華伯')
+    await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT claim_offline_member('${old.claim.split('/').at(-1)}');`)
+    const { claim } = await invitedTo(name, '小華伯')
+    await sql(`UPDATE activity_logs SET created_at = now() - interval '1 year' WHERE trip_id = (SELECT id FROM trips WHERE name = '去年那本'); UPDATE trips SET name = :'name' WHERE name = '去年那本';`, { name })
+    await signIn(phone)
+    await paste(phone, claim)
+    // Lost on the way there, and then the link is replaced
+    phone.onSite = async ({ request, route }) => { if (!isWrite(request, 'claimMember')) return false; await route.abort(); return true }
+    await page.getByRole('button', { name: '確認', exact: true }).click()
+    await page.getByText('不確定有沒有接手').waitFor()
+    await sql(`DELETE FROM member_claims WHERE token = '${claim.split('/').at(-1)}';`)
+    phone.onSite = null
+    await page.getByRole('button', { name: '確認', exact: true }).click()
+    await page.getByText('連結已失效').first().waitFor()
+    await quiet(500)
+    check(phone.bar.title === '加入帳本', `opened ${phone.bar.title}`)
+  },
   async 'the settings: a name, a photo, and its window closes from the bar but not while saving'(browser) {
     for (const scheme of ['light', 'dark']) {
       const phone = await iphone(browser, { scheme }), me = await somebody(`小安${scheme}`, '週五聚餐'), { page } = phone

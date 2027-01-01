@@ -60,6 +60,13 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     recorded.set(body.p_request_id, JSON.stringify(body))
     return json(before === undefined ? 'created' : before === JSON.stringify(body) ? 'already_done' : 'changed')
   }
+  // The one who did it, and the names in it, as they were asked for
+  if (name === 'activity_logs' && searchParams.has('actor_id')) return json((who === 'user-b' ? tables[name] ?? [] : []).filter(log => {
+    const { actor_id, details, trips: { name: trip }, created_at } = log as { actor_id: string; details: { offline_name: string }; trips: { name: string }; created_at: string }
+    const fits = (column: string, value: string) => !searchParams.has(column) || searchParams.get(column) === `eq.${value}`
+    return fits('actor_id', actor_id) && fits('details->>offline_name', details.offline_name) && fits('trips.name', trip)
+      && created_at >= (searchParams.get('created_at')?.replace('gte.', '') ?? '')
+  }))
   if (name.endsWith('_device_token')) return devices()
   if (name === 'rpc/get_avatar_image') return json(who ? [{ mime: 'image/png', image: 'AAEC' }] : [])
   if (rpc[name.replace('rpc/', '')]) return rpc[name.replace('rpc/', '')](who, body)
@@ -441,8 +448,17 @@ describe('a new ledger, and links into one', () => {
   })
   it('somebody who is not in the ledger sees names and how many entries, no ledger and no amounts', async () => {
     expect(await result(await readJoin(bearer(C)))).toEqual({ me: 'user-c', candidates: [{ offline_id: 'dad', member_name: '爸爸', expense_count: 3 }], joined: null })
-    expect(await result(await readClaim(bearer(C)))).toEqual({ me: 'user-c', trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null })
+    expect(await result(await readClaim(bearer(C)))).toEqual({ me: 'user-c', trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null, seen_at: expect.stringMatching(/^\d{4}-.*Z$/) })
     expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-c']))
+  })
+  it('the time of a link is from before it was read, and only there for one that counts', async () => {
+    let asked = 0
+    const peek = rpc.peek_member_claim
+    rpc.peek_member_claim = (who, body) => { asked = Date.now(); vi.setSystemTime(asked + 5_000); return peek(who, body) }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try { expect(Date.parse((await result(await readClaim(bearer(C)))).seen_at)).toBeLessThanOrEqual(asked) } finally { vi.useRealTimers() }
+    rpc.peek_member_claim = refuse('INVALID_CLAIM')
+    expect(await result(await readClaim(bearer(C)))).not.toHaveProperty('seen_at')
   })
   it('a member hears that they are in it', async () => {
     expect(await result(await readJoin(bearer(B)))).toEqual({ me: 'user-b', candidates: [], joined: TRIP })
@@ -477,13 +493,27 @@ describe('a new ledger, and links into one', () => {
     expect(await result(await post('joinTrip', [TOKEN, null], bearer(C)))).toMatchObject({ unsure: true })
   })
   it('a link used without an answer: sent again it says which ledger, unless it was not me', async () => {
-    const shown = { trip: '東京', member: '爸爸' }, again = async (before: object | null) => result(await post('claimMember', [TOKEN, before], bearer(B)))
+    const shown = { trip: '東京', member: '爸爸', since: '2026-05-01T12:00:00.000Z' }, again = async (before: object | null) => result(await post('claimMember', [TOKEN, before], bearer(B)))
     expect(await again(null)).toEqual({ tripId: TRIP })
     rpc.claim_offline_member = refuse('INVALID_CLAIM')
     expect(await again(shown)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
-    tables.activity_logs = [{ trip_id: TRIP, trips: { name: '東京' } }]
+    const mine = { trip_id: TRIP, actor_id: 'user-b', details: { offline_name: '爸爸' }, trips: { name: '東京' }, created_at: '2026-05-01T12:00:05.000Z' }
+    for (const other of [{ actor_id: 'user-c' }, { details: { offline_name: '媽媽' } }, { trips: { name: '大阪' } }, { created_at: '2026-04-30T12:00:00.000Z' }]) {
+      tables.activity_logs = [{ ...mine, ...other }]
+      expect(await again(shown), JSON.stringify(other)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    }
+    tables.activity_logs = [mine]
     expect(await again(shown)).toEqual({ tripId: TRIP })
+    // The clock of the database may be a little behind
+    tables.activity_logs = [{ ...mine, created_at: '2026-05-01T11:59:30.000Z' }]
+    expect(await again(shown)).toEqual({ tripId: TRIP })
+    calls = []
+    for (const since of [undefined, null, '', 'x', 0, 1777636800000, {}, ['2026-05-01T12:00:00.000Z'], '2026-05-01', '2026-13-01T12:00:00.000Z', '2026-05-01T12:00:00.000Z,x']) {
+      expect(await again({ ...shown, since }), JSON.stringify(since)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    }
+    // What the website sends
     expect(await again(null)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    expect(calls.map(c => c.path).join()).not.toContain('activity_logs')
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => new URL(input).pathname.endsWith('/activity_logs') ? json({ code: 'XX000', message: 'x' }, 500) : network(input, init))
     expect(await again(shown)).toMatchObject({ unsure: true })
   })

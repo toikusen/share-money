@@ -133,8 +133,8 @@ export function Join({ data, token }: { data: AppJoin; token: string }) {
   )
 }
 
-/** What the link showed when it was used, until it is certain what came of that */
-type Shown = { trip: string; member: string }
+/** What the link showed when it was used, all from one answer of the server, until it is certain what came of that */
+type Shown = { trip: string; member: string; since: string }
 const claimKey = (user: string, token: string) => `claim:${user}:${token}`
 
 /**
@@ -159,7 +159,7 @@ function useClaim(user: string, token: string) {
 
 export function Claim({ data, token }: { data: AppClaim; token: string }) {
   const { claim, busy, trouble, setTrouble } = useClaim(data.me, token)
-  const { trip_name: trip, member_name: member, current_name: current } = data
+  const { trip_name: trip, member_name: member, current_name: current, seen_at: since } = data
   const router = useRouter()
   if (current) return (
     <Card title="請帳本建立者或管理者處理" text={`你已經用「${current}」的身分加入《${trip}》了，不能自己用連結合併「${member}」的帳目，因為其他人的金額可能會改變。請帳本建立者或管理者處理。`}>
@@ -169,7 +169,7 @@ export function Claim({ data, token }: { data: AppClaim; token: string }) {
   return (
     <Card title={`以「${member}」的身分加入`} text={`你會加入《${trip}》，沿用 ${data.expense_count} 筆帳目。帳本裡會改顯示你帳號的名字。`}>
       <TroubleNote trouble={trouble} onChange={setTrouble} />
-      <button type="button" disabled={busy} onClick={() => claim({ trip, member })} className={mainButton}>{busy ? '加入中…' : '確認'}</button>
+      <button type="button" disabled={busy} onClick={() => claim({ trip, member, since })} className={mainButton}>{busy ? '加入中…' : '確認'}</button>
     </Card>
   )
 }

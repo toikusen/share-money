@@ -128,13 +128,24 @@ export async function createMemberClaimAction(offlineId: string) {
   return { url: `${await getRequestSiteUrl()}/claim/${data}` }
 }
 
+/** The clocks of the website and the database may differ by this much. */
+const CLOCKS_APART_MS = 60_000
+
+/** From when on a claim can be the one that got no answer; null = not a time that loadAppClaim gave out. */
+function claimedFrom(since: unknown): string | null {
+  const time = typeof since === 'string' ? Date.parse(since) : NaN
+  return !Number.isNaN(time) && new Date(time).toISOString() === since ? new Date(time - CLOCKS_APART_MS).toISOString() : null
+}
+
 /**
  * Binds the offline member behind `token` to the signed-in account; refused for someone already in the trip.
  *
- * The link works once. `before`: what it showed when it was sent without an
- * answer; if the caller has taken over that member by now, that is the answer.
+ * The link works once. `before`: what it showed, and when, when it was sent
+ * without an answer; if the caller has taken over that member since, that is the
+ * answer. Without a time it is not looked for: it could be another ledger of the
+ * same name from long ago.
  */
-export async function claimMemberAction(token: string, before: { trip: string; member: string } | null): Promise<{ tripId: string } | NotIn> {
+export async function claimMemberAction(token: string, before: { trip: string; member: string; since: string } | null): Promise<{ tripId: string } | NotIn> {
   const supabase = await createClient()
   const caller = await getCaller(supabase)
   if (!caller.user) return { code: caller.signedOut ? 'SIGNED_OUT' : 'NO_ANSWER', error: caller.error }
@@ -144,10 +155,11 @@ export async function claimMemberAction(token: string, before: { trip: string; m
   const row = (data as { trip_id: string; offline_name: string; merged: boolean }[] | null)?.[0]
   if (error || !row) {
     const code = error?.message.match(/[A-Z_]{6,}/)?.[0] ?? 'UNKNOWN'
-    if (code === 'INVALID_CLAIM' && before) {
+    const from = claimedFrom(before?.since)
+    if (code === 'INVALID_CLAIM' && before && from) {
       // Row security: only ledgers the caller is in
       const { data: done, error: unknown } = await supabase.from('activity_logs').select('trip_id, trips!inner(name)')
-        .eq('action', 'member.bound').eq('actor_id', me).eq('details->>offline_name', before.member).eq('trips.name', before.trip)
+        .eq('action', 'member.bound').eq('actor_id', me).eq('details->>offline_name', before.member).eq('trips.name', before.trip).gte('created_at', from)
         .order('created_at', { ascending: false }).limit(1)
       if (unknown) return { code: 'UNKNOWN', error: UNSURE, unsure: true }
       if (done[0]) return { tripId: done[0].trip_id as string }
