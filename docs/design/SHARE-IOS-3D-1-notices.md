@@ -15,7 +15,7 @@ Part of a stack of four: 1 notices, 2 invite links that open the app, 3 reading 
 
 ## "Something is being filled in"
 
-`filling.ts`: a window is open, a field has the focus, a write still waits for its answer (deleting the account, joining a ledger), or something was typed, chosen or pressed in a form that is still on the page. The last one covers what is filled in on the page itself: a new ledger, the settings of a ledger, the display name, a pasted invite. After saving the display name the form stays on the page, so a notice is still offered instead of opened; that costs one tap and loses nothing. What the app sends by itself (the token of the phone, what Apple gave at the sign-in) counts as a write too, so a notice tapped in that second or two is offered first.
+`filling.ts`: a window is open, a field has the focus, a write still waits for its answer (deleting the account, joining a ledger), or something was typed, chosen or pressed in a form that is still on the page. The last one covers what is filled in on the page itself: a new ledger, the settings of a ledger, the display name, a pasted invite. After saving the display name the form stays on the page, so a notice is still offered instead of opened; that costs one tap and loses nothing. What the app sends by itself (`saveDevice`, `saveAppleGrant`; the list is in `src/lib/write.ts`) does not count. Every other write does.
 
 `visits.ts` decides between opening and offering, for everything that comes from outside. PR 2 hands it the invite links. Already on that page: only its data is loaded again.
 

@@ -5,8 +5,8 @@ export type Offer = { path: string; text: string }
 export type Arrival = 'opened' | 'offered' | 'refused'
 type Deps = {
   session: Pick<Session, 'getState' | 'subscribe'>
-  /** Something is being filled in or saved, and would be lost by leaving (filling.ts). `justIn`: nobody has pressed anything here yet */
-  busy: (justIn: boolean) => boolean
+  /** Something is being filled in or saved, and would be lost by leaving (filling.ts). */
+  busy: () => boolean
   here: () => string
   open: (path: string) => void
   refresh: () => void
@@ -37,12 +37,12 @@ export function createVisits({ session, busy, here, open, refresh }: Deps) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    /** `text`: what came, as the offer says it. `justIn`: it waited for them to sign in */
-    arrived(path: string, text: string, justIn = false): Arrival {
+    /** `text`: what came, as the offer says it. */
+    arrived(path: string, text: string): Arrival {
       const { phase, user } = session.getState()
       if (phase !== 'signedIn' || !user) return 'refused'
       if (path === here()) { set(null); refresh(); return 'opened' }
-      if (busy(justIn)) { set({ path, text, user }); return 'offered' }
+      if (busy()) { set({ path, text, user }); return 'offered' }
       set(null)
       open(path)
       return 'opened'
