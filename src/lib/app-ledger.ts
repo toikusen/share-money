@@ -9,7 +9,7 @@ import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import type { ActivityRow } from '@/components/trips/ActivityTimeline'
 import type { Binding } from '@/components/trips/BoundMember'
 import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
-import { nameSeen, tripSeen, type HiddenByMe } from '@/lib/utils/hide'
+import { hiddenMark, nameSeen, tripSeen, type HiddenByMe } from '@/lib/utils/hide'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { peekOutcome, type JoinCandidate } from '@/lib/utils/join'
 import type { Versions } from '@/lib/utils/setting'
@@ -32,7 +32,8 @@ type Member = { id: string; display_name: string; created_at: string; offline_tr
 
 /** `pending`: repayments waiting for me to confirm */
 /** `name`: how the others see the caller; null = could not be read */
-export type AppTrips = { me: string; name: string | null; pending: number; trips: (AppTrip & { members: { count: number }[] })[] }
+/** `hiddenMark`: see lib/utils/hide.ts */
+export type AppTrips = { me: string; hiddenMark: string; name: string | null; pending: number; trips: (AppTrip & { members: { count: number }[] })[] }
 export type AppReview = { me: string; settlements: PendingSettlement[] }
 /** `names`: of everybody in the ledger, by user id */
 export type AppActivity = { me: string; trip: { id: string; name: string }; names: Record<string, string>; rows: ActivityRow[] }
@@ -76,6 +77,8 @@ export type AppTripSettings = {
 }
 export type AppLedger = {
   me: string
+  /** See lib/utils/hide.ts */
+  hiddenMark: string
   trip: AppTrip
   /** In the order of joining: the first one pays the odd cents of a new equal split */
   members: Member[]
@@ -108,7 +111,7 @@ export async function loadAppTrips(): Promise<AppTrips> {
   rows.forEach(row => { delete row.mine })
   // Only for the reminder to choose a name: the list works without it
   const name = (profile.data as { display_name?: string }[] | null)?.[0]?.display_name ?? null
-  return { me: user.id, name, pending, trips: rows.map(row => tripSeen(hidden, row)) }
+  return { me: user.id, hiddenMark: await hiddenMark(hidden), name, pending, trips: rows.map(row => tripSeen(hidden, row)) }
 }
 
 /** Repayments waiting for the caller, and nobody else's. */
@@ -278,7 +281,9 @@ export async function loadAppLedger(tripId: string): Promise<AppLedger | null> {
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
 
-  const ledger = await readLedger<AppTrip, { user_id: string; profiles: Member | null }, AppLedger['expenses'][number]>(supabase, tripId, { trip: TRIP, members: MEMBER, expenses: EXPENSE })
+  // Read once: loadHidden asks again with every call here, and the mark has to be that of what is replaced.
+  const hidden = await loadHidden()
+  const ledger = await readLedger<AppTrip, { user_id: string; profiles: Member | null }, AppLedger['expenses'][number]>(supabase, tripId, { trip: TRIP, members: MEMBER, expenses: EXPENSE }, hidden)
   if (!ledger) return null
   const { trip, members: memberships, expenses } = ledger
   const members = memberships.flatMap(m => (m.profiles ? [m.profiles] : []))
@@ -299,5 +304,5 @@ export async function loadAppLedger(tripId: string): Promise<AppLedger | null> {
   } catch (err) {
     console.error('Failed to work out the settlement', { tripId, error: err })
   }
-  return { me: user.id, trip, members, expenses, rateMissing: needsRate(expenses, trip.exchange_rate), settlement }
+  return { me: user.id, hiddenMark: await hiddenMark(hidden), trip, members, expenses, rateMissing: needsRate(expenses, trip.exchange_rate), settlement }
 }

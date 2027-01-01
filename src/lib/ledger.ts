@@ -1,6 +1,6 @@
 import { loadHidden } from '@/lib/hidden'
 import type { createClient } from '@/lib/supabase/server'
-import { ledgerSeen } from '@/lib/utils/hide'
+import { ledgerSeen, type Hidden } from '@/lib/utils/hide'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
@@ -43,12 +43,12 @@ const upTo = (count: number) => Array.from({ length: count }, (_, i) => i)
  *
  * `columns`: of each member with user_id; of each expense with id and expense_splits,
  * and with created_by when a title or a note is asked for. Of the ledger with id and
- * created_by when its name is.
+ * created_by when its name is. `hidden`: for a caller that says with which list it was done.
  */
 export async function readLedger<Trip, MemberRow, ExpenseRow>(
-  supabase: SupabaseClient, tripId: string, columns: { trip: string; members: string; expenses: string },
+  supabase: SupabaseClient, tripId: string, columns: { trip: string; members: string; expenses: string }, hidden?: Hidden,
 ): Promise<{ trip: Trip; members: MemberRow[]; expenses: ExpenseRow[] } | null> {
-  const hidden = await loadHidden()
+  hidden ??= await loadHidden()
   const pages: Record<Name, Pages> = { members: { count: 1, size: null }, expenses: { count: 1, size: null } }
   // Counting the shares of every expense takes as long as reading them
   let countShares = true

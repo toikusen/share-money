@@ -44,6 +44,16 @@ export function toHidden(row: unknown): Hidden {
 
 export const hidesAnything = ({ blocked, reported }: Hidden): boolean => blocked.size > 0 || Object.values(reported).some(ids => ids.size > 0)
 
+/**
+ * The same for two lists that hide the same, and another one as soon as they differ, without saying
+ * what is in them. The app keeps it with what it stores, to find out that something was hidden since.
+ * Always of the very list that the texts were replaced with: read again, it may be a newer one.
+ */
+export async function hiddenMark({ blocked, reported: { members, expenses, trips, entries } }: Hidden): Promise<string> {
+  const lists = [blocked, members, expenses, trips, entries].map(ids => [...ids].sort())
+  return Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(lists)))).toString('base64url')
+}
+
 export const hidesPerson = (hidden: Hidden, id: string): boolean => hidden.blocked.has(id) || hidden.reported.members.has(id)
 
 /** The name as this person may see it */

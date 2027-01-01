@@ -18,7 +18,7 @@ import TripPage from '@/app/(app)/trips/[id]/page'
 import TripsPage from '@/app/(app)/trips/page'
 import { updateExpenseAction } from '@/lib/actions/expenses'
 import { previewMemberMergeAction, unbindMemberAction } from '@/lib/actions/members'
-import { loadAppActivity, loadAppMembers, loadAppTrips } from '@/lib/app-ledger'
+import { loadAppActivity, loadAppLedger, loadAppMembers, loadAppTrips } from '@/lib/app-ledger'
 import { loadTripPhotos } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
 import { getPendingSettlements } from '@/lib/reviews'
@@ -93,6 +93,35 @@ describe.each(READS)('%s', (name, read) => {
       expect(answer === 'refused' || 'error' in (answer as object)).toBe(true)
     }
     expect(rpc).not.toHaveBeenCalledWith('unbind_member', expect.anything())
+  })
+})
+
+describe.each([['the list of ledgers', loadAppTrips], ['one ledger', () => loadAppLedger(TRIP)]])('the mark that comes with %s', (name, load) => {
+  const NOBODY = { ...LIST, blocked: [], members: [] }
+  const markOf = async (...lists: object[]) => {
+    asked(name); answers(OTHERS)
+    const others = rpc.getMockImplementation()!
+    let times = 0
+    rpc.mockImplementation(async (called: string) => (called === 'my_hidden' ? { data: lists[Math.min(times++, lists.length - 1)], error: null } : others(called)))
+    const answer = (await load())!
+    expect(answer.hiddenMark).toMatch(/^[\w-]{43}$/)
+    return { mark: answer.hiddenMark, text: JSON.stringify(answer) }
+  }
+  it('is that of the list the names were replaced with, although somebody is blocked right then', async () => {
+    const [before, after, during] = [await markOf(NOBODY), await markOf(LIST), await markOf(NOBODY, LIST)]
+    expect(before.mark).not.toBe(after.mark)
+    expect(during.text).toContain('壞')
+    expect(during.mark).toBe(before.mark)
+    const undone = await markOf(LIST, NOBODY)
+    expect(undone.text).not.toContain('壞')
+    expect(undone.mark).toBe(after.mark)
+  })
+  it('changes with everything that hides, and not with the order or the dates', async () => {
+    const two = { ...LIST, blocked: [{ id: 'bad', since: '1' }, { id: 'b', since: '2' }] }
+    expect((await markOf(two)).mark).toBe((await markOf({ ...two, blocked: [{ id: 'b', since: '3' }, { id: 'bad', since: '1' }], reported: 4 })).mark)
+    const marks = []
+    for (const over of [{}, { blocked: [{ id: 'x', since: '' }] }, ...['members', 'expenses', 'trips', 'entries'].map(kind => ({ [kind]: ['x'] }))]) marks.push((await markOf({ ...NOBODY, ...over })).mark)
+    expect(new Set(marks).size).toBe(6)
   })
 })
 
