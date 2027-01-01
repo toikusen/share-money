@@ -187,6 +187,13 @@ describe('several people on one phone', () => {
     as('mei', 'apple-2', 'c3'); await signInWithProvider('apple'); await finishApple()
     expect([codes(), unsaved().apple, unsaved().earlier]).toEqual([['c3'], 'apple-1', undefined])
   })
+  it('somebody else is here after the first of two: the second is not sent as theirs', async () => {
+    write.mockResolvedValue({ error: 'x', unsure: true })
+    as('mei', 'apple-3', 'c3'); await link('apple'); await finishApple()
+    write.mockReset().mockImplementation(async () => { await session.begin(login('hua')); return { success: true, kept: true, named: false } })
+    await finishApple()
+    expect([codes(), unsaved().apple, unsaved().earlier[0].apple]).toEqual([['c3'], 'apple-2', 'apple-1'])
+  })
   it('the Keychain cannot be read: what is in there for others stays, and the new one joins it later', async () => {
     const before = kept.get('apple-unsaved')
     native.read.mockRejectedValue(new Error('Keychain -25308'))
