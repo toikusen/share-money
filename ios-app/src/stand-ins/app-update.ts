@@ -1,5 +1,6 @@
 import type { VersionCheck } from '@/lib/app-update'
 import { session } from '@app/boot'
+import { deletion } from '@app/deletion'
 import { dataOf, readPage, type Page } from '@app/routes'
 import { currentPath } from './next-navigation'
 import { siteFetch } from './site-fetch'
@@ -23,9 +24,12 @@ let newest: Promise<VersionCheck> | null = null
 let round = 0
 /** How many writes have come to an end; whatever was asked for before may not have them */
 let writes = 0
+/** How many are still waiting for their answer */
+let underWay = 0
 
 async function load(path: string): Promise<VersionCheck> {
   const source = dataOf(path), mine = round, before = writes, me = session.getState().user
+  const askedAfterDeleting = deletion.get() === 'sent'
   try {
     const response = await siteFetch(`/api/app${source}`, { cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS) })
     const result = (await response.json())?.result
@@ -35,6 +39,8 @@ async function load(path: string): Promise<VersionCheck> {
     // Whose data it is comes with it: never show one person's to another.
     else if (response.ok && me && result.me === me) page = readPage(path, result)
     if (!page) return 'unknown'
+    // Asked for after the deletion was sent, nothing was under way since, and the account is there
+    if (askedAfterDeleting && before === writes && underWay === 0 && 'settings' in page && !page.settings.deleted) deletion.set(null)
     // Nobody will ask again for a page that was left, so it may not come back without what was saved.
     if (before !== writes && source !== dataOf(currentPath())) return 'unknown'
     fetched.set(source, page)
@@ -68,12 +74,14 @@ export function subscribePages(listener: () => void) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
+export const writeBegins = () => { underWay++ }
 /**
  * After every write, also one without an answer: a page that was left would come
  * back as it was before, and 記錄我已付款 could be pressed for the same money again.
  */
 export function forgetOtherPages() {
   writes++
+  underWay--
   const here = dataOf(currentPath())
   for (const pages of [shown, fetched]) for (const source of pages.keys()) if (source !== here) pages.delete(source)
 }

@@ -757,6 +757,21 @@ const TESTS = {
     check(await page.evaluate(() => localStorage.getItem('sent:trip:x')) === '{}', 'a form was forgotten')
     await page.getByText('帳號沒有刪除').waitFor()
   },
+  async 'an account that is still there after deleting had no answer: nobody hears later that it may be gone'(browser) {
+    const phone = await iphone(browser), me = await somebody('小還在', '週五聚餐'), { page } = phone
+    await signIn(phone, me)
+    await openSettings(phone)
+    // Lost on the way there
+    phone.onSite = async ({ request, route }) => { if (!isWrite(request, 'deleteAccount')) return false; await route.abort(); return true }
+    await page.getByRole('button', { name: '刪除帳號' }).click()
+    await page.getByRole('button', { name: '確認永久刪除' }).click()
+    await page.getByText(UNSURE).waitFor()
+    await page.getByRole('button', { name: '重新載入' }).click()
+    await page.getByText(UNSURE).waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '登出' }).click()
+    await page.getByLabel('信箱').waitFor()
+    check(await page.getByText('可能已經刪除').count() === 0 && await exists(me), 'may be gone')
+  },
   async 'an account deleted halfway: only the rest of it can be done'(browser) {
     const phone = await iphone(browser), me = await somebody('小半', '週五聚餐'), { page } = phone
     await sql(`UPDATE profiles SET display_name = '已刪除使用者', deleted_at = now() WHERE id = :'id';`, me)

@@ -64,4 +64,41 @@ describe('that deleting the account was asked for', () => {
     await send('updateDisplayName')
     expect(deletion.get()).toBeNull()
   })
+
+  it('is over once the account turns out to be there', async () => {
+    deletion.set('sent')
+    network.mockResolvedValue(answer(mine))
+    await show()
+    expect(deletion.get()).toBeNull()
+  })
+  it.each([['deleted halfway', answer({ me: 'me', deleted: true })], ['no answer', answer({ error: 'x' }, 500)], ['of somebody else', answer({ ...mine, me: 'other' })]])('is not over: %s', async (_, response) => {
+    deletion.set('sent')
+    network.mockResolvedValue(response)
+    await show()
+    expect(deletion.get()).toBe('sent')
+  })
+  it('is not over by what was asked for before it was sent', async () => {
+    const before = later()
+    network.mockReturnValueOnce(before.answer).mockRejectedValueOnce(new TypeError('no answer'))
+    const asked = appUpdate.check()
+    await vi.waitFor(() => expect(network).toHaveBeenCalledTimes(1))
+    await send('deleteAccount').catch(() => {})
+    before.come(answer(mine))
+    await asked
+    expect(deletion.get()).toBe('sent')
+  })
+  it.each(['before', 'after'])('is not over by what was asked for while it was sent, and came %s its answer', async order => {
+    const sending = later(), during = later()
+    network.mockReturnValueOnce(sending.answer).mockReturnValueOnce(during.answer)
+    const sent = send('deleteAccount')
+    await vi.waitFor(() => expect(network).toHaveBeenCalledTimes(1))
+    const asked = appUpdate.check()
+    await vi.waitFor(() => expect(network).toHaveBeenCalledTimes(2))
+    const end = async () => { sending.come(new Response(null, { status: 500 })); await sent }
+    if (order === 'after') await end()
+    during.come(answer(mine))
+    await asked
+    expect(deletion.get()).toBe('sent')
+    if (order === 'before') await end()
+  })
 })

@@ -1,6 +1,6 @@
 import { session } from '@app/boot'
 import { deletion } from '@app/deletion'
-import { forgetOtherPages } from './app-update'
+import { forgetOtherPages, writeBegins } from './app-update'
 import { NO_ANSWER, SIGN_IN } from '@/lib/utils/access'
 
 const UPDATE_APP = '這個版本的 App 太舊了，沒有送出。請更新 App 後再試一次。'
@@ -20,6 +20,7 @@ const stopped = (signal?: AbortSignal | null) => new Promise<never>((_, fail) =>
  */
 export async function siteFetch(path: string, init: RequestInit): Promise<Response> {
   if (init.method !== 'POST') return ask(path, init)
+  writeBegins()
   try { return await ask(path, init) } finally { forgetOtherPages() }
 }
 
