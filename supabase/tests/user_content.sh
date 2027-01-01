@@ -31,8 +31,9 @@ suspend() { psql -Atq 2>&1 -v id="$(sql -c "SELECT id($1)")" ${2:+-v mode=$2} -f
 
 sql -c "CREATE FUNCTION id(n int) RETURNS uuid LANGUAGE sql AS \$\$ SELECT (lpad(n::text, 4, '0') || '0000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid \$\$; GRANT EXECUTE ON FUNCTION id(int) TO public"
 for n in 1 2 3; do join $n "'人$n'"; done
-by 1 "SELECT create_trip('花蓮', NULL, NULL, NULL, NULL, 'trip')" >/dev/null
+by 1 "SELECT create_trip('花蓮', NULL, NULL, NULL, NULL, 'travel')" >/dev/null
 sql -c "UPDATE trips SET invite_token = id(900)"
+[[ "$(sql -c "SELECT count(*) FROM trips WHERE invite_token = id(900)")" == 1 ]] || { echo "FAIL  there is no ledger to test with"; exit 1; }
 by 2 "SELECT join_trip(id(900))" >/dev/null
 # From before the filter: an offline member, an expense and a name that would be refused now
 by 1 "SELECT add_offline_member($T, '王八蛋')" >/dev/null
@@ -55,7 +56,7 @@ is "empty, nothing" "$(sql -c "SELECT is_objectionable(''), is_objectionable(NUL
 # ---------- every way in ----------
 SP="jsonb_build_array(jsonb_build_object('user_id', id(1), 'amount', 10))"
 is "an expense: title, note" "$(field 1 "SELECT create_expense_with_splits($T, 'fuck', 10, 'TWD', id(1), now(), $SP, NULL)") $(field 1 "SELECT create_expense_once(id(50), $T, '晚餐', 10, 'TWD', id(1), now(), $SP, '幹你娘')")" "TEXT_REFUSED:title TEXT_REFUSED:note"
-is "a ledger: new, renamed" "$(field 1 "SELECT create_trip('幹你娘', NULL, NULL, NULL, NULL, 'trip')") $(field 1 "SELECT save_trip_info(id(51), (SELECT setting_versions FROM trips WHERE id = $T), '{}', $T, '{\"name\": \"fuck\"}')")" "TEXT_REFUSED:ledger TEXT_REFUSED:ledger"
+is "a ledger: new, renamed" "$(field 1 "SELECT create_trip('幹你娘', NULL, NULL, NULL, NULL, 'travel')") $(field 1 "SELECT save_trip_info(id(51), (SELECT setting_versions FROM trips WHERE id = $T), '{}', $T, '{\"name\": \"fuck\"}')")" "TEXT_REFUSED:ledger TEXT_REFUSED:ledger"
 is "a name: my own, straight to the table, an offline member's" "$(field 1 "SELECT save_profile_name(id(52), (SELECT setting_versions FROM profiles WHERE id = id(1)), '{}', id(1), '婊子')") $(field 1 "UPDATE profiles SET display_name = '婊子' WHERE id = id(1)") $(field 1 "SELECT add_offline_member($T, '婊子')")" "TEXT_REFUSED:name TEXT_REFUSED:name TEXT_REFUSED:name"
 is "the message is for people" "$(by 1 "SELECT add_offline_member($T, '婊子')")" "名稱裡有不適合的文字，這次沒有存。請換個寫法。"
 is "nothing was written" "$(sql -c "SELECT count(*) FROM expenses"; sql -c "SELECT count(*) FROM write_requests")" $'1\n0'
