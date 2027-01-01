@@ -38,8 +38,9 @@ import { createVisits } from './visits'
 import './app.css'
 
 const atBottom = 'fixed inset-x-0 bottom-0 z-40 flex flex-col gap-2 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]'
-/** Takes up room of its own below everything else in the window, so that its last button can always be seen above it. */
-const atEndOfWindow = 'sticky bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-10 order-last mt-auto shrink-0 pt-2'
+/** Takes up room of its own below everything else in the window, so that its last button can always be seen above it.
+ *  At 0 it stops above the padding of the window (app.css), which keeps it off the edge: more would lift it over that button. */
+const atEndOfWindow = 'sticky bottom-0 z-10 order-last mt-auto shrink-0 pt-2'
 /** What of a window scrolls: in its sheets that is the box inside */
 const scrollerOf = (window: Element) => window.matches('dialog[data-own-title]') ? window.firstElementChild ?? window : window
 /** Whoever was at the end, about to press the button there, still is. */
