@@ -261,7 +261,14 @@ export function createKeeping({ files, epochs, doubt, forms, session, deleting, 
      */
     async begins(name: string, args: unknown[]): Promise<(reply: object | null) => void> {
       const number = numberOf(name, args)
-      const settle = (reply: object | null) => { if (isRecorded(name, reply) && [unsure, unsureBefore].filter(sent => sent.delete(number)).length) round++ }
+      const settle = (reply: object | null) => {
+        if (!isRecorded(name, reply)) return
+        for (const sent of [unsure, unsureBefore]) {
+          const about = sent.get(number)
+          // Once more: a file that could not be erased must not be seen again now that nothing else stands in its way.
+          if (sent.delete(number)) void remove(about ?? undefined)
+        }
+      }
       if (HARMLESS.has(name)) return settle
       const ledger = idIn(ONE_LEDGER.get(name)?.(args))
       sending++

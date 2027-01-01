@@ -128,13 +128,14 @@ export function useSubmission<Values>(
   return { restored, submit, refresh, busy: busy || showing, trouble, setTrouble, startOver }
 }
 
-/** Drops what an earlier form left behind once it turns out to be recorded. */
+/** Drops what an earlier form left behind once it turns out to be recorded. Only asks, and sends nothing again. */
+export async function forgetRecorded(storageKey: string): Promise<void> {
+  const kept = readKept(storageKey)
+  if (!kept) return
+  const reply = await write('wasRecorded', kept.id)
+  if ('recorded' in reply && reply.recorded) forget(storageKey, kept)
+}
+
 export function useForgetRecorded(storageKey: string) {
-  useEffect(() => {
-    const kept = readKept(storageKey)
-    if (!kept) return
-    void write('wasRecorded', kept.id).then(reply => {
-      if ('recorded' in reply && reply.recorded) forget(storageKey, kept)
-    })
-  }, [storageKey])
+  useEffect(() => { void forgetRecorded(storageKey) }, [storageKey])
 }
