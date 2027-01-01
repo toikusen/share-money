@@ -21,6 +21,7 @@ select { padding-inline: .75rem; }
 button, a { touch-action: manipulation; }
 /* Without a connection there is a line on top that stays (OfflinePages.tsx). */
 [data-kept] h2.sticky { top: var(--line-height); }
+[data-kept] [data-group] { scroll-margin-top: calc(var(--line-height) + 1rem); }
 
 /*
  * What is a window over the page on the website is a page of its own here: its

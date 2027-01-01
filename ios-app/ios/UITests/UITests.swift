@@ -213,4 +213,25 @@ final class UITests: XCTestCase {
         seen(remove)
         inTheSafeArea(seen(web.textFields.firstMatch), remove); try shot("settings-end")
     }
+
+    /// Down from just below the bar, as far as a finger goes
+    func pull() {
+        let top = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: 40))
+        top.press(forDuration: 0.1, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 400)))
+    }
+
+    /// What was recorded elsewhere is there, and no room is left above the page. Nothing moves under a form.
+    func testPullDown() throws {
+        openApp(); open("室友日常")
+        let heading = seen(text("費用明細")), before = heading.frame.minY
+        ctl("add/" + "別處記的".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
+        XCTAssertFalse(text("別處記的").exists, "there before it was pulled")
+        pull(); seen(text("別處記的"))
+        let back = expectation(for: NSPredicate { _, _ in abs(heading.frame.minY - before) < 1 }, evaluatedWith: nil)
+        wait(for: [back], timeout: 25); try shot("pulled")
+        seen(text("記一筆")).tap()
+        let field = seen(web.textFields.firstMatch), place = field.frame.minY
+        pull()
+        XCTAssertEqual(field.frame.minY, place, accuracy: 1, "the form moved"); try shot("pulled-under-a-form")
+    }
 }

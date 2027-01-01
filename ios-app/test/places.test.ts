@@ -21,6 +21,8 @@ function phone() {
     open() { entries.splice(++now, Infinity, { state: null }); places.moved() },
     replace() { entries[now] = { state: null }; places.moved() },
     back() { now--; places.moved() },
+    /** The address is another one, and nobody was told yet */
+    openUntold() { entries.splice(++now, Infinity, { state: null }) },
   }
 }
 let app: ReturnType<typeof phone>
@@ -79,4 +81,14 @@ it('the browser never scrolls by itself, and the first page stays the first', ()
   app.open()
   expect([typeof app.history.state, app.history.scrollRestoration]).toEqual(['string', 'manual'])
   expect(app.history.state).not.toBe('first')
+})
+it('a page that is drawn before the browser says that it was opened starts at the top, and both are found again', () => {
+  app.scroll(700); app.openUntold(); app.show()
+  expect(app.y).toBe(0)
+  app.scroll(120); app.places.moved()
+  expect(app.y).toBe(120)
+  app.open(); app.show(); app.back(); app.show()
+  expect(app.y).toBe(120)
+  app.back(); app.show()
+  expect(app.y).toBe(700)
 })

@@ -110,10 +110,10 @@ class PageViewController: CAPBridgeViewController {
             if scroll.refreshControl == nil { scroll.refreshControl = puller }
             return
         }
-        // Taken away while it still turns, it could leave its room above the page.
-        let turning = puller.isRefreshing
+        // Taken away while it still turns, it could leave its room above the page. Always later: told twice in a
+        // row, it does not say any more that it turns. What is pulled meanwhile ends at once (mayPull).
         puller.endRefreshing()
-        DispatchQueue.main.asyncAfter(deadline: .now() + (turning ? 0.5 : 0)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             if self?.mayPull == false { scroll.refreshControl = nil }
         }
     }
