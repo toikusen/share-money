@@ -1,0 +1,240 @@
+import type { Writes } from '@/app/api/write/route'
+import { dataOf, readPage, type Page } from './routes'
+import { within, type Session } from './session'
+
+/** What the server said the last time, and when it was asked. `locked`: the phone is, so nobody knows whether there is anything. */
+export type Found = { page: Page; at: number } | 'locked' | null
+/** Taken when something is asked for, and handed in with the answer */
+export type Ticket = { order: number; round: number; user: string | null; at: number }
+type Kept = { v: number; user: string; epoch: string; mark: string; at: number; result: Record<string, unknown> }
+type Deps = {
+  /** ShellPlugin.swift. All of them fail instead of guessing. */
+  files: { names(): Promise<string[]>; read(name: string): Promise<string | undefined>; write(name: string, value: string): Promise<void>; erase(name?: string): Promise<void> }
+  /** In the Keychain: a file counts only with the epoch that is in there */
+  epochs: { read(): Promise<string | undefined>; write(value: string): Promise<void> }
+  /** Something has to go and may not be gone yet. At once, and also there after the app was ended. */
+  doubt: { get(): boolean; set(on: boolean): void }
+  session: Pick<Session, 'getState' | 'subscribe' | 'id'>
+  /** Somebody asked to delete this account, and nobody knows whether it is still there */
+  deleting: () => boolean
+  now?: () => number
+}
+
+const VERSION = 1
+const LIST = 'trips'
+const MOST_LEDGERS = 10
+const KEPT_FOR_MS = 7 * 24 * 60 * 60_000
+/** Nothing that somebody sends waits longer than this for a file to go */
+const LIMIT_MS = 3_000
+
+/** The only writes that leave everything as it is. Whatever is added later clears all of it. */
+const HARMLESS: ReadonlySet<string> = new Set<keyof Writes>(['saveDevice', 'forgetDevice', 'saveAppleGrant', 'wasRecorded', 'previewMemberMerge', 'originalText'])
+/** The writes that change one ledger only, and where they say which. Confirming changes the number on the list too. */
+const ONE_LEDGER = new Map<string, (args: unknown[]) => unknown>([
+  ...(['createExpense', 'updateExpense', 'createSettlement'] satisfies (keyof Writes)[]).map(name => [name, ([sent]: unknown[]) => (sent as { tripId?: unknown } | null)?.tripId] as const),
+  ['deleteExpense' satisfies keyof Writes, ([, trip]) => trip],
+])
+
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const idIn = (value: unknown): string | null => (typeof value === 'string' && ID.test(value.toLowerCase()) ? value.toLowerCase() : null)
+/** The file for what comes from `source` (routes.ts); null = never kept */
+const fileOf = (source: string): string | null => (source === '/trips' ? LIST : idIn(/^\/trips\/([^/]+)$/.exec(source)?.[1]))
+const idsIn = (list: Record<string, unknown>) => new Set((list.trips as { id: string }[]).map(trip => trip.id))
+const worked = (work: Promise<unknown>): Promise<boolean> => work.then(() => true, () => false)
+
+/**
+ * The last answers of the server, for reading them without a connection. What must
+ * not be seen any more is made worthless first (another epoch) and erased then, so
+ * that it stays unseen when erasing fails. Whatever cannot be told counts as nothing.
+ */
+export function createKeeping({ files, epochs, doubt, session, deleting, now = Date.now }: Deps) {
+  const listeners = new Set<() => void>()
+  /** Goes up whenever something may have become worthless: what was asked for before is not kept any more. Stands for the epoch too, which may still be being read. */
+  let round = 0
+  let orders = 0
+  /** How many writes that change something have no answer yet */
+  let sending = 0
+  /** Under way: what has to go */
+  let removing = 0
+  /** What is there is known. Then these three say it. */
+  let surveyed = false
+  let epoch: string | null = null
+  let mark: string | null = null
+  const kept = new Map<string, { at: number; order: number }>()
+  /** The latest question whose answer said what `mark` is */
+  let marked = 0
+  /** One change of the files after the other */
+  let turn: Promise<unknown> = Promise.resolve()
+
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = turn.then(work)
+    turn = done.catch(() => {})
+    return done
+  }
+
+  const me = () => { const { phase, user } = session.getState(); return phase === 'signedIn' && session.id() !== null ? user : null }
+  const expired = (at: number) => at > now() || now() - at > KEPT_FOR_MS
+  const maybeKept = (ticket: Ticket) => ticket.round === round && sending === 0 && ticket.user !== null && ticket.user === me() && !deleting()
+
+  /** What a file says, as far as it alone can tell; null = it does not count */
+  function counted(raw: string | undefined): Kept | null {
+    try {
+      const file = JSON.parse(raw ?? 'null') as Kept | null
+      if (!file || file.v !== VERSION || epoch === null || file.epoch !== epoch || file.user !== me() || file.result?.me !== file.user) return null
+      return typeof file.at === 'number' && !expired(file.at) && typeof file.mark === 'string' && file.mark ? file : null
+    } catch { return null }
+  }
+
+  function nothingKnown() { surveyed = false; epoch = mark = null; kept.clear() }
+  /** Either of the two is enough. Only in turn. */
+  async function wipe(): Promise<boolean> {
+    nothingKnown()
+    const changed = await worked(epochs.write(crypto.randomUUID()))
+    return await worked(files.erase()) || changed
+  }
+
+  /** One file, or everything. From the first line on nothing of it is shown or kept any more. */
+  function remove(name?: string): Promise<void> {
+    round++
+    removing++
+    doubt.set(true)
+    if (name) kept.delete(name)
+    else nothingKnown()
+    listeners.forEach(listener => listener())
+    return inTurn(async () => {
+      const gone = (name !== undefined && await worked(files.erase(name))) || await wipe()
+      if (--removing === 0 && gone) doubt.set(false)
+    })
+  }
+
+  /** Finds out what is there, and removes what does not count. Again with every call until it worked. */
+  const survey = (): Promise<'known' | 'locked' | 'unknown'> => inTurn(async () => {
+    if (surveyed) return 'known'
+    const mine = round, user = me()
+    if (!user) return 'unknown'
+    if (doubt.get()) {
+      if (!await wipe()) return 'unknown'
+      if (removing === 0) doubt.set(false)
+    }
+    try {
+      const names = await files.names()
+      let current = await epochs.read()
+      if (!current) { current = crypto.randomUUID(); await epochs.write(current) }
+      epoch = current
+      const marks = new Set<string>()
+      for (const name of names) {
+        const file = counted(await files.read(name))
+        if (file) { marks.add(file.mark); kept.set(name, { at: file.at, order: 0 }) }
+        else await files.erase(name).catch(() => {})
+      }
+      if (mine !== round || user !== me()) { nothingKnown(); return 'unknown' }
+      // Two of them: something was hidden in between, and nobody knows which is the newer one
+      if (marks.size > 1) { if (!await wipe()) doubt.set(true); return 'unknown' }
+      mark = [...marks][0] ?? null
+      surveyed = true
+      return 'known'
+    } catch { nothingKnown(); return 'locked' }
+  })
+
+  async function store(name: string, result: Record<string, unknown>, ticket: Ticket, its: string) {
+    if (!maybeKept(ticket) || !surveyed || (kept.get(name)?.order ?? -1) > ticket.order) return
+    const file: Kept = { v: VERSION, user: ticket.user!, epoch: epoch!, mark: its, at: ticket.at, result }
+    const written = await worked(files.write(name, JSON.stringify(file)))
+    if (!surveyed) return
+    if (written) kept.set(name, { at: ticket.at, order: ticket.order })
+    const drop = async (names: string[]) => { let all = true; for (const gone of names) { if (await worked(files.erase(gone))) kept.delete(gone); else all = false } return all }
+    if (name === LIST) {
+      const ids = idsIn(result)
+      const all = await drop([...kept].filter(([other, { order }]) => other !== LIST && !ids.has(other) && order < ticket.order).map(([other]) => other))
+      // The list from before still has what is not mine any more.
+      if (!written && !all) void remove()
+    } else {
+      await drop([...kept].filter(([other]) => other !== LIST).sort(([, a], [, b]) => b.at - a.at || b.order - a.order).slice(MOST_LEDGERS).map(([other]) => other))
+    }
+  }
+
+  let before = session.getState()
+  session.subscribe(() => {
+    const last = before, { phase, user } = before = session.getState()
+    if (phase === 'signedOut' || phase === 'expired' || (last.user && last.user !== user)) void remove()
+  })
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    /** Another number as soon as something had to go: what was found before does not count any more. */
+    changes: () => round,
+
+    /** Right before the server is asked. Never while a write is on its way: nobody knows whether the answer has it. */
+    asks: (): Ticket => ({ order: ++orders, round: sending === 0 ? round : -1, user: me(), at: now() }),
+
+    /** What the server answered to whoever is signed in. `result` is whole and theirs. */
+    async answered(source: string, result: Record<string, unknown>, ticket: Ticket): Promise<void> {
+      const name = fileOf(source)
+      if (!name || !ticket.user) return
+      await survey()
+      if (ticket.user !== me()) return
+      const its = typeof result.hiddenMark === 'string' && result.hiddenMark ? result.hiddenMark : null
+      let valid = maybeKept(ticket)
+      if (!its || !surveyed || (mark !== null && its !== mark)) {
+        // Something was hidden or shown again elsewhere, or that cannot be told: everything from before goes, whatever else this answer is good for.
+        const late = ticket.order < marked
+        void remove()
+        // Both were on their way at the same time, and the server may have seen them in the other order.
+        if (!its || late) return
+        ticket = { ...ticket, round }
+        await survey()
+        valid &&= maybeKept(ticket)
+      }
+      if (!valid || !surveyed) return
+      // Somebody else's answer may have been first, after the files were cleared
+      if (mark !== null && its !== mark) { void remove(); return }
+      mark = its
+      marked = Math.max(marked, ticket.order)
+      await inTurn(() => store(name, result, ticket, its))
+    },
+
+    /** The server says that there is no such ledger, or that it is not mine any more. */
+    async gone(source: string, ticket: Ticket): Promise<void> {
+      const name = fileOf(source)
+      if (!name || name === LIST || !ticket.user || ticket.user !== me()) return
+      await survey()
+      if (ticket.user === me() && (kept.get(name)?.order ?? -1) < ticket.order) await remove(name)
+    },
+
+    /** Wait for it before something is sent: what it changes is not there any more then. Call what it resolves to once the answer is here, or none comes. */
+    async begins(name: string, args: unknown[]): Promise<() => void> {
+      if (HARMLESS.has(name)) return () => {}
+      sending++
+      await within(LIMIT_MS, remove(idIn(ONE_LEDGER.get(name)?.(args)) ?? undefined), undefined)
+      return () => { sending--; round++ }
+    },
+
+    /** Everything is asked once more after the files were read: that takes time, and somebody else may be signed in by then. */
+    async open(path: string): Promise<Found> {
+      const name = fileOf(dataOf(path))
+      if (!name) return null
+      const known = await survey()
+      if (known !== 'known') return known === 'locked' ? 'locked' : null
+      let list: string | undefined, file: string | undefined
+      try {
+        list = await files.read(LIST)
+        file = name === LIST ? list : await files.read(name)
+      } catch { return me() ? 'locked' : null }
+      if (!surveyed || removing > 0 || doubt.get()) return null
+      const [trips, one] = [counted(list), counted(file)]
+      if (!trips || !one || trips.mark !== mark || one.mark !== mark || !readPage('/trips', trips.result)) return null
+      if (name !== LIST && !idsIn(trips.result).has(name)) return null
+      const page = readPage(path, one.result)
+      return page && { page, at: one.at }
+    },
+
+    /** Whether there is anything, so that it has to be checked against the list. Removes what is too old. */
+    any: async (): Promise<boolean> => await survey() === 'known' && kept.size > 0,
+    /** Without the list no ledger is shown. */
+    needsList: () => surveyed && kept.size > 0 && !kept.has(LIST),
+  }
+}
+export type Keeping = ReturnType<typeof createKeeping>
