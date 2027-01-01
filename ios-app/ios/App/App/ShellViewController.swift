@@ -29,8 +29,9 @@ class ShellViewController: UIViewController {
         if #available(iOS 17.0, *) { view.keyboardLayoutGuide.usesBottomSafeArea = false }
         NSLayoutConstraint.activate([
             page.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            page.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            page.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            // An iPhone Duo has the time and the back button at the side
+            page.view.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            page.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             page.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
         page.didMove(toParent: self)
