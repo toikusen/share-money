@@ -1215,10 +1215,86 @@ const TESTS = {
     await page.getByLabel('名字').waitFor()
     check(await page.getByRole('dialog').getByRole('button', { name: /專屬綁定連結|自己的帳號加入了/ }).count() === 0, 'a link of one member')
   },
+  async 'blocked, then reported: the name goes, no amount moves, and it all comes back'(browser) {
+    await Promise.all(['light', 'dark'].map(async scheme => {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `要封鎖的${scheme}`, short = PEOPLE.mei.id.slice(0, 4)
+      const me = await somebody(`小封${scheme}`, '週五聚餐'), { id } = await managed(name, { owner: me, other: PEOPLE.mei })
+      await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.mei.id}"}', false);
+        SELECT create_expense_once(gen_random_uuid(), '${id}', '難聽的', 1000, 'TWD', '${PEOPLE.mei.id}', now(), '${JSON.stringify([{ user_id: me.id, amount: 1000 }])}', NULL);`)
+      const back = async title => { await phone.swift('left', {}); await until(title, () => phone.bar.title === title) }
+      /** The ledger as it is the moment it opens: nothing from before may be shown first */
+      const look = async () => { await openLedger(phone, name); return (await page.locator('main').innerText()).replace(/\s+/g, ' ') }
+      const amounts = text => text.match(/NT\$ ?[\d,.]+/g).join()
+      const openMei = async () => {
+        await openPart(phone, name, '3 人含 1 位臨時成員', '成員')
+        await page.getByRole('button', { name: /張小美/ }).click()
+      }
+      const dialog = page.getByRole('dialog')
+      await signIn(phone, me)
+      const before = await look()
+      check(before.includes('張小美') && before.includes('難聽的'), before)
+      await back('我的帳本')
+
+      await openMei()
+      await dialog.getByRole('button', { name: '封鎖這位成員' }).click()
+      check((await dialog.innerText()).includes('金額不會變'), 'says first what it does')
+      await phone.shot('block-asking')
+      await dialog.getByRole('button', { name: '確定封鎖' }).click()
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByText(`已封鎖的成員 ${short}`).first().waitFor()
+      await back(name)
+      await back('我的帳本')
+      const blocked = await look()
+      check(!/張小美|難聽的/.test(blocked) && blocked.includes(`已封鎖的成員 ${short}`), blocked)
+      check(amounts(blocked) === amounts(before), `amounts: ${amounts(blocked)}, before ${amounts(before)}`)
+      await phone.shot('blocked')
+      await page.getByRole('button', { name: /已收起的費用/ }).click()
+      await dialog.getByRole('button', { name: /^看原文/ }).click()
+      await dialog.getByText('難聽的').waitFor()
+      await phone.shot('blocked-original')
+      await phone.swift('left', {})
+      await dialog.waitFor({ state: 'detached' })
+      await back('我的帳本')
+
+      await openSettings(phone)
+      await page.getByText(`已封鎖的成員 ${short}`).waitFor()
+      await phone.shot('blocked-settings')
+      await page.getByRole('button', { name: /^解除封鎖/ }).click()
+      await page.getByText('沒有封鎖任何人。').waitFor()
+      await back('我的帳本')
+      const unblocked = await look()
+      check(unblocked === before, `unblocked: ${unblocked}`)
+      await back('我的帳本')
+
+      await openMei()
+      await dialog.getByRole('button', { name: '檢舉這位成員' }).click()
+      await dialog.getByRole('button', { name: '送出檢舉' }).click()
+      await dialog.getByText('已收到檢舉').waitFor()
+      await phone.swift('left', {})
+      await dialog.waitFor({ state: 'detached' })
+      await back(name)
+      await back('我的帳本')
+      // Of whom was only reported the name goes, not what they wrote
+      const reported = await look()
+      check(!reported.includes('張小美') && reported.includes(`已檢舉的成員 ${short}`) && reported.includes('難聽的'), reported)
+      check(amounts(reported) === amounts(before), `amounts: ${amounts(reported)}`)
+      await back('我的帳本')
+      await openSettings(phone)
+      await page.getByText('檢舉後收起了 1 筆').waitFor()
+      await page.getByRole('button', { name: '全部不再收起' }).click()
+      await page.getByRole('button', { name: '確定不再收起' }).click()
+      await page.getByText('檢舉後收起了').waitFor({ state: 'detached' })
+      await back('我的帳本')
+      const shown = await look()
+      check(shown === before, `shown again: ${shown}`)
+      check(phone.errors.length === 0, phone.errors.join())
+    }))
+  },
   async 'reports: an expense, a member, the ledger, an entry; without an answer and sent again it is one'(browser) {
     for (const scheme of ['light', 'dark']) {
       const phone = await iphone(browser, { scheme }), { page } = phone, name = `要檢舉的${scheme}`
-      const { id, mom } = await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+      // Somebody of their own: what is reported is hidden from them in every ledger, also of the tests next to this one
+      const me = await somebody(`小檢${scheme}`, '週五聚餐'), { id, mom } = await managed(name, { owner: PEOPLE.mei, other: me })
       const kept = () => sql(`SELECT coalesce(string_agg(r.kind || ' ' || (SELECT count(*) FROM report_snapshots s WHERE s.report_id = r.id), ', ' ORDER BY r.kind), '') FROM reports r WHERE r.trip_id = '${id}';`)
       const report = async button => {
         await button.click()
@@ -1226,7 +1302,7 @@ const TESTS = {
         check(/會對你收起來.*不會顯示名字和內容.*設定/s.test(await asked.innerText()), await asked.innerText())
         await asked.getByRole('button', { name: '送出檢舉' }).click()
       }
-      await signIn(phone)
+      await signIn(phone, me)
       await openLedger(phone, name)
       await page.getByRole('button', { name: /火鍋/ }).click()
       const asked = lose(phone, 'sendReport')
@@ -1239,7 +1315,9 @@ const TESTS = {
       await page.getByText('已收到檢舉').waitFor()
       check(await kept() === 'expense 1', await kept())
       await phone.shot('report-sent')
-      await page.getByRole('button', { name: '關閉', exact: true }).click()
+      // Its own 關閉 is in the native bar
+      await phone.swift('left', {})
+      await page.getByRole('dialog').waitFor({ state: 'detached' })
 
       await page.getByRole('link', { name: '設定', exact: true }).click()
       await report(page.getByRole('button', { name: '檢舉這本帳本的名稱' }))
@@ -1257,8 +1335,8 @@ const TESTS = {
         await report(page.getByRole('dialog').getByRole('button', { name: /^檢舉這位成員/ }))
         await page.getByText('已收到檢舉').waitFor()
         await phone.shot(`report-${typeof member === 'string' ? 'offline' : 'member'}`)
-        await page.keyboard.press('Escape')
-        if (await page.getByRole('dialog').count() > 0) await page.getByRole('button', { name: '取消', exact: true }).click()
+        await phone.swift('left', {})
+        await page.getByRole('dialog').waitFor({ state: 'detached' })
       }
       check(await kept() === 'activity 1, expense 1, member 1, member 1, trip 1', await kept())
       check(await one(`SELECT count(*) FROM reports WHERE target_id = '${mom}';`) === 1, 'the offline member')
