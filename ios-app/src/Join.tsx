@@ -4,7 +4,9 @@ import type { AppClaim, AppJoin } from '@/lib/app-ledger'
 import { forget, keep, readKept } from '@/lib/submission'
 import { useWrite } from '@/lib/use-write'
 import { joinView } from '@/lib/utils/join'
+import { refreshInPlace } from '@/lib/utils/refresh'
 import { write, type Trouble } from '@/lib/write'
+import { session } from './boot'
 import { invite, inviteIn } from './invite'
 import { useRouter } from 'next/navigation'
 
@@ -28,6 +30,7 @@ export function PasteInvite() {
   const router = useRouter()
   const [text, setText] = useState(invite.get)
   const [wrong, setWrong] = useState(false)
+  useEffect(() => invite.onUsed(path => setText(now => inviteIn(now, __SITE__) === path ? '' : now)), [])
 
   function open(event: React.FormEvent) {
     event.preventDefault()
@@ -53,11 +56,22 @@ export function PasteInvite() {
   )
 }
 
-/** Does nothing any more once the page was left, or somebody else signed in: the answer may come much later. */
-function useWhileHere() {
+/**
+ * The answer to an invite may come much later. Once the page was left nobody is
+ * moved: the page they are on gets the new data, and the link that worked is
+ * gone. Nothing at all happens when somebody else signed in.
+ */
+function useWorked(path: string) {
+  const router = useRouter()
   const here = useRef(false)
+  const [me] = useState(() => session.getState().user)
   useEffect(() => { here.current = true; return () => { here.current = false } }, [])
-  return (then: () => void) => { if (here.current) then() }
+  return (whileHere: () => void) => {
+    if (here.current) return whileHere()
+    if (session.getState().user !== me) return
+    invite.used(path)
+    void refreshInPlace(() => router.refresh())
+  }
 }
 
 /** Words of its own for an unknown outcome, and the page is asked for again when the link turned out different. */
@@ -71,7 +85,7 @@ function explained(reply: { tripId: string } | (Trouble & { code?: string }), un
 export function Join({ data, token }: { data: AppJoin; token: string }) {
   const router = useRouter()
   const { run, busy, trouble, setTrouble } = useWrite()
-  const whileHere = useWhileHere()
+  const worked = useWorked(`/join/${token}`)
   const [picked, setPicked] = useState<string>()
   const view = joinView(data.candidates, picked)
 
@@ -84,7 +98,7 @@ export function Join({ data, token }: { data: AppJoin; token: string }) {
     // Refused: choose again from what is left.
     if ('changed' in reply) setPicked(undefined)
     return reply
-  }, reply => whileHere(() => enter(reply.tripId)), false)
+  }, reply => worked(() => enter(reply.tripId)), false)
   const choose = (as?: string) => { setTrouble(null); setPicked(as) }
 
   const { joined } = data
@@ -144,16 +158,22 @@ const claimKey = (user: string, token: string) => `claim:${user}:${token}`
 function useClaim(user: string, token: string) {
   const router = useRouter()
   const writing = useWrite()
-  const whileHere = useWhileHere()
+  const worked = useWorked(`/claim/${token}`)
   const key = claimKey(user, token)
   const claim = (shown: Shown) => void writing.run(async () => {
     const before = readKept<Shown>(key), kept = before ?? { id: token, sent: shown }
     keep(key, kept)
     const reply = explained(await write('claimMember', token, before?.sent ?? null), '不確定有沒有接手。可以再按一次，不會重複接手。')
     // A later refusal to even ask says nothing about the time before.
-    if (!('error' in reply) || 'changed' in reply || (!('unsure' in reply) && !before)) forget(key, kept)
+    if ('changed' in reply || ('error' in reply && !('unsure' in reply) && !before)) forget(key, kept)
     return reply
-  }, reply => whileHere(() => { invite.drop(); router.replace(`/trips/${reply.tripId}`) }), false)
+  }, reply => worked(() => {
+    // Not when it was left: opened again, the link then still leads to the ledger instead of 失效.
+    const kept = readKept<Shown>(key)
+    if (kept) forget(key, kept)
+    invite.drop()
+    router.replace(`/trips/${reply.tripId}`)
+  }), false)
   return { ...writing, claim }
 }
 

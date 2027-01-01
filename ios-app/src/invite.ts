@@ -11,9 +11,20 @@ export function inviteIn(text: string, site: string): string | null {
   return null
 }
 
+const listeners = new Set<(path: string) => void>()
+
 /** What was pasted stays until it worked, also when the login ends by itself. Whoever signs out takes it along. */
 export const invite = {
   get: () => localStorage.getItem(KEPT) ?? '',
   keep: (text: string) => localStorage.setItem(KEPT, text),
   drop: () => localStorage.removeItem(KEPT),
+  /** `path` worked after its page was left. Another link that was pasted since stays. */
+  used(path: string) {
+    if (inviteIn(invite.get(), __SITE__) === path) invite.drop()
+    listeners.forEach(listener => listener(path))
+  },
+  onUsed(listener: (path: string) => void) {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  },
 }

@@ -169,6 +169,17 @@ function lose(phone, name) {
   phone.onSite = async ({ request, send, route }) => { if (!isWrite(request, name)) return false; asked.times++; await send(); await route.abort(); return true }
   return asked
 }
+/** The server does it, and its answer waits for `go`. */
+function hold(phone, name) {
+  const held = { go: null, done: false }
+  phone.onSite = async ({ request, route, send }) => {
+    if (held.go || !isWrite(request, name)) return false
+    const answer = await send()
+    held.go = async () => { await route.fulfill(answer).catch(() => {}); held.done = true }
+    return true
+  }
+  return held
+}
 const quiet = ms => new Promise(done => setTimeout(done, ms))
 
 // ---------- Tests ----------
@@ -837,6 +848,35 @@ const TESTS = {
         await quiet(500)
         check(phone.bar.title === '我的帳本' && await page.evaluate(() => localStorage.getItem('invite')) === '新的連結', `${ledger}: at ${phone.bar.title}`)
       }
+    }
+  },
+  async 'joined or taken over after the page was left: the list has it, and only that link is used up'(browser) {
+    for (const [kind, name] of [['joinTrip', '晚到有加入'], ['claimMember', '晚到有接手']]) {
+      const phone = await iphone(browser), { page } = phone, { join, claim } = await invitedTo(name, '小華嬸'), link = kind === 'joinTrip' ? join : claim
+      const held = hold(phone, kind)
+      await signIn(phone)
+      await paste(phone, link)
+      if (kind === 'joinTrip') {
+        await page.getByRole('button', { name: '都不是，我是新成員' }).click()
+        await page.getByRole('button', { name: '確認加入' }).click()
+      } else await page.getByRole('button', { name: '確認', exact: true }).click()
+      await until('it is on its way', () => held.go)
+      await phone.swift('left', {})
+      await page.getByText('週五聚餐').waitFor()
+      const field = page.getByLabel('貼上邀請連結')
+      check(await field.inputValue() === link && await page.getByRole('link', { name }).count() === 0, `${name}: before the answer`)
+      await held.go()
+      await page.getByRole('link', { name }).waitFor({ timeout: 8_000 })
+      check(phone.bar.title === '我的帳本', `${name}: at ${phone.bar.title}`)
+      check(await field.inputValue() === '' && await page.evaluate(() => localStorage.getItem('invite')) === null, `${name}: the used link is still there`)
+      // The same link again: not 失效, it worked
+      await paste(phone, link)
+      if (kind === 'joinTrip') await page.getByText('你已經在這本帳本裡了').waitFor()
+      else {
+        await page.getByRole('button', { name: '看看結果' }).click()
+        await page.getByRole('heading', { name: '費用明細' }).waitFor()
+      }
+      check(phone.errors.length === 0, phone.errors.join())
     }
   },
   async 'an account deleted halfway: only the rest of it can be done'(browser) {
