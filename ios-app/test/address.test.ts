@@ -14,4 +14,12 @@ describe('the address the app is built for', () => {
   it('the released app only knows https, whatever the trial is set to', () => {
     expect(site('release', '172.20.10.2')).toMatch(/^https:\/\//)
   })
+  it('with everything the released app has, a trial still only knows this Mac, and lies elsewhere', () => {
+    const built = (mode: string) => { const { define, build } = config({ mode }); return [define!.__TRIAL__, build!.outDir!.split('/').at(-1)] }
+    expect([built('trial'), built('release')]).toEqual([['true', 'trial'], ['false', 'release']])
+    vi.stubEnv('TRIAL_WHOLE', '1')
+    expect([built('trial'), built('release')]).toEqual([['false', 'trial-whole'], ['false', 'release']])
+    expect(site('trial', 'localhost')).toBe('http://localhost:3377')
+    expect(() => site('trial', 'example.com')).toThrow('Not an address for trial')
+  })
 })

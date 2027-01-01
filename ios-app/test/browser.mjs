@@ -28,7 +28,8 @@ async function until(what, test, ms = 8_000) {
   throw new Error(`never: ${what}`)
 }
 
-if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'trial', '--logLevel', 'error'], { cwd: APP, env: { ...process.env, TRIAL_HOST: 'localhost' }, stdio: 'inherit' })
+// The second has what the trial leaves out: the notices, and the sign-in of the released app.
+if (!process.env.SKIP_BUILD) for (const TRIAL_WHOLE of ['', '1']) execFileSync('npx', ['vite', 'build', '--mode', 'trial', '--logLevel', 'error'], { cwd: APP, env: { ...process.env, TRIAL_HOST: 'localhost', TRIAL_WHOLE }, stdio: 'inherit' })
 
 // ---------- The Swift half ----------
 
@@ -46,7 +47,7 @@ function bridge() {
 }
 
 /** One iPhone. Its Keychain, files and storage outlive the app, as they do there. */
-async function iphone(browser, { scheme = 'light' } = {}) {
+async function iphone(browser, { scheme = 'light', app = 'trial' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
   const phone = { keychain: new Map(), files: new Map(), filesLocked: false, bar: {}, permission: 'prompt', registered: false, tapped: null, linked: null, locked: false, shared: [], mayShare: true, mayVibrate: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
   // Its own: the server gives a phone to the login that came last.
@@ -79,7 +80,7 @@ async function iphone(browser, { scheme = 'light' } = {}) {
   await context.addInitScript(bridge)
   await context.route(`${PAGE}/**`, route => {
     const file = new URL(route.request().url()).pathname
-    return route.fulfill({ path: path.join(APP, 'dist/trial', file === '/' ? 'index.html' : file) })
+    return route.fulfill({ path: path.join(APP, 'dist', app, file === '/' ? 'index.html' : file) })
   })
   // The page is not at capacitor://localhost here, so say that it is.
   const cors = { 'access-control-allow-origin': PAGE, 'access-control-allow-headers': 'authorization, x-write, apikey, content-type' }
@@ -483,8 +484,9 @@ const TESTS = {
     check(phone.errors.length === 0, phone.errors.join())
   },
   async 'notices refused, then allowed in the settings of the iPhone: registered on coming back'(browser) {
-    const phone = await iphone(browser), { page } = phone
+    const phone = await iphone(browser, { app: 'trial-whole' }), { page } = phone
     phone.permission = 'denied'
+    await page.getByRole('button', { name: '用信箱登入' }).click()
     await signIn(phone)
     await openSettings(phone)
     await page.getByText('通知已關閉').waitFor()
@@ -941,6 +943,8 @@ const TESTS = {
       let asked = 0
       phone.onSite = async ({ url }) => { if (url.pathname.startsWith('/api/app/claim/')) asked++; return false }
       await signIn(phone, PEOPLE.mei)
+      // The list of the one before has the same ledger, and lies under the sign-in page until then
+      await phone.page.getByLabel('信箱').waitFor({ state: 'detached' })
       await phone.page.getByText('京都五天').waitFor()
       await quiet(500)
       check(await at() === '#/trips' && asked === 0 && await phone.page.getByText('小華公').count() === 0, `${how}: somebody else gets it, at ${await at()}`)
@@ -1797,7 +1801,9 @@ const TESTS = {
       check(await page.getByText(KEPT).evaluate(e => e.getBoundingClientRect().top >= 0), 'the line is not at the top')
       await phone.shot('offline-ledger')
       await page.getByRole('button', { name: /火鍋/ }).click()
-      check((await page.getByRole('dialog').getByRole('button').allInnerTexts()).join() === '關閉', 'something to send on the details')
+      // All there are, also its own 關閉, which the bar shows instead
+      const inDetails = (await page.getByRole('dialog').locator('button, a, input, select, textarea').evaluateAll(all => all.map(e => e.textContent.trim()))).join()
+      check(inDetails === '關閉', `something to send on the details: ${inDetails}`)
       await phone.shot('offline-details')
       await phone.swift('left', {})
       await page.locator('[data-settlement]').click()
@@ -1896,11 +1902,13 @@ const TESTS = {
     const list = await scroll(phone, 400)
     await openLedger(phone, names[7])
     check(await scrolled(phone) === 0, 'the ledger does not start at the top')
-    const ledger = await scroll(phone, 150)
+    // Not so far that the way to the settlement is off the screen: pressing it would scroll it back first.
+    const ledger = await scroll(phone, 45)
+    check((await page.locator('[data-settlement]').boundingBox()).y >= 0, 'the way to the settlement is off the screen')
     await page.locator('[data-settlement]').click()
     await until('the settlement', () => phone.bar.title === '結算')
     check(await scrolled(phone) === 0, 'the settlement does not start at the top')
-    await scroll(phone, 60)
+    await scroll(phone, 90)
     await back(inLedger)
     check(await scrolled(phone) === ledger, `the ledger is at ${await scrolled(phone)}, not ${ledger}`)
     // After recording, the list has to be loaded again.
@@ -1958,7 +1966,7 @@ const TESTS = {
     await phone.swift('left', {})
     for (const [path, label] of [['/trips/new', '名稱'], [`/trips/${id}/settings`, '名稱'], ['/settings', '顯示名稱']]) {
       await page.evaluate(to => { window.location.hash = to }, path)
-      const field = page.getByLabel(label).first()
+      const field = page.getByRole('textbox', { name: label }).first()
       await field.fill('打到一半')
       await pull(phone); await stops(phone)
       check(await field.inputValue() === '打到一半', `${path}: what was typed is gone`)
@@ -1970,10 +1978,11 @@ const TESTS = {
     await pull(phone); await stops(phone)
   },
   async 'pulled down without a connection: tries again, and shows the real ones once it is back'(browser) {
-    const phone = await iphone(browser), { page } = phone, name = '離線下拉'
+    const phone = await iphone(browser), name = '離線下拉'
     await managed(name)
     const id = await keptLedger(phone, name)
     await openOffline(phone)
+    const { page } = phone
     await page.getByText(KEPT).waitFor()
     await pull(phone); await stops(phone)
     await page.getByText(KEPT).waitFor()
