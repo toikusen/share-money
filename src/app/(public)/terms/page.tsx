@@ -47,8 +47,8 @@ export default function TermsPage() {
 
       <Section title="三、帳號">
         <p>
-          本服務以 Google 帳號登入。你必須對透過你的帳號所發生的一切活動負責，
-          並確保登入用的 Google 帳號安全。發現帳號遭盜用時請儘速來信告知。
+          本服務以 Google 帳號登入，iPhone App 也可以用 Apple 帳號登入；已經有信箱帳號的人，也可以在 iPhone App 用信箱和密碼登入。你必須對透過你的帳號所發生的一切活動負責，
+          並確保登入用的 Google、Apple 帳號或信箱密碼安全。發現帳號遭盜用時請儘速來信告知。
         </p>
         <p>
           你可以隨時在「設定 → 危險區域 → 刪除帳號」刪除帳號。

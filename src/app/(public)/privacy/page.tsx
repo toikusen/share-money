@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { CONTACT_EMAIL, REPORTS_WITHIN } from '@/lib/site'
+import { REMOVE_FROM_APPLE } from '@/lib/utils/apple-left'
 
 export const metadata: Metadata = {
   title: '隱私政策 | ShareMoney',
@@ -34,7 +35,13 @@ export default function PrivacyPage() {
       <Section title="我們蒐集的資料">
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
           <li>
-            <strong className="text-ink">帳號資訊</strong>：你以 Google 帳號登入時提供的電子郵件地址、顯示名稱與頭像。
+            <strong className="text-ink">帳號資訊（Google）</strong>：你以 Google 帳號登入時提供的電子郵件地址、顯示名稱與頭像。
+          </li>
+          <li>
+            <strong className="text-ink">帳號資訊（Apple，只在 iPhone App）</strong>：你用 Apple 登入或連結 Apple 時，Apple 給我們的使用者代碼、電子郵件地址和姓名。你選「隱藏我的電子郵件」的話，我們只會拿到 Apple 產生的轉寄信箱，看不到你真正的信箱。姓名只在你的帳號還沒有名字時用來當顯示名稱，之後可以在設定裡改。Apple 不會給我們頭像。
+          </li>
+          <li>
+            <strong className="text-ink">Apple 的授權憑證</strong>：用 Apple 登入或連結後，我們會加密保存一份 Apple 發的憑證，只用來在你刪除帳號時向 Apple 撤銷授權。其他使用者看不到，也不會拿來做別的事。
           </li>
           <li>
             <strong className="text-ink">大頭貼（選填）</strong>：預設使用你的 Google 頭像，你可以改成自己上傳的照片或文字頭像；帳本建立者和他指定的管理者也可以替沒有帳號的臨時成員放照片。照片在你的裝置上裁切縮小後才上傳，不含拍攝地點等資訊。只有同帳本成員看得到，換掉或刪除帳號時會一併刪除。
@@ -43,7 +50,7 @@ export default function PrivacyPage() {
             <strong className="text-ink">你輸入的內容</strong>：帳本名稱、費用紀錄、分帳明細與相關備註。
           </li>
           <li>
-            <strong className="text-ink">推播訂閱資訊</strong>：若你開啟通知，我們會儲存瀏覽器產生的推播訂閱端點，用於傳送費用相關通知。
+            <strong className="text-ink">推播訂閱資訊</strong>：若你開啟通知，我們會儲存瀏覽器產生的推播訂閱端點；在 iPhone App 則是 Apple 發給這支手機的裝置代碼、代碼屬於正式或測試環境、App 版本和儲存時間。這些只用來傳送費用相關通知，iPhone 的通知會經由 Apple 送出。
           </li>
           <li>
             <strong className="text-ink">收款帳戶（選填）</strong>：你可以在設定中儲存銀行代碼、帳號與戶名，僅用於在結算時向與你同帳本的成員顯示收款方式，方便對方轉帳給你。此資料只有同帳本成員可見，可隨時在設定中刪除；刪除帳號時也會一併永久刪除。我們不會蒐集網路銀行帳號密碼、OTP 或金融卡資訊。
@@ -73,7 +80,8 @@ export default function PrivacyPage() {
 
       <Section title="資料儲存與委託處理">
         <p>
-          資料儲存於 Supabase（資料庫與登入驗證）並透過 Cloudflare 提供服務。登入採用 Google OAuth，我們不會取得或儲存你的 Google 密碼。
+          資料儲存於 Supabase（資料庫與登入驗證）並透過 Cloudflare 提供服務。登入由 Google 或 Apple 驗證（Apple 登入只在 iPhone App），我們不會取得或儲存你的 Google 或 Apple 密碼。
+          已經有信箱帳號的人，也可以在 iPhone App 用信箱和密碼登入，由 Supabase 驗證。
         </p>
       </Section>
 
@@ -117,15 +125,19 @@ export default function PrivacyPage() {
 
       <Section title="資料保留與刪除" id="account-deletion">
         <p>
-          你可以隨時刪除帳號：在 app 內前往「<strong className="text-ink">設定 → 危險區域 → 刪除帳號</strong>」，確認後立即生效。
+          你可以隨時刪除帳號：在 app 內前往「<strong className="text-ink">設定 → 危險區域 → 刪除帳號</strong>」，確認後就會開始刪除。
         </p>
         <p>刪除帳號時：</p>
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
-          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶與推播訂閱會被永久刪除。</li>
+          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶、推播訂閱與裝置代碼會被永久刪除。</li>
           <li>
             你在共同帳本中的費用與分帳紀錄屬於帳本成員共有，會以匿名形式（顯示為「已刪除使用者」）保留，讓其他成員仍能正確結算；這些紀錄不再包含任何可識別你的資訊。
           </li>
         </ul>
+        <p>
+          你的帳號用過 Apple 登入的話，我們會先請 Apple 撤銷授權，再刪除帳號；我們保存的 Apple 憑證會跟著登入帳號一起刪除。
+          Apple 沒有確認撤銷時，帳號會先留著，畫面會請你再試一次；你也可以選擇還是要刪除，再自己移除授權：{REMOVE_FROM_APPLE}
+        </p>
         <p>
           檢舉處理完滿 90 天後，我們留下的當時文字會在下一次有人檢舉，或我們查看檢舉時刪除。
           檢舉的其他紀錄（誰檢舉、哪一項、當時的帳本和成員名稱）會留著，刪除帳號後也是。
