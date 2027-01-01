@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { CONTACT_EMAIL, REPORTS_WITHIN } from '@/lib/site'
 
 export const metadata: Metadata = {
   title: '服務條款 | ShareMoney 分帳',
@@ -7,8 +8,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/terms' },
 }
 
-const UPDATED_AT = '2026-09-30'
-const CONTACT_EMAIL = 'tuyucheng0407@gmail.com'
+const UPDATED_AT = '2027-01-01'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -73,12 +73,18 @@ export default function TermsPage() {
 
       <Section title="五、禁止的使用方式">
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
+          <li>在名稱、照片、費用名稱或備註放不當的內容，例如辱罵、騷擾、威脅、歧視、色情或暴力。</li>
           <li>從事詐欺、洗錢或其他違法行為。</li>
           <li>未經授權存取他人帳本，或試圖規避權限控管。</li>
           <li>以自動化程式大量發送請求，影響服務穩定。</li>
           <li>對本服務進行還原工程、干擾或破壞。</li>
         </ul>
-        <p>違反上述任一項時，我們可以在不事先通知的情況下暫停或終止你的帳號。</p>
+        <p>
+          我們<strong className="text-ink">不容忍不當的內容，也不容忍騷擾他人的使用者</strong>。
+          看到時請按那一項的「檢舉」，或<Link href="/contact" className="text-accent hover:underline mx-1">聯絡我們</Link>。
+          我們會在{REPORTS_WITHIN}處理，必要時移除內容、停用帳號。
+        </p>
+        <p>違反上述任一項時，我們可以在不事先通知的情況下移除內容，或暫停、終止你的帳號。帳目的金額不會因此改變。</p>
       </Section>
 
       <Section title="六、計算結果的正確性">

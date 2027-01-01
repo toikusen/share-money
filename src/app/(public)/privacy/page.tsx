@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { CONTACT_EMAIL, REPORTS_WITHIN } from '@/lib/site'
 
 export const metadata: Metadata = {
   title: '隱私政策 | ShareMoney',
@@ -7,8 +8,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/privacy' },
 }
 
-const UPDATED_AT = '2026-12-28'
-const CONTACT_EMAIL = 'tuyucheng0407@gmail.com'
+const UPDATED_AT = '2027-01-01'
 
 function Section({ title, id, children }: { title: string; id?: string; children: React.ReactNode }) {
   return (
@@ -48,6 +48,9 @@ export default function PrivacyPage() {
           <li>
             <strong className="text-ink">收款帳戶（選填）</strong>：你可以在設定中儲存銀行代碼、帳號與戶名，僅用於在結算時向與你同帳本的成員顯示收款方式，方便對方轉帳給你。此資料只有同帳本成員可見，可隨時在設定中刪除；刪除帳號時也會一併永久刪除。我們不會蒐集網路銀行帳號密碼、OTP 或金融卡資訊。
           </li>
+          <li>
+            <strong className="text-ink">檢舉</strong>：有人檢舉時，我們會記下是誰檢舉、檢舉了哪一項，以及那一項當時的文字（名稱、標題或備註），不含金額和收款帳戶。
+          </li>
         </ul>
         <p>
           我們自己不蒐集精確位置、通訊錄或廣告識別碼，也沒有在服務中安裝分析工具。
@@ -59,6 +62,7 @@ export default function PrivacyPage() {
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
           <li>提供分帳功能：向同一帳本的成員顯示你的名稱、頭像與費用紀錄。</li>
           <li>傳送通知：在有新費用或分帳變動時推播提醒（可隨時在設定中關閉）。</li>
+          <li>防止不當內容：名稱、費用名稱和備註存檔前會自動比對不當字詞。有人檢舉時，我們會查看被檢舉的內容，並在{REPORTS_WITHIN}處理；不會告訴對方是誰檢舉的。</li>
           <li>我們不會將你的資料出售或提供給第三方作行銷用途。</li>
         </ul>
       </Section>
@@ -118,6 +122,10 @@ export default function PrivacyPage() {
             你在共同帳本中的費用與分帳紀錄屬於帳本成員共有，會以匿名形式（顯示為「已刪除使用者」）保留，讓其他成員仍能正確結算；這些紀錄不再包含任何可識別你的資訊。
           </li>
         </ul>
+        <p>
+          檢舉處理完滿 90 天後，我們留下的當時文字會在下一次有人檢舉，或我們查看檢舉時刪除。
+          檢舉的其他紀錄（誰檢舉、哪一項、當時的帳本和成員名稱）會留著，刪除帳號後也是。
+        </p>
         <p>
           若無法登入 app，也可來信 <a href={`mailto:${CONTACT_EMAIL}`} className="underline underline-offset-2">{CONTACT_EMAIL}</a> 申請刪除帳號與資料。
         </p>

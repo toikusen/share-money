@@ -71,6 +71,7 @@ export default async function LoginPage({
             使用 Google 帳號登入
           </button>
         </form>
+        <p className="mt-4 text-center text-xs text-ink-3">登入即表示同意<Link href="/terms" className="underline underline-offset-2 hover:text-ink">服務條款</Link></p>
       </div>
 
       {/* Public content links — also what search/AdSense crawlers land on. */}
@@ -83,6 +84,7 @@ export default async function LoginPage({
         <Link href="/settlement" className="hover:text-ink transition-colors">結算原理</Link>
         <Link href="/faq" className="hover:text-ink transition-colors">常見問題</Link>
         <Link href="/privacy" className="hover:text-ink transition-colors">隱私政策</Link>
+        <Link href="/contact" className="hover:text-ink transition-colors">聯絡我們</Link>
       </nav>
     </main>
   )

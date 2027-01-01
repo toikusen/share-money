@@ -4,6 +4,7 @@ import { deletion } from './deletion'
 import { EmailSignIn } from './EmailSignIn'
 import { native, type Phone } from './native'
 import { signInWithProvider, stoppedUsingApple, type Provider } from './sign-in'
+import { SiteLinks } from './SiteLinks'
 import { TrialSignIn } from './TrialSignIn'
 
 /** Only in the trial: gone from the released app together with everything it imports. */
@@ -62,6 +63,10 @@ export function SignIn({ again }: { again: boolean }) {
         {!Trial && (email
           ? <EmailSignIn onTrouble={setTrouble} note="已經有信箱帳號的人可以用密碼登入。新帳號請用 Apple 或 Google。" />
           : <button type="button" onClick={() => setEmail(true)} className="min-h-11 text-base text-accent-deep">用信箱登入</button>)}
+        <div className="mt-auto pt-6">
+          <p className="text-center text-sm text-ink-3 text-pretty">登入即表示同意服務條款，包括不可以放不當的內容。</p>
+          <SiteLinks pages={['terms', 'privacy', 'contact']} />
+        </div>
       </section>
     </div>
   )

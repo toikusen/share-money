@@ -8,6 +8,7 @@ import { refreshInPlace } from '@/lib/utils/refresh'
 import { write, type Trouble } from '@/lib/write'
 import { session } from './boot'
 import { invite, inviteIn } from './invite'
+import { SiteLinks } from './SiteLinks'
 import { useRouter } from 'next/navigation'
 
 const mainButton = 'min-h-14 w-full rounded-xl bg-accent px-4 py-3 text-lg font-semibold text-white wrap-anywhere disabled:opacity-50'
@@ -21,6 +22,7 @@ function Card({ title, text, children }: { title: string; text?: string; childre
         {text && <p className="mt-2 text-[1.0625rem] leading-relaxed text-ink-2 text-pretty wrap-anywhere">{text}</p>}
       </div>
       {children}
+      <SiteLinks pages={['contact']} />
     </main>
   )
 }
