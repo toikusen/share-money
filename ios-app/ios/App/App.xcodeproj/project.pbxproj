@@ -337,8 +337,8 @@
 				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				GOOGLE_IOS_CLIENT_ID = "";
-				GOOGLE_URL_SCHEME = "com.tuyucheng.sharemoney.google";
+				GOOGLE_IOS_CLIENT_ID = "938774695650-0c4td3d9p7km9upogbj4fhjfj0s8063l.apps.googleusercontent.com";
+				GOOGLE_URL_SCHEME = "com.googleusercontent.apps.938774695650-0c4td3d9p7km9upogbj4fhjfj0s8063l";
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

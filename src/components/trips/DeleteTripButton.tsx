@@ -2,7 +2,9 @@
 
 import { useRouter } from 'next/navigation'
 import { TroubleNote } from '@/components/TroubleNote'
+import { stillHere } from '@/lib/still-here'
 import { useWrite } from '@/lib/use-write'
+import { refreshInPlace } from '@/lib/utils/refresh'
 import { write } from '@/lib/write'
 
 export function DeleteTripButton({ tripId, label = '刪除' }: { tripId: string; label?: string }) {
@@ -11,7 +13,11 @@ export function DeleteTripButton({ tripId, label = '刪除' }: { tripId: string;
 
   function remove() {
     if (!confirm('確定要刪除這個帳本嗎？所有費用與分帳資料都會一併刪除。')) return
-    void run(() => write('deleteTrip', tripId), () => router.push('/trips'), false)
+    const here = stillHere()
+    void run(() => write('deleteTrip', tripId), () => {
+      if (here()) router.push('/trips')
+      else void refreshInPlace(() => router.refresh())
+    }, false)
   }
 
   return (

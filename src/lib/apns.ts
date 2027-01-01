@@ -1,5 +1,6 @@
 import type { createAdminClient } from '@/lib/supabase/admin'
 import type { AppDevice } from '@/lib/apns-request'
+import { signToken } from '@/lib/es256'
 
 type Admin = ReturnType<typeof createAdminClient>
 type Environment = AppDevice['environment']
@@ -37,20 +38,10 @@ function readSettings(): Settings | null {
 }
 
 const base64Url = (bytes: ArrayBuffer | Uint8Array) => Buffer.from(bytes as Uint8Array).toString('base64url')
-const encode = (value: object) => base64Url(new TextEncoder().encode(JSON.stringify(value)))
 
 /** Which key signs, without telling anything about it. */
 async function signerOf({ teamId, keyId, privateKey }: Key): Promise<string> {
   return base64Url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode([teamId, keyId, privateKey].join('\n'))))
-}
-
-async function sign({ teamId, keyId, privateKey }: Key, issuedAt: number): Promise<string> {
-  // A secret pasted on one line has \n as two characters
-  const der = Buffer.from(privateKey.replace(/\\n/g, '\n').replace(/-----[^-]+-----/g, '').replace(/\s/g, ''), 'base64')
-  const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' }
-  const secret = await crypto.subtle.importKey('pkcs8', der, algorithm, false, ['sign'])
-  const content = `${encode({ alg: 'ES256', kid: keyId })}.${encode({ iss: teamId, iat: issuedAt })}`
-  return `${content}.${base64Url(await crypto.subtle.sign(algorithm, secret, new TextEncoder().encode(content)))}`
 }
 
 const isDevice = (value: unknown): value is AppDevice => {
@@ -63,7 +54,7 @@ const isToken = (value: unknown): value is string => typeof value === 'string' &
 /** The provider token that all instances use: a new one of ours, or the one somebody else was quicker with. */
 async function renew(admin: Admin, key: Key, signer: string): Promise<string> {
   const issuedAt = Math.floor(Date.now() / 1000)
-  const offer = { p_signer: signer, p_token: await sign(key, issuedAt), p_issued_at: new Date(issuedAt * 1000).toISOString() }
+  const offer = { p_signer: signer, p_token: await signToken(key, { iss: key.teamId, iat: issuedAt }), p_issued_at: new Date(issuedAt * 1000).toISOString() }
   const { data, error } = await admin.rpc('share_provider_token', offer).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
   if (error || !isToken(data)) throw new Error(`No shared provider token: ${error?.code || 'refused'}`)
   return data

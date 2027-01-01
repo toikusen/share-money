@@ -14,6 +14,7 @@
 #   supabase/tests/run_local.sh late_requests # 0035: late requests, two connections, its rollback
 #   supabase/tests/run_local.sh late_settings # 0036: late settings, two connections, its rollback
 #   supabase/tests/run_local.sh device_tokens # 0037: whose phone it is, one provider token, two connections, its rollback
+#   supabase/tests/run_local.sh apple_sign_in # 0038: names, what is kept for Apple, who may sign up, its rollback
 #   KEEP=1 supabase/tests/run_local.sh          # leave the cluster running
 #
 # Needs initdb/pg_ctl/psql on PATH (e.g. brew install postgresql@17).
@@ -42,6 +43,7 @@ psql -q -v ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN BYPASSRLS;
+CREATE ROLE supabase_auth_admin NOLOGIN;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users (
   id uuid PRIMARY KEY,
@@ -77,15 +79,17 @@ for f in "$ROOT"/supabase/migrations/*.sql; do
   [[ "$f" == */0036_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0036 TEMPLATE postgres"
   # and for device_tokens.sh and 0037
   [[ "$f" == */0037_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0037 TEMPLATE postgres"
+  # and for apple_sign_in.sh and 0038
+  [[ "$f" == */0038_* ]] && psql -q -d template1 -c "CREATE DATABASE before_0038 TEMPLATE postgres"
   psql -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>"$DATA/err" || { echo "MIGRATION FAILED: $f"; cat "$DATA/err"; exit 1; }
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l | tr -d ' ')"
 
-race=0 avatars=0 managers=0 writes=0 notices=0 late=0 settings=0 devices=0
+race=0 avatars=0 managers=0 writes=0 notices=0 late=0 settings=0 devices=0 apple=0
 if [[ $# -gt 0 ]]; then
   files=()
-  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; elif [[ "$a" == notice_functions ]]; then notices=1; elif [[ "$a" == late_requests ]]; then late=1; elif [[ "$a" == late_settings ]]; then settings=1; elif [[ "$a" == device_tokens ]]; then devices=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
-else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1 notices=1 late=1 settings=1 devices=1; fi
+  for a in "$@"; do if [[ "$a" == bind_race ]]; then race=1; elif [[ "$a" == avatar_migration ]]; then avatars=1; elif [[ "$a" == manager_migration ]]; then managers=1; elif [[ "$a" == write_requests ]]; then writes=1; elif [[ "$a" == notice_functions ]]; then notices=1; elif [[ "$a" == late_requests ]]; then late=1; elif [[ "$a" == late_settings ]]; then settings=1; elif [[ "$a" == device_tokens ]]; then devices=1; elif [[ "$a" == apple_sign_in ]]; then apple=1; else files+=("$ROOT/supabase/tests/$a.sql"); fi; done
+else files=("$ROOT"/supabase/tests/*_smoke.sql); race=1 avatars=1 managers=1 writes=1 notices=1 late=1 settings=1 devices=1 apple=1; fi
 
 fail=0
 for f in ${files[@]+"${files[@]}"}; do
@@ -140,5 +144,10 @@ if [[ $devices == 1 ]]; then
   if out="$("$ROOT/supabase/tests/device_tokens.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
     echo "PASS  device_tokens ($(grep -c '^ok' <<<"$out") checks)"
   else echo "FAIL  device_tokens"; echo "$out"; fail=1; fi
+fi
+if [[ $apple == 1 ]]; then
+  if out="$("$ROOT/supabase/tests/apple_sign_in.sh" 2>&1)" && grep -q "ALL PASS" <<<"$out"; then
+    echo "PASS  apple_sign_in ($(grep -c '^ok' <<<"$out") checks)"
+  else echo "FAIL  apple_sign_in"; echo "$out"; fail=1; fi
 fi
 exit $fail

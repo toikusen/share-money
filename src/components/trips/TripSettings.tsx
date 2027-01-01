@@ -35,51 +35,67 @@ type Props = {
 const headingClass = 'mb-2 text-lg font-bold text-ink'
 const sectionClass = 'border-t border-edge pt-4'
 
-/** 「設定」: everything about the ledger itself. Lists only what this person may do, deleting last. */
-export function TripSettings({ tripId, name, type, startDate, endDate, isCreator, foreignCurrency, exchangeRate, rates, accounts, versions }: Props) {
+/** 「設定」 on the page of a ledger */
+export function TripSettings(props: Props) {
+  const { tripId, isCreator, foreignCurrency, rates, accounts } = props
   const [open, setOpen] = useState<'settings' | 'managers' | null>(null)
-  // The form that was opened stays until it is saved: when somebody else starts a
-  // currency, or records the first expense, another one would replace it with the input.
-  const [opened, setOpened] = useState<{ rates: Props['rates']; currency: ForeignCurrency | null } | null>(null)
-  const form = opened ?? { rates, currency: foreignCurrency }
-  const onSaved = () => setOpened(null)
-  // Any member may start a foreign currency or correct the rate
-  const currency = form.rates
-    ? <TripCurrencyEditor tripId={tripId} currency={form.currency} rate={exchangeRate} rates={form.rates} versions={versions} onSaved={onSaved} />
-    : form.currency && <RateForm tripId={tripId} currency={form.currency} rate={exchangeRate} versions={versions} />
-  if (!isCreator && !currency) return null
+  if (!isCreator && !rates && !foreignCurrency) return null
 
   return (
     <>
-      <button type="button" onClick={() => { setOpened({ rates, currency: foreignCurrency }); setOpen('settings') }}
+      <button type="button" onClick={() => setOpen('settings')}
         className="min-h-11 min-w-11 rounded-lg px-1 text-right font-semibold text-accent-deep focus-visible:outline-2 focus-visible:outline-accent">
         設定
       </button>
       {open === 'settings' && (
         <MemberSheet title="帳本設定" step="settings" onClose={() => setOpen(null)}>
-          {isCreator && (
-            <EditTripInfoForm tripId={tripId} name={name} type={type} startDate={startDate} endDate={endDate} versions={versions} onSaved={() => setOpen(null)} />
-          )}
-          {currency && (
-            <section className={isCreator ? sectionClass : ''}>
-              <h3 className={headingClass}>外幣</h3>
-              {currency}
-            </section>
-          )}
-          {isCreator && (
-            <>
-              <section className={sectionClass}>
-                <h3 className={headingClass}>管理者</h3>
-                <button type="button" onClick={() => setOpen('managers')} className={`${quietClass} bg-fill`}>設定管理者</button>
-              </section>
-              <section className={sectionClass}>
-                <DeleteTripButton tripId={tripId} label="刪除帳本" />
-              </section>
-            </>
-          )}
+          <TripSettingsForms {...props} onSaved={() => setOpen(null)} onManagers={() => setOpen('managers')} />
         </MemberSheet>
       )}
       {open === 'managers' && <ManagerSettings tripId={tripId} members={accounts} onClose={() => setOpen(null)} />}
+    </>
+  )
+}
+
+type FormsProps = Omit<Props, 'accounts'> & {
+  /** Name, type and dates */
+  onSaved: () => void
+  onManagers: () => void
+}
+
+/** Everything about the ledger itself. Lists only what this person may do, deleting last. */
+export function TripSettingsForms({ tripId, name, type, startDate, endDate, isCreator, foreignCurrency, exchangeRate, rates, versions, onSaved, onManagers }: FormsProps) {
+  // The form that was opened stays until it is saved: when somebody else starts a
+  // currency, or records the first expense, another one would replace it with the input.
+  const [opened, setOpened] = useState<{ rates: Props['rates']; currency: ForeignCurrency | null } | null>({ rates, currency: foreignCurrency })
+  const form = opened ?? { rates, currency: foreignCurrency }
+  // Any member may start a foreign currency or correct the rate
+  const currency = form.rates
+    ? <TripCurrencyEditor tripId={tripId} currency={form.currency} rate={exchangeRate} rates={form.rates} versions={versions} onSaved={() => setOpened(null)} />
+    : form.currency && <RateForm tripId={tripId} currency={form.currency} rate={exchangeRate} versions={versions} />
+
+  return (
+    <>
+      {isCreator && (
+        <EditTripInfoForm tripId={tripId} name={name} type={type} startDate={startDate} endDate={endDate} versions={versions} onSaved={onSaved} />
+      )}
+      {currency && (
+        <section className={isCreator ? sectionClass : ''}>
+          <h3 className={headingClass}>外幣</h3>
+          {currency}
+        </section>
+      )}
+      {isCreator && (
+        <>
+          <section className={sectionClass}>
+            <h3 className={headingClass}>管理者</h3>
+            <button type="button" onClick={onManagers} className={`${quietClass} bg-fill`}>設定管理者</button>
+          </section>
+          <section className={sectionClass}>
+            <DeleteTripButton tripId={tripId} label="刪除帳本" />
+          </section>
+        </>
+      )}
     </>
   )
 }

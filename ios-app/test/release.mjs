@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const [app] = process.argv.slice(2)
 const mac = hostname().replace(/\.local$/, '')
-const TRIAL = ['trial.test', '試用', 'grant_type=password', 'type:"password"', 'type="password"', 'type:`password`', 'http://', 'localhost', '127.0.0.1', '.local:', mac, ':3377', ':54377']
+const TRIAL = ['trial.test', '試用', 'http://', 'localhost', '127.0.0.1', '.local:', mac, ':3377', ':54377']
 const PLIST = ['NSAppTransportSecurity', 'NSAllowsLocalNetworking', 'NSAllowsArbitraryLoads', 'NSLocalNetworkUsageDescription']
 /** React and SVG name their standards by address; nothing is ever loaded from there. */
 const NAMES = /http:\/\/www\.w3\.org\/[\w/]+/g
@@ -36,7 +36,8 @@ if (app) {
   for (const mode of ['trial', 'release']) execFileSync('npx', ['vite', 'build', '--mode', mode, '--logLevel', 'error'], { cwd: HERE, stdio: 'inherit' })
   report('the released page has nothing of the trial', found(path.join(HERE, 'dist/release'), TRIAL))
   const inTrial = found(path.join(HERE, 'dist/trial'), TRIAL)
-  report('and the words looked for are the right ones', ['trial.test', '試用', 'grant_type=password', ':3377', ':54377'].filter(word => !inTrial.some(f => f.endsWith(word))))
+  report('and the words looked for are the right ones', ['trial.test', '試用', ':3377', ':54377'].filter(word => !inTrial.some(f => f.endsWith(word))))
+  report('signing in with a password is in both', ['trial', 'release'].filter(mode => !found(path.join(HERE, 'dist', mode), ['grant_type=password']).length))
   const notices = dir => ['開啟通知', '通知已開啟'].filter(word => found(path.join(HERE, dir), [word]).length)
   report('the trial, which may not get notices, does not offer them', notices('dist/trial'))
   report('the released app does', notices('dist/release').length === 2 ? [] : ['開啟通知'])

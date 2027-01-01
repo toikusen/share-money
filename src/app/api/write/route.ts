@@ -1,10 +1,11 @@
+import { saveAppleGrantAction } from '@/lib/actions/apple'
 import { switchAvatarAction, uploadAvatarAction } from '@/lib/actions/avatars'
 import {
   confirmSettlementAction, createExpenseAction, createSettlementAction, deleteExpenseAction,
   rejectSettlementAction, updateExpenseAction, wasRecordedAction,
 } from '@/lib/actions/expenses'
 import {
-  addOfflineMemberAction, createMemberClaimAction, mergeOfflineMemberAction, previewMemberMergeAction,
+  addOfflineMemberAction, claimMemberAction, createMemberClaimAction, joinLedgerAction, mergeOfflineMemberAction, previewMemberMergeAction,
   removeOfflineMemberAction, renameOfflineMemberAction, setTripManagerAction, unbindMemberAction,
 } from '@/lib/actions/members'
 import { deleteAccountAction, deletePaymentAccountAction, signOutAction, updateDisplayNameAction, upsertPaymentAccountAction } from '@/lib/actions/profile'
@@ -24,6 +25,8 @@ const WRITES = {
   confirmSettlement: confirmSettlementAction,
   rejectSettlement: rejectSettlementAction,
   wasRecorded: wasRecordedAction,
+  joinTrip: joinLedgerAction,
+  claimMember: claimMemberAction,
   addOfflineMember: addOfflineMemberAction,
   renameOfflineMember: renameOfflineMemberAction,
   removeOfflineMember: removeOfflineMemberAction,
@@ -41,6 +44,7 @@ const WRITES = {
   upsertPaymentAccount: upsertPaymentAccountAction,
   deletePaymentAccount: deletePaymentAccountAction,
   deleteAccount: deleteAccountAction,
+  saveAppleGrant: saveAppleGrantAction,
   signOut: signOutAction,
   switchAvatar: switchAvatarAction,
   uploadAvatar: uploadAvatarAction,

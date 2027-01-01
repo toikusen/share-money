@@ -11,7 +11,8 @@ import { readLedger } from '@/lib/ledger'
 import { inBackground } from '@/lib/background'
 import { sendPushToUsers } from '@/lib/push'
 import { memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
-import { writeError } from '@/lib/utils/rpc-outcome'
+import { UNSURE, writeError } from '@/lib/utils/rpc-outcome'
+import { joinErrorMessage } from '@/lib/utils/join'
 import { howToGoOn, isStamp, OLD_PAGE, settingReply, stampParams, type SettingReply, type Stamp } from '@/lib/utils/setting'
 import { mergeError, type MergeChoices, type MergeError, type MergePreview, type MergeReviewData, type UndoResult } from '@/lib/utils/member-merge'
 import { isRate } from '@/lib/utils/currency'
@@ -47,56 +48,51 @@ async function notifyMembers(
   }
 }
 
-export async function joinTripAction(inviteToken: string) {
+/** Not in the ledger. `code`: what the database said, or SIGNED_OUT, NO_ANSWER or UNKNOWN. */
+type NotIn = { code: string; error: string; unsure?: true }
+
+/** Joins, as a new member or taking over the offline member `offlineId`. Going to the ledger is up to whoever asked. */
+export async function joinLedgerAction(inviteToken: string, offlineId: string | null): Promise<{ tripId: string } | NotIn> {
   const supabase = await createClient()
   const caller = await getCaller(supabase)
-  if (!caller.user) {
-    if (!caller.signedOut) return { error: caller.error }
-    redirect(`/login?next=${encodeURIComponent(`/join/${inviteToken}`)}`)
+  if (!caller.user) return { code: caller.signedOut ? 'SIGNED_OUT' : 'NO_ANSWER', error: caller.error }
+
+  const { data, error } = offlineId === null
+    ? await supabase.rpc('join_trip', { p_invite_token: inviteToken })
+    : await supabase.rpc('join_trip_as', { p_invite_token: inviteToken, p_offline_id: offlineId })
+  const row = offlineId === null ? null : (data as { trip_id: string; offline_name: string; already_done: boolean }[] | null)?.[0]
+  const tripId = offlineId === null ? data as string | null : row?.trip_id
+  if (error || !tripId) {
+    const code = error?.message.match(/^[A-Z_]{6,}$/)?.[0] ?? 'UNKNOWN'
+    if (code === 'UNKNOWN') console.error('Failed to join a ledger', error)
+    return { ...(error ? writeError(error, joinErrorMessage(code)) : { error: UNSURE, unsure: true }), code }
   }
 
-  const { data, error } = await supabase.rpc('join_trip', {
-    p_invite_token: inviteToken,
-  })
-
-  if (error) {
-    if (error.message.includes('INVALID_TOKEN')) {
-      redirect('/join/invalid')
-    }
-    return { error: error.message }
-  }
+  const me = caller.user.id
+  // already_done = double click or retry: everyone was told the first time.
+  if (row && !row.already_done) inBackground(startedAt => notifyMembers(startedAt, supabase, tripId, me, me, name => memberBoundPayload(name, row.offline_name, false, tripId)))
 
   revalidatePath('/trips')
-  revalidatePath(`/trips/${data}`)
-  redirect(`/trips/${data}`)
+  revalidatePath(`/trips/${tripId}`)
+  return { tripId }
+}
+
+export async function joinTripAction(inviteToken: string) {
+  const joined = await joinLedgerAction(inviteToken, null)
+  if ('tripId' in joined) redirect(`/trips/${joined.tripId}`)
+  if (joined.code === 'SIGNED_OUT') redirect(`/login?next=${encodeURIComponent(`/join/${inviteToken}`)}`)
+  if (joined.code === 'INVALID_TOKEN') redirect('/join/invalid')
+  return { error: joined.error }
 }
 
 /** Joins and takes over one offline member (「你是裡面的哪一位？」), all or nothing. */
 export async function joinTripAsAction(inviteToken: string, offlineId: string) {
   const joinPath = `/join/${encodeURIComponent(inviteToken)}`
-  const supabase = await createClient()
-  const caller = await getCaller(supabase)
-  if (!caller.user) {
-    if (!caller.signedOut) redirect(`${joinPath}?error=JOIN_FAILED`)
-    redirect(`/login?next=${encodeURIComponent(joinPath)}`)
-  }
-
-  const { data, error } = await supabase.rpc('join_trip_as', { p_invite_token: inviteToken, p_offline_id: offlineId })
-  const row = (data as { trip_id: string; offline_name: string; already_done: boolean }[] | null)?.[0]
-  if (error || !row) {
-    if (error?.message.includes('INVALID_TOKEN')) redirect('/join/invalid')
-    const code = error?.message.match(/^[A-Z_]{6,}$/)?.[0]
-    if (!code) console.error('Failed to join as an offline member', error)
-    redirect(`${joinPath}?error=${code ?? 'JOIN_FAILED'}`)
-  }
-
-  const me = caller.user.id
-  // already_done = double click or retry: everyone was told the first time.
-  if (!row.already_done) inBackground(startedAt => notifyMembers(startedAt, supabase, row.trip_id, me, me, name => memberBoundPayload(name, row.offline_name, false, row.trip_id)))
-
-  revalidatePath('/trips')
-  revalidatePath(`/trips/${row.trip_id}`)
-  redirect(`/trips/${row.trip_id}`)
+  const joined = await joinLedgerAction(inviteToken, offlineId)
+  if ('tripId' in joined) redirect(`/trips/${joined.tripId}`)
+  if (joined.code === 'SIGNED_OUT') redirect(`/login?next=${encodeURIComponent(joinPath)}`)
+  if (joined.code === 'INVALID_TOKEN') redirect('/join/invalid')
+  redirect(`${joinPath}?error=${['NO_ANSWER', 'UNKNOWN'].includes(joined.code) ? 'JOIN_FAILED' : joined.code}`)
 }
 
 export async function addOfflineMemberAction(tripId: string, name: string) {
@@ -132,28 +128,57 @@ export async function createMemberClaimAction(offlineId: string) {
   return { url: `${await getRequestSiteUrl()}/claim/${data}` }
 }
 
-/** Binds the offline member behind `token` to the signed-in account; refused for someone already in the trip. */
-export async function claimOfflineMemberAction(token: string) {
+/** The clocks of the website and the database may differ by this much. */
+const CLOCKS_APART_MS = 60_000
+
+/** From when on a claim can be the one that got no answer; null = not a time that loadAppClaim gave out. */
+function claimedFrom(since: unknown): string | null {
+  const time = typeof since === 'string' ? Date.parse(since) : NaN
+  return !Number.isNaN(time) && new Date(time).toISOString() === since ? new Date(time - CLOCKS_APART_MS).toISOString() : null
+}
+
+/**
+ * Binds the offline member behind `token` to the signed-in account; refused for someone already in the trip.
+ *
+ * The link works once. `before`: what it showed, and when, when it was sent
+ * without an answer; if the caller has taken over that member since, that is the
+ * answer. Without a time it is not looked for: it could be another ledger of the
+ * same name from long ago.
+ */
+export async function claimMemberAction(token: string, before: { trip: string; member: string; since: string } | null): Promise<{ tripId: string } | NotIn> {
   const supabase = await createClient()
   const caller = await getCaller(supabase)
-  if (!caller.user) {
-    if (!caller.signedOut) redirect(`/claim/${encodeURIComponent(token)}?error=NO_ANSWER`)
-    redirect(`/login?next=${encodeURIComponent(`/claim/${token}`)}`)
-  }
+  if (!caller.user) return { code: caller.signedOut ? 'SIGNED_OUT' : 'NO_ANSWER', error: caller.error }
+  const me = caller.user.id
 
   const { data, error } = await supabase.rpc('claim_offline_member', { p_token: token })
   const row = (data as { trip_id: string; offline_name: string; merged: boolean }[] | null)?.[0]
   if (error || !row) {
     const code = error?.message.match(/[A-Z_]{6,}/)?.[0] ?? 'UNKNOWN'
-    redirect(`/claim/${encodeURIComponent(token)}?error=${code}`)
+    const from = claimedFrom(before?.since)
+    if (code === 'INVALID_CLAIM' && before && from) {
+      // Row security: only ledgers the caller is in
+      const { data: done, error: unknown } = await supabase.from('activity_logs').select('trip_id, trips!inner(name)')
+        .eq('action', 'member.bound').eq('actor_id', me).eq('details->>offline_name', before.member).eq('trips.name', before.trip).gte('created_at', from)
+        .order('created_at', { ascending: false }).limit(1)
+      if (unknown) return { code: 'UNKNOWN', error: UNSURE, unsure: true }
+      if (done[0]) return { tripId: done[0].trip_id as string }
+    }
+    return { ...(error ? writeError(error, code === 'UNKNOWN' ? '剛剛沒有接手成功，請再試一次。' : claimErrorMessage(code)) : { error: UNSURE, unsure: true }), code }
   }
 
-  const me = caller.user.id
   inBackground(startedAt => notifyMembers(startedAt, supabase, row.trip_id, me, me, name => memberBoundPayload(name, row.offline_name, row.merged, row.trip_id)))
 
   revalidatePath('/trips')
   revalidatePath(`/trips/${row.trip_id}`)
-  redirect(`/trips/${row.trip_id}`)
+  return { tripId: row.trip_id }
+}
+
+export async function claimOfflineMemberAction(token: string) {
+  const claimed = await claimMemberAction(token, null)
+  if ('tripId' in claimed) redirect(`/trips/${claimed.tripId}`)
+  if (claimed.code === 'SIGNED_OUT') redirect(`/login?next=${encodeURIComponent(`/claim/${token}`)}`)
+  redirect(`/claim/${encodeURIComponent(token)}?error=${claimed.code}`)
 }
 
 const LEDGER = {

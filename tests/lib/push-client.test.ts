@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { enablePush, leavePush } from '@/lib/push-client'
-import { saveSubscriptionAction } from '@/lib/actions/push'
+import { deleteSubscriptionAction, saveSubscriptionAction } from '@/lib/actions/push'
 
 vi.mock('@/lib/actions/push', () => ({
   saveSubscriptionAction: vi.fn(),
@@ -74,5 +74,17 @@ describe('leavePush', () => {
     await vi.advanceTimersByTimeAsync(5_000)
     expect(left).toHaveBeenCalled()
     vi.useRealTimers()
+  })
+})
+
+describe('leavePush', () => {
+  it.each([[false, 1], [true, 0]])('the server knows already: %s', async (serverKnows, told) => {
+    vi.clearAllMocks()
+    stubBrowser()
+    const sub = { endpoint: 'https://push.example/ep', unsubscribe }
+    vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub } }) } })
+    await leavePush(serverKnows)
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    expect(deleteSubscriptionAction).toHaveBeenCalledTimes(told)
   })
 })

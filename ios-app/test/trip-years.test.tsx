@@ -13,6 +13,8 @@ vi.mock('@/components/trips/TripMembers', () => ({ TripMembers: () => null }))
 vi.mock('@/components/trips/TripSettings', () => ({ TripSettings: () => null }))
 vi.mock('@/components/expenses/AddExpenseModal', () => ({ AddExpenseModal: () => null }))
 vi.mock('@/components/expenses/ExpenseList', () => ({ ExpenseList: () => null }))
+vi.mock('../src/Join', () => ({ PasteInvite: () => null }))
+vi.mock('../src/Settings', () => ({ AskForNotices: () => null }))
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: 'me' }),
   createClient: async () => ({

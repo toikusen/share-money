@@ -5,6 +5,7 @@ import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarCropper } from '@/components/avatar/AvatarCropper'
 import { TroubleNote } from '@/components/TroubleNote'
 import { useWrite } from '@/lib/use-write'
+import { inWords } from '@/lib/words'
 import { write } from '@/lib/write'
 
 type Props = {
@@ -81,7 +82,7 @@ export function AvatarEditor({ id, name, photo, guest = false, offerGoogle = fal
           e.target.value = '' // so the same file can be picked again
         }}
       />
-      {error && <p role="alert" className="rounded-lg bg-owe/5 px-3 py-2 text-sm text-owe">{error}</p>}
+      {error && <p role="alert" className="rounded-lg bg-owe/5 px-3 py-2 text-sm text-owe">{inWords(error)}</p>}
       <TroubleNote trouble={trouble} onChange={setTrouble} />
       <p className="text-xs text-ink-4">只有同一本帳的成員看得到。改用別的之後，原本上傳的照片會刪除。</p>
       {image && <AvatarCropper image={image} memberId={memberId} onClose={() => setImage(null)} />}

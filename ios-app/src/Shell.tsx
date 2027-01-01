@@ -1,23 +1,35 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { native, type Bar } from './native'
 
-const heading = (dialog: Element) => document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent ?? ''
+/** The website's windows: most are boxes of its own, some the browser's */
+export const OPEN_WINDOW = '[role="dialog"], dialog[open]'
+const windowOnTop = () => [...document.querySelectorAll(OPEN_WINDOW)].at(-1)
+/** Its own 取消 or 關閉; cannot be pressed while it is saving. In ours it is hidden with the title by app.css. */
+const closeButton = (dialog: Element) =>
+  [...dialog.querySelectorAll<HTMLButtonElement>(dialog.tagName === 'DIALOG' ? 'button' : ':scope > :first-child button')].find(button => /^(取消|關閉)$/.test(button.textContent ?? ''))
+
+/** Empty when the sheet shows it itself: those are long and would be cut off. Without an aside like 臨時成員. */
+function heading(dialog: Element): string {
+  const title = document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')
+  if (!title || (dialog.tagName === 'DIALOG' && dialog.hasAttribute('data-own-title'))) return ''
+  return [...title.childNodes].filter(node => !(node instanceof Element && node.hasAttribute('data-aside'))).map(node => node.textContent).join('')
+}
 
 /** The window on top, as text, so that React only hears about real changes. */
 function topWindow(): string {
-  const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)
+  const dialog = windowOnTop()
   if (!dialog) return ''
-  return JSON.stringify([heading(dialog), dialog.hasAttribute('data-no-close') ? '' : dialog.tagName === 'FORM' ? '取消' : '關閉'])
+  return JSON.stringify([heading(dialog), dialog.hasAttribute('data-no-close') ? '' : dialog.tagName === 'DIALOG' ? closeButton(dialog)?.textContent ?? '關閉' : dialog.tagName === 'FORM' ? '取消' : '關閉'])
 }
 function watchWindows(changed: () => void) {
   const observer = new MutationObserver(changed)
-  observer.observe(document.body, { childList: true, subtree: true })
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['open'] })
   return () => observer.disconnect()
 }
 
 /**
  * The native bar at the top. The website's windows are pages here: their title
- * goes into the bar, and its left button closes them the way Escape does.
+ * goes into the bar, and its left button presses their own 取消, or Escape.
  */
 export function Shell({ title, back }: { title: string; back: (() => void) | null }) {
   const open = useSyncExternalStore(watchWindows, topWindow)
@@ -34,7 +46,11 @@ export function Shell({ title, back }: { title: string; back: (() => void) | nul
     const listening = native.addListener('left', () => {
       if (!topWindow()) { back?.(); return }
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      const dialog = windowOnTop()
+      const close = dialog && closeButton(dialog)
+      // Not every window listens for Escape.
+      if (close) close.click()
+      else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     return () => { void listening.then(handle => handle.remove()) }
   }, [back])

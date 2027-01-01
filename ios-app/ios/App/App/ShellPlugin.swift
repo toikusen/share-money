@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Capacitor
 import GoogleSignIn
 import Security
@@ -11,7 +12,7 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     let jsName = "Shell"
     let pluginMethods: [CAPPluginMethod] = [
         "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices",
-        "registerForNotices", "unregisterForNotices", "signInWithGoogle"
+        "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     struct Bar {
@@ -27,6 +28,7 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(registered), name: .capacitorDidRegisterForRemoteNotifications, object: nil)
         center.addObserver(self, selector: #selector(notRegistered), name: .capacitorDidFailToRegisterForRemoteNotifications, object: nil)
+        center.addObserver(self, selector: #selector(appleRevoked), name: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil)
     }
 
     @objc func setBar(_ call: CAPPluginCall) {
@@ -35,6 +37,22 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         DispatchQueue.main.async {
             self.show?(bar)
             call.resolve()
+        }
+    }
+
+    // MARK: - Share sheet
+
+    @objc func share(_ call: CAPPluginCall) {
+        guard let url = URL(string: call.getString("url") ?? ""), url.scheme?.hasPrefix("http") == true else { return call.reject("no link") }
+        DispatchQueue.main.async {
+            // One on top of another cannot be shown, and would never answer.
+            guard let screen = self.bridge?.viewController, screen.presentedViewController == nil else { return call.reject("cannot open") }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            // Without a place to come from an iPad refuses it
+            sheet.popoverPresentationController?.sourceView = screen.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: screen.view.bounds.midX, y: screen.view.bounds.midY, width: 0, height: 0)
+            sheet.popoverPresentationController?.permittedArrowDirections = []
+            screen.present(sheet, animated: true) { call.resolve() }
         }
     }
 
@@ -107,7 +125,8 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         call.resolve([
             "version": "\(info("CFBundleShortVersionString")) (\(info("CFBundleVersion")))",
             "environment": environment,
-            "google": !info("GIDClientID").isEmpty
+            "google": !info("GIDClientID").isEmpty,
+            "apple": mayUseApple
         ])
     }
 
@@ -188,5 +207,78 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
                 GIDSignIn.sharedInstance.signOut()
             }
         }
+    }
+
+    // MARK: - Apple
+
+    /// Only the Release configuration is signed with App.entitlements.
+    private var mayUseApple: Bool {
+        #if DEBUG
+        return false
+        #else
+        return true
+        #endif
+    }
+
+    private var appleCall: CAPPluginCall?
+
+    @objc func signInWithApple(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.mayUseApple, let nonce = call.getString("nonce") else { return call.reject("Apple is not set up", "NOT_SET_UP") }
+            guard self.appleCall == nil, self.bridge?.viewController?.view.window != nil else { return call.reject("cannot open", "FAILED") }
+            self.appleCall = call
+            let request = ASAuthorizationAppleIDProvider().createRequest()
+            request.requestedScopes = [.fullName, .email]
+            request.nonce = nonce
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = self
+            controller.presentationContextProvider = self
+            controller.performRequests()
+        }
+    }
+
+    @objc func appleState(_ call: CAPPluginCall) {
+        ASAuthorizationAppleIDProvider().getCredentialState(forUserID: call.getString("user") ?? "") { state, error in
+            // An error comes together with a state that means nothing.
+            if error != nil { return call.reject("Apple does not say") }
+            switch state {
+            case .authorized: call.resolve(["state": "authorized"])
+            case .revoked: call.resolve(["state": "revoked"])
+            case .notFound: call.resolve(["state": "notFound"])
+            default: call.resolve(["state": "unknown"])
+            }
+        }
+    }
+
+    @objc private func appleRevoked(_ notification: Notification) {
+        notifyListeners("appleRevoked", data: [:], retainUntilConsumed: true)
+    }
+}
+
+extension ShellPlugin: ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        bridge?.viewController?.view.window ?? ASPresentationAnchor()
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        let call = appleCall
+        appleCall = nil
+        guard let person = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let token = person.identityToken.flatMap({ String(data: $0, encoding: .utf8) }) else {
+            call?.reject("not signed in", "FAILED")
+            return
+        }
+        call?.resolve([
+            "idToken": token,
+            "code": person.authorizationCode.flatMap { String(data: $0, encoding: .utf8) } ?? "",
+            "name": person.fullName.map { PersonNameComponentsFormatter().string(from: $0) } ?? "",
+            "user": person.user
+        ])
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        let call = appleCall
+        appleCall = nil
+        call?.reject("not signed in", (error as? ASAuthorizationError)?.code == .canceled ? "CANCELLED" : "FAILED")
     }
 }

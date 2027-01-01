@@ -13,6 +13,15 @@ import * as write from '@/app/api/write/route'
 import * as photo from '@/app/avatars/[userId]/[version]/route'
 import * as trips from '@/app/api/app/trips/route'
 import * as ledger from '@/app/api/app/trips/[id]/route'
+import * as activity from '@/app/api/app/trips/[id]/activity/route'
+import * as members from '@/app/api/app/trips/[id]/members/route'
+import * as tripSettings from '@/app/api/app/trips/[id]/settings/route'
+import * as review from '@/app/api/app/review/route'
+import * as newTrip from '@/app/api/app/trips/new/route'
+import * as join from '@/app/api/app/join/[token]/route'
+import * as claim from '@/app/api/app/claim/[token]/route'
+import * as settings from '@/app/api/app/settings/route'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { buildSettlementView } from '@/lib/utils/settlement-view'
 
 const APP = 'capacitor://localhost'
@@ -31,6 +40,8 @@ let total: Record<string, number>
 let recorded: Map<unknown, string>
 /** What the database answers to save_device_token and forget_device_token */
 let devices: () => Response
+/** Any other function of the database, by name */
+let rpc: Record<string, (who: string | undefined, body: Record<string, unknown>) => Response>
 
 const json = (value: unknown, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } })
 const toDatabase = () => calls.filter(c => c.path.startsWith('/rest/'))
@@ -49,11 +60,27 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     recorded.set(body.p_request_id, JSON.stringify(body))
     return json(before === undefined ? 'created' : before === JSON.stringify(body) ? 'already_done' : 'changed')
   }
+  // The one who did it, and the names in it, as they were asked for
+  if (name === 'activity_logs' && searchParams.has('actor_id')) return json((who === 'user-b' ? tables[name] ?? [] : []).filter(log => {
+    const { actor_id, details, trips: { name: trip }, created_at } = log as { actor_id: string; details: { offline_name: string }; trips: { name: string }; created_at: string }
+    const fits = (column: string, value: string) => !searchParams.has(column) || searchParams.get(column) === `eq.${value}`
+    return fits('actor_id', actor_id) && fits('details->>offline_name', details.offline_name) && fits('trips.name', trip)
+      && created_at >= (searchParams.get('created_at')?.replace('gte.', '') ?? '')
+  }))
   if (name.endsWith('_device_token')) return devices()
   if (name === 'rpc/get_avatar_image') return json(who ? [{ mime: 'image/png', image: 'AAEC' }] : [])
+  if (rpc[name.replace('rpc/', '')]) return rpc[name.replace('rpc/', '')](who, body)
   if (name.startsWith('rpc/')) return json([])
-  if (name !== 'trips') return json([])
+  if (name !== 'trips') {
+    // Row security: only 乙 is in the ledger
+    const rows = who === 'user-b' ? tables[name] ?? [] : []
+    selects.push(searchParams.get('select') ?? '')
+    return json(rows, 200, { 'content-range': `${rows.length ? `0-${rows.length - 1}` : '*'}/${total[name] ?? rows.length}` })
+  }
   selects.push(searchParams.get('select') ?? '')
+  // Found by its invite link: only 乙 is in it
+  if (searchParams.has('invite_token')) return json(who === 'user-b' ? [{ id: TRIP }] : [])
+  if (searchParams.get('select') === 'id,name') return json(who === 'user-b' ? tables.trips.map(trip => ({ id: (trip as { id: string }).id, name: (trip as { name: string }).name })) : [])
   // Row security: only 乙 is in the ledger
   const rows = who !== 'user-b' ? [] : tables.trips.map(trip => searchParams.has('id')
     ? { ...ledgerRow(searchParams, { trip, members: tables.members, expenses: tables.expenses }), ...Object.fromEntries(Object.entries(total).map(([list, count]) => [`${list}_count`, [{ count }]])) }
@@ -69,9 +96,9 @@ const spent = (id: string, by: string, amount: number, currency: string, shares:
 })
 
 beforeEach(() => {
-  calls = []; selects = []; total = {}; recorded = new Map(); devices = () => new Response(null, { status: 204 })
+  calls = []; selects = []; total = {}; recorded = new Map(); rpc = {}; devices = () => new Response(null, { status: 204 })
   sendPush.mockReset(); notices.mockReset()
-  auth = who => who ? json({ id: who, aud: 'authenticated', email: `${who}@example.com` }) : json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT' }, 403)
+  auth = who => who ? json({ id: who, aud: 'authenticated', email: `${who}@example.com`, identities: [] }) : json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT' }, 403)
   tables = {
     trips: [{ id: TRIP, name: '東京', type: 'travel', created_by: 'user-b', created_at: '2026-01-01', start_date: null, end_date: null, foreign_currency: 'JPY', exchange_rate: 0.2134 }],
     members: ['user-b', 'user-c', 'user-d'].map(person),
@@ -232,11 +259,11 @@ describe('the phone that notices go to', () => {
 })
 
 describe('which writes the app may ask for', () => {
-  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice']
-  const refused = ['createSettlement', 'confirmSettlement', 'rejectSettlement', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
-    'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'createTrip', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip',
-    'updateDisplayName', 'upsertPaymentAccount', 'deletePaymentAccount', 'deleteAccount', 'signOut', 'switchAvatar', 'uploadAvatar']
-  it('counts all 29', () => expect(open.length + refused.length).toBe(29))
+  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice', 'createSettlement', 'confirmSettlement', 'rejectSettlement', 'createTrip', 'joinTrip', 'claimMember',
+    'updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount', 'saveAppleGrant', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
+    'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip']
+  const refused = ['upsertPaymentAccount', 'deletePaymentAccount', 'signOut']
+  it('counts all 32', () => expect(open.length + refused.length).toBe(32))
   it.each(refused)('%s: refused, and says so', async name => {
     const reply = await post(name, [], bearer(B))
     expect(reply.status).toBe(200)
@@ -304,7 +331,8 @@ describe('the ledger for the app', () => {
   })
   it('asks for no bank account and no invite link', async () => {
     await readTrips(bearer(B)); await readLedger(bearer(B))
-    expect(selects).toHaveLength(2)
+    // The ledgers, the caller's own name, and the ledger
+    expect(selects).toHaveLength(3)
     expect(calls.map(c => c.path).join()).not.toMatch(/payment/)
     expect(selects.join()).not.toMatch(/payment|account|bank|invite_token|\*/)
   })
@@ -338,5 +366,396 @@ describe('the ledger for the app', () => {
   it('foreign amounts without a rate are marked', async () => {
     (tables.trips[0] as { exchange_rate: unknown }).exchange_rate = null
     expect((await result(await readLedger(bearer(B)))).rateMissing).toBe(true)
+  })
+})
+
+describe('the other screens', () => {
+  const readActivity = (headers: Record<string, string>, id = TRIP) => activity.GET(get(headers), { params: Promise.resolve({ id }) })
+  const readReview = (headers: Record<string, string>) => review.GET(get(headers))
+  beforeEach(() => {
+    tables.trip_members = tables.members
+    tables.activity_logs = [{ id: 'l1', action: 'expense.created', details: { title: '拉麵' }, created_at: '2026-01-01T00:00:00Z', actor_id: 'user-c', actor: { display_name: 'user-c' } }]
+    tables.expense_splits = [{ expense_id: 'e1', settlement: { id: 'e1', amount: 50, currency: 'TWD', paid_at: '2026-01-01T00:00:00Z', trip_id: TRIP, paid_by: 'user-c', trip: { name: '東京' }, payer: { display_name: 'user-c' } } }]
+  })
+
+  it('what was done in the ledger, and what waits for me', async () => {
+    expect(await result(await readActivity(bearer(B)))).toEqual({
+      me: 'user-b', trip: { id: TRIP, name: '東京' }, names: { 'user-b': 'user-b', 'user-c': 'user-c', 'user-d': 'user-d' }, rows: tables.activity_logs,
+    })
+    expect(await result(await readReview(bearer(B)))).toEqual({ me: 'user-b', settlements: [expect.objectContaining({ id: 'e1', tripId: TRIP, amount: 50, payerName: 'user-c', self: false })] })
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
+    expect(selects.join()).not.toMatch(/payment|account|bank|invite_token|\*/)
+  })
+  it('nothing for somebody who is not in the ledger, also when the database would show it', async () => {
+    expect((await readActivity(bearer(A))).status).toBe(404)
+    expect((await readActivity(bearer(B), 'x')).status).toBe(404)
+    tables.trip_members = ['user-c', 'user-d'].map(person)
+    const left = await readActivity(bearer(B))
+    expect(left.status).toBe(404)
+    expect(await result(left)).toEqual({ error: expect.any(String) })
+    expect((await result(await readReview(bearer(A)))).settlements).toEqual([])
+  })
+  it.each([['no token', {}], ['a token that ended', bearer(tokenOf('nobody'))], ['no token at all in it', { authorization: 'Bearer ' }]])('%s, with a good cookie: refused', async (_, headers) => {
+    for (const reply of [await readActivity(headers as Record<string, string>), await readReview(headers as Record<string, string>)]) expect(reply.status).toBe(401)
+    expect(toDatabase()).toEqual([])
+  })
+  it('Auth does not answer: not a login that ended, and nothing is shown', async () => {
+    auth = () => json({ msg: 'x' }, 500)
+    for (const reply of [await readActivity(bearer(B)), await readReview(bearer(B))]) expect(reply.status).toBe(503)
+  })
+  it.each(['trip_members', 'activity_logs', 'expense_splits'])('%s cannot be read: no page rather than an empty one', async table => {
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => new URL(input).pathname.endsWith(`/${table}`) ? json({ code: 'XX000', message: 'x' }, 500) : network(input, init))
+    expect((await (table === 'expense_splits' ? readReview : readActivity)(bearer(B))).status).toBe(500)
+  })
+  it.each(['createSettlement', 'confirmSettlement', 'rejectSettlement'])('%s with a token that ended: refused before the database', async name => {
+    expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
+    expect(toDatabase()).toEqual([])
+  })
+})
+
+describe('a new ledger, and links into one', () => {
+  const TOKEN = 'b0000000-0000-4000-8000-00000000000a'
+  const C = tokenOf('user-c')
+  const readNew = (headers: Record<string, string>) => newTrip.GET(get(headers))
+  const readJoin = (headers: Record<string, string>, token = TOKEN) => join.GET(get(headers), { params: Promise.resolve({ token }) })
+  const readClaim = (headers: Record<string, string>, token = TOKEN) => claim.GET(get(headers), { params: Promise.resolve({ token }) })
+  const readAll = (headers: Record<string, string>) => Promise.all([readNew(headers), readJoin(headers), readClaim(headers)])
+  const refuse = (message: string, code = 'P0001', status = 400) => () => json({ code, message }, status)
+  beforeEach(() => {
+    people.set(C, 'user-c')
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => String(input).includes('rter.info') ? rates() : network(input, init))
+    rates = async () => json({ USDTWD: { Exrate: 32 }, USDJPY: { Exrate: 160 } })
+    rpc = {
+      peek_trip_invite: who => json(who === 'user-c' ? [{ offline_id: 'dad', member_name: '爸爸', expense_count: 3, amount: 999 }] : []),
+      peek_member_claim: () => json([{ trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null, trip_id: TRIP }]),
+      join_trip: () => json(TRIP),
+      join_trip_as: () => json([{ trip_id: TRIP, offline_name: '爸爸', already_done: false }]),
+      claim_offline_member: () => json([{ trip_id: TRIP, offline_name: '爸爸', merged: false }]),
+    }
+  })
+  let rates: () => Promise<Response>
+
+  it('the rates, or none when the other website is slow or broken', async () => {
+    expect(await result(await readNew(bearer(C)))).toMatchObject({ me: 'user-c', rates: { JPY: 0.2 } })
+    rates = async () => { throw new Error('down') }
+    expect((await result(await readNew(bearer(C)))).rates.JPY).toBeNull()
+    vi.useFakeTimers()
+    try {
+      rates = () => new Promise(() => {})
+      const late = readNew(bearer(C))
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect((await result(await late)).rates.JPY).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+  it('somebody who is not in the ledger sees names and how many entries, no ledger and no amounts', async () => {
+    expect(await result(await readJoin(bearer(C)))).toEqual({ me: 'user-c', candidates: [{ offline_id: 'dad', member_name: '爸爸', expense_count: 3 }], joined: null })
+    expect(await result(await readClaim(bearer(C)))).toEqual({ me: 'user-c', trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null, seen_at: expect.stringMatching(/^\d{4}-.*Z$/) })
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-c']))
+  })
+  it('the time of a link is from before it was read, and only there for one that counts', async () => {
+    let asked = 0
+    const peek = rpc.peek_member_claim
+    rpc.peek_member_claim = (who, body) => { asked = Date.now(); vi.setSystemTime(asked + 5_000); return peek(who, body) }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try { expect(Date.parse((await result(await readClaim(bearer(C)))).seen_at)).toBeLessThanOrEqual(asked) } finally { vi.useRealTimers() }
+    rpc.peek_member_claim = refuse('INVALID_CLAIM')
+    expect(await result(await readClaim(bearer(C)))).not.toHaveProperty('seen_at')
+  })
+  it('a member hears that they are in it', async () => {
+    expect(await result(await readJoin(bearer(B)))).toEqual({ me: 'user-b', candidates: [], joined: TRIP })
+  })
+  it('a link that is none, and a database that does not answer, are two things', async () => {
+    rpc.peek_trip_invite = refuse('INVALID_TOKEN'); rpc.peek_member_claim = refuse('INVALID_CLAIM')
+    for (const reply of [await readJoin(bearer(C)), await readClaim(bearer(C)), await readJoin(bearer(C), 'x'), await readClaim(bearer(C), 'x')]) {
+      expect(reply.status).toBe(404)
+      expect(await result(reply)).toEqual({ error: expect.stringContaining('連結') })
+    }
+    rpc.peek_trip_invite = rpc.peek_member_claim = refuse('x', 'XX000', 500)
+    for (const reply of [await readJoin(bearer(C)), await readClaim(bearer(C))]) expect(reply.status).toBe(500)
+  })
+  it.each([['no token', {}], ['a token that ended', bearer(tokenOf('nobody'))]])('%s, with a good cookie: refused', async (_, headers) => {
+    for (const reply of await readAll(headers as Record<string, string>)) expect(reply.status).toBe(401)
+    expect(toDatabase()).toEqual([])
+  })
+  it('Auth does not answer: nothing is shown', async () => {
+    auth = () => json({ msg: 'x' }, 500)
+    for (const reply of await readAll(bearer(C))) expect(reply.status).toBe(503)
+  })
+  it.each(['createTrip', 'joinTrip', 'claimMember'])('%s with a token that ended: refused before the database', async name => {
+    expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
+    expect(toDatabase()).toEqual([])
+  })
+  it('joining answers with the ledger, and says who could not', async () => {
+    expect(await result(await post('joinTrip', [TOKEN, null], bearer(C)))).toEqual({ tripId: TRIP })
+    expect(await result(await post('joinTrip', [TOKEN, 'dad'], bearer(C)))).toEqual({ tripId: TRIP })
+    rpc.join_trip_as = refuse('MEMBER_UNAVAILABLE')
+    expect(await result(await post('joinTrip', [TOKEN, 'dad'], bearer(C)))).toEqual({ code: 'MEMBER_UNAVAILABLE', error: expect.stringContaining('剛剛被別人選走') })
+    rpc.join_trip = refuse('x', '', 502)
+    expect(await result(await post('joinTrip', [TOKEN, null], bearer(C)))).toMatchObject({ unsure: true })
+  })
+  it('a link used without an answer: sent again it says which ledger, unless it was not me', async () => {
+    const shown = { trip: '東京', member: '爸爸', since: '2026-05-01T12:00:00.000Z' }, again = async (before: object | null) => result(await post('claimMember', [TOKEN, before], bearer(B)))
+    expect(await again(null)).toEqual({ tripId: TRIP })
+    rpc.claim_offline_member = refuse('INVALID_CLAIM')
+    expect(await again(shown)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    const mine = { trip_id: TRIP, actor_id: 'user-b', details: { offline_name: '爸爸' }, trips: { name: '東京' }, created_at: '2026-05-01T12:00:05.000Z' }
+    for (const other of [{ actor_id: 'user-c' }, { details: { offline_name: '媽媽' } }, { trips: { name: '大阪' } }, { created_at: '2026-04-30T12:00:00.000Z' }]) {
+      tables.activity_logs = [{ ...mine, ...other }]
+      expect(await again(shown), JSON.stringify(other)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    }
+    tables.activity_logs = [mine]
+    expect(await again(shown)).toEqual({ tripId: TRIP })
+    // The clock of the database may be a little behind
+    tables.activity_logs = [{ ...mine, created_at: '2026-05-01T11:59:30.000Z' }]
+    expect(await again(shown)).toEqual({ tripId: TRIP })
+    calls = []
+    for (const since of [undefined, null, '', 'x', 0, 1777636800000, {}, ['2026-05-01T12:00:00.000Z'], '2026-05-01', '2026-13-01T12:00:00.000Z', '2026-05-01T12:00:00.000Z,x']) {
+      expect(await again({ ...shown, since }), JSON.stringify(since)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    }
+    // What the website sends
+    expect(await again(null)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    expect(calls.map(c => c.path).join()).not.toContain('activity_logs')
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => new URL(input).pathname.endsWith('/activity_logs') ? json({ code: 'XX000', message: 'x' }, 500) : network(input, init))
+    expect(await again(shown)).toMatchObject({ unsure: true })
+  })
+})
+
+describe('the settings', () => {
+  const read = (headers: Record<string, string>) => settings.GET(get(headers))
+  const mine = { display_name: '小美', setting_versions: { name: 2 }, deleted_at: null as string | null }
+  let profile: unknown
+  beforeEach(() => {
+    profile = mine
+    rpc = { get_my_avatar: () => json([{ mode: 'upload', google_url: 'https://lh3.googleusercontent.com/x', version: TRIP }]) }
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const response = await network(input, init)
+      return new URL(input).pathname.endsWith('/profiles') && profile ? json(profile) : response
+    })
+  })
+
+  it('are those of 乙, without a bank account', async () => {
+    expect(await result(await read(bearer(B)))).toEqual({
+      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com', photo: `/avatars/user-b/${TRIP}`, offerGoogle: true,
+    })
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
+    expect(calls.map(c => c.path).join() + selects.join()).not.toMatch(/payment|account|bank|\*/)
+  })
+  it('deleted halfway: says so and nothing else', async () => {
+    profile = { ...mine, deleted_at: '2026-01-01' }
+    expect(await result(await read(bearer(B)))).toEqual({ me: 'user-b', deleted: true })
+  })
+  it('no versions, or no profile: an error instead of a form that cannot be saved', async () => {
+    for (const broken of [{ ...mine, setting_versions: null }, { display_name: 'x' }]) {
+      profile = broken
+      expect((await read(bearer(B))).status).toBe(500)
+    }
+  })
+  it('without the photo the rest still works', async () => {
+    rpc.get_my_avatar = () => json({ code: 'XX000', message: 'x' }, 500)
+    expect(await result(await read(bearer(B)))).toMatchObject({ name: '小美', photo: null, offerGoogle: false })
+  })
+  it.each([['no token', {}], ['a token that ended', bearer(tokenOf('nobody'))]])('%s, with a good cookie: refused', async (_, headers) => {
+    expect((await read(headers as Record<string, string>)).status).toBe(401)
+    expect(toDatabase()).toEqual([])
+  })
+  it('Auth does not answer: nothing is shown', async () => {
+    auth = () => json({ msg: 'x' }, 500)
+    expect((await read(bearer(B))).status).toBe(503)
+  })
+  it.each(['updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount', 'saveAppleGrant'])('%s with a token that ended: refused, nothing is touched', async name => {
+    vi.mocked(createAdminClient).mockReset()
+    expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
+    expect(toDatabase()).toEqual([])
+    expect(createAdminClient).not.toHaveBeenCalled()
+  })
+  it('a name from the form of somebody else is not saved', async () => {
+    const reply = await post('updateDisplayName', [{ requestId: TRIP, versions: { name: 1 }, earlier: [] }, 'user-a', {}], bearer(B))
+    expect(await result(reply)).toEqual({ error: expect.stringContaining('帳號換了') })
+    expect(toDatabase()).toEqual([])
+  })
+  it('deletes the owner of the token, not of the cookie, and never says so when it stopped halfway', async () => {
+    const touched: unknown[] = [], deleteUser = vi.fn().mockResolvedValue({ error: null })
+    const only = (column: string, id: string) => { touched.push([column, id]); return Promise.resolve({ error: null }) }
+    vi.mocked(createAdminClient).mockReturnValue({ from: () => ({ delete: () => ({ eq: only }), update: () => ({ eq: only }), select: () => ({ eq: () => ({ abortSignal: async () => ({ data: [], error: null }) }) }) }), auth: { admin: { deleteUser } } } as never)
+    expect(await result(await post('deleteAccount', [], bearer(B)))).toEqual({ success: true })
+    expect(touched).toEqual([['user_id', 'user-b'], ['user_id', 'user-b'], ['id', 'user-b']])
+    expect(deleteUser).toHaveBeenCalledExactlyOnceWith('user-b')
+    deleteUser.mockResolvedValue({ error: { message: 'x' } })
+    expect(await result(await post('deleteAccount', [], bearer(B)))).toMatchObject({ unsure: true })
+  })
+})
+
+/** Every write of the screens 成員 and 帳本設定: with what, what the database function is called, and who it refuses how. */
+const stamp = { requestId: 'r1', versions: { name: 1, type: 1, dates: 1, rate: 1, manager: 1 }, earlier: [] }
+const MANAGE: [string, unknown[], string, string, string | null][] = [
+  // name, arguments, function, refusal of somebody who is not in the ledger, refusal of a member without the right (null = every member may)
+  ['addOfflineMember', [TRIP, '爸爸'], 'add_offline_member', 'NOT_MEMBER', null],
+  ['renameOfflineMember', [stamp, TRIP, 'user-d', '老爸'], 'save_profile_name', 'NOT_MEMBER', null],
+  ['removeOfflineMember', [TRIP, 'user-d', '爸爸'], 'remove_offline_member', 'NOT_MEMBER', null],
+  ['createMemberClaim', ['user-d'], 'create_member_claim', 'NOT_MEMBER', 'NOT_OWNER'],
+  ['previewMemberMerge', [TRIP, 'user-d', 'user-c', {}], 'preview_member_merge', 'NOT_MEMBER', 'NOT_OWNER'],
+  ['mergeOfflineMember', [TRIP, 'user-d', 'user-c', 'v1', {}, 0.2134], 'merge_offline_member', 'NOT_MEMBER', 'NOT_OWNER'],
+  ['unbindMember', [TRIP, 'user-c'], 'unbind_member', 'NOT_MEMBER', 'NOT_OWNER'],
+  ['setTripManager', [stamp, TRIP, 'user-c', true], 'save_trip_manager', 'NOT_MEMBER', 'NOT_OWNER'],
+  ['updateExchangeRate', [stamp, TRIP, 'JPY', 0.21], 'save_trip_rate', 'NOT_MEMBER', null],
+  ['updateTripCurrency', [stamp, TRIP, 'JPY', 0.21, '開啟'], 'save_trip_currency', 'NOT_MEMBER', null],
+]
+const ended = bearer(tokenOf('nobody'))
+const refusal = (message: string) => json({ code: 'P0001', message }, 400)
+
+describe('the members and the ledger itself', () => {
+  const form = () => { const info = new FormData(); for (const [key, value] of Object.entries({ name: '京都', type: 'travel', date_mode: 'none' })) info.set(key, value); return info }
+  /** updateTripInfo comes with a form */
+  function postInfo(headers: Record<string, string>) {
+    const body = form()
+    body.set('$form', '1'); body.set('$name', 'updateTripInfo'); body.set('$args', JSON.stringify([stamp, TRIP, ['name']]))
+    return write.POST(new Request('http://localhost:3000/api/write', { method: 'POST', body, headers: { 'x-write': '1', ...headers } }))
+  }
+
+  it.each([...MANAGE.map(([name, args]) => [name, (headers: Record<string, string>) => post(name, args, headers)] as const),
+    ['updateTripInfo', postInfo] as const, ['deleteTrip', (headers: Record<string, string>) => post('deleteTrip', [TRIP], headers)] as const,
+  ])('%s with a token that ended and a good cookie: refused before the database', async (_, send) => {
+    expect(await result(await send(ended))).toEqual({ error: expect.any(String), access: 'login' })
+    expect(toDatabase()).toEqual([])
+  })
+
+  it.each(MANAGE)('%s: asks the database as the owner of the token, and says who may not', async (name, args, fn, outside, member) => {
+    for (const message of [outside, member]) {
+      if (!message) continue
+      rpc = { [fn]: () => refusal(message) }
+      calls = []
+      const said = await result(await post(name, args, bearer(B)))
+      expect(said.error).toMatch(/[一-鿿]/)
+      expect(said).not.toHaveProperty('success')
+      expect(said.unsure).toBeUndefined()
+      expect(calls.filter(c => c.path.endsWith(`/${fn}`)).map(c => c.who)).toEqual(['user-b'])
+    }
+    expect(sendPush).not.toHaveBeenCalled()
+  })
+
+  it('updateTripInfo is refused for a member who is not the creator', async () => {
+    rpc = { save_trip_info: () => refusal('NOT_OWNER') }
+    expect(await result(await postInfo(bearer(B)))).toEqual({ error: expect.stringContaining('只有帳本建立者') })
+    expect(calls.find(c => c.path.endsWith('save_trip_info'))?.who).toBe('user-b')
+  })
+
+  it.each([...MANAGE.filter(([name]) => name !== 'previewMemberMerge').map(([name, args, fn]) => [name, args, fn] as const)])('%s without an answer of the database: nobody knows, and it is not sent again', async (name, args, fn) => {
+    rpc = { [fn]: () => json({ message: 'upstream timed out' }, 504) }
+    const said = await result(await post(name, args, bearer(B)))
+    expect(said.unsure === true || said.code === 'UNKNOWN').toBe(true)
+    expect(said).not.toHaveProperty('success')
+    expect(calls.filter(c => c.path.endsWith(`/${fn}`))).toHaveLength(1)
+  })
+
+  it('a merge and its undo tell the others, as the owner of the token', async () => {
+    tables.trip_members = tables.members
+    rpc = {
+      merge_offline_member: () => json({ offline_name: '爸爸', already_done: false }),
+      unbind_member: () => json({ merged: true, restored: 1, changed: [], deleted: 0 }),
+    }
+    for (const [name, args] of [['mergeOfflineMember', [TRIP, 'user-d', 'user-c', 'v1', {}, 0.2134]], ['unbindMember', [TRIP, 'user-c']]] as const) {
+      sendPush.mockReset()
+      expect(await result(await post(name, [...args], bearer(B)))).not.toHaveProperty('error')
+      await vi.waitFor(() => expect(sendPush).toHaveBeenCalledTimes(1))
+      expect(sendPush.mock.calls[0][0]).toEqual(['user-c', 'user-d'])
+    }
+  })
+
+  describe('deleteTrip', () => {
+    const answer = (count: number, left: unknown[]) => {
+      const asked: string[] = []
+      vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input)
+        if (!url.pathname.endsWith('/trips')) return network(input, init)
+        const method = init?.method ?? 'GET'
+        asked.push(`${method} ${url.searchParams.get('created_by')}`)
+        return method === 'DELETE' ? new Response(null, { status: 204, headers: { 'content-range': `*/${count}` } }) : json(left)
+      })
+      return asked
+    }
+    it('only asks for a ledger of the owner of the token', async () => {
+      const asked = answer(1, [])
+      expect(await result(await post('deleteTrip', [TRIP], bearer(B)))).toEqual({ success: true })
+      expect(asked).toEqual(['DELETE eq.user-b'])
+    })
+    it('a member who did not make it: refused', async () => {
+      answer(0, [{ id: TRIP }])
+      expect(await result(await post('deleteTrip', [TRIP], bearer(B)))).toEqual({ error: '只有帳本建立者可以刪除帳本' })
+    })
+  })
+})
+
+describe('the screens 成員 and 帳本設定', () => {
+  const readMembers = (headers: Record<string, string>, id = TRIP) => members.GET(get(headers), { params: Promise.resolve({ id }) })
+  const readTripSettings = (headers: Record<string, string>, id = TRIP) => tripSettings.GET(get(headers), { params: Promise.resolve({ id }) })
+  const both = [readMembers, readTripSettings]
+  const row = (id: string, more: object = {}, manager = false) => ({ user_id: id, is_manager: manager, setting_versions: { manager: 3 }, profiles: { ...person(id).profiles, setting_versions: { name: 2 }, ...more } })
+  const binding = { user_id: 'user-c', offline_name: '阿明', merged: true, can_undo: true }
+  const all = () => json([{ ...binding, secret: 'x' }])
+  beforeEach(() => {
+    Object.assign(tables.trips[0] as object, { invite_token: 'i1', setting_versions: { name: 1, type: 1, dates: 1, rate: 1 } })
+    tables.members = [row('user-b'), row('user-c', {}, true), row('user-d', { offline_trip_id: TRIP })]
+    ;(tables.expenses[2] as { expense_splits: { approval_status: string }[] }).expense_splits[0].approval_status = 'pending'
+    rpc = { trip_member_bindings: all }
+  })
+
+  it('the creator: everybody, the link, who took over whom, and what can be saved', async () => {
+    const got = await result(await readMembers(bearer(B)))
+    expect(got).toMatchObject({ me: 'user-b', trip: { id: TRIP, name: '東京', created_by: 'user-b' }, inviteUrl: 'http://localhost:3000/join/i1', canManage: true, bindings: [binding], pendingReceivers: ['user-b'] })
+    expect(got.bindings[0]).not.toHaveProperty('secret')
+    expect(got.members.map((m: Record<string, unknown>) => [m.id, m.is_manager, !!m.setting_versions, !!m.manager_versions])).toEqual([['user-b', false, false, true], ['user-c', true, false, true], ['user-d', false, true, true]])
+    selects = []
+    const settings = await result(await readTripSettings(bearer(B)))
+    expect(settings).toMatchObject({ me: 'user-b', isCreator: true, versions: { rate: 1 }, rates: null, accounts: [{ id: 'user-c', manager: true, versions: { manager: 3 } }] })
+    expect(selects.join()).not.toContain('invite_token')
+  })
+  it('a manager may manage, another member may not and is told less', async () => {
+    ;(tables.trips[0] as { created_by: string }).created_by = 'user-c'
+    tables.members = [row('user-b', {}, true), row('user-c'), row('user-d', { offline_trip_id: TRIP })]
+    expect(await result(await readMembers(bearer(B)))).toMatchObject({ canManage: true, bindings: [binding] })
+    tables.members = [row('user-b'), row('user-c'), row('user-d', { offline_trip_id: TRIP })]
+    calls = []
+    const got = await result(await readMembers(bearer(B)))
+    expect(got).toMatchObject({ canManage: false, bindings: [], pendingReceivers: [] })
+    expect(JSON.stringify(got)).not.toContain('manager_versions')
+    expect(calls.map(c => c.path).join()).not.toContain('trip_member_bindings')
+    expect(await result(await readTripSettings(bearer(B)))).toMatchObject({ isCreator: false, accounts: [] })
+  })
+  it('nothing about bank accounts, neither in the members nor in the preview of a merge', async () => {
+    const both = (id: string, mine: number, theirs: number) => ({ expense_id: id, shares: [{ user_id: 'user-b', add: mine }, { user_id: 'user-c', add: theirs }] })
+    const preview = { version: 'v1', choices: { x: 'add', xx: 'add' }, expenses: [both('x', 334, 666), both('xx', 33.34, 66.66)], settlements: [], expense_count: 2 }
+    rpc.preview_member_merge = () => json(preview)
+    const said = [await result(await readMembers(bearer(B))), await result(await readTripSettings(bearer(B))), await result(await post('previewMemberMerge', [TRIP, 'user-d', 'user-c', {}], bearer(B)))]
+    expect(said[2].preview).toMatchObject({ ...preview, exchangeRate: 0.2134 })
+    expect(JSON.stringify(said)).not.toMatch(/payment|bank|account_/)
+    expect(calls.map(c => c.path).join()).not.toMatch(/payment/)
+    expect(selects.join()).not.toMatch(/payment|account|bank|\*/)
+  })
+  it('the currency can be chosen while there is none, or nothing was spent', async () => {
+    tables.expenses = []
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => String(input).startsWith('https://tw.rter.info/') ? json({ USDTWD: { Exrate: 32 }, USDJPY: { Exrate: 160 } }) : network(input, init))
+    expect((await result(await readTripSettings(bearer(B)))).rates.JPY).toBeCloseTo(0.2)
+  })
+  it('not there for somebody who is not in it, also when the database would show it', async () => {
+    tables.members = [row('user-c'), row('user-d')]
+    for (const read of both) {
+      for (const reply of [await read(bearer(A)), await read(bearer(B), 'x'), await read(bearer(B))]) {
+        expect(reply.status).toBe(404)
+        expect(JSON.stringify(await result(reply))).not.toContain('i1')
+      }
+    }
+  })
+  it('a good cookie without a good token: refused before the database', async () => {
+    for (const read of both) for (const headers of [{}, ended, { authorization: 'Bearer ' }]) expect((await read(headers as Record<string, string>)).status).toBe(401)
+    expect(toDatabase()).toEqual([])
+    auth = () => json({ msg: 'x' }, 500)
+    for (const read of both) expect((await read(bearer(B))).status).toBe(503)
+  })
+  it('a part that is missing: an error instead of a page that is wrong', async () => {
+    rpc = { trip_member_bindings: () => json({ code: 'XX000', message: 'x' }, 500) }
+    expect((await readMembers(bearer(B))).status).toBe(500)
+    rpc = { trip_member_bindings: all }
+    Object.assign(tables.trips[0] as object, { invite_token: null, setting_versions: null })
+    for (const read of both) expect((await read(bearer(B))).status).toBe(500)
   })
 })

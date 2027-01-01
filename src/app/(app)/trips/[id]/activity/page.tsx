@@ -1,28 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
-import { formatActivityText } from '@/lib/utils/activity'
-import { formatExpenseDateTime } from '@/lib/utils/datetime'
-import type { ActivityEvent } from '@/types/database'
-
-type ActivityRow = {
-  id: string
-  created_at: string
-  actor_id: string
-  actor: { display_name: string } | null
-} & ActivityEvent
-
-// 紅綠保留金錢語意,但事件類型仍可分色:新增=gain、編輯=accent、刪除=owe
-function dotClass(action: ActivityRow['action']): string {
-  switch (action) {
-    case 'expense.created': return 'bg-gain'
-    case 'expense.updated': return 'bg-accent'
-    case 'expense.deleted': return 'bg-owe'
-    case 'expense.rejected': return 'bg-owe'
-    case 'settlement.rejected': return 'bg-owe'
-    default: return 'bg-edge'
-  }
-}
+import { ActivityTimeline, type ActivityRow } from '@/components/trips/ActivityTimeline'
 
 export default async function ActivityPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -84,26 +63,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
         {trip.name} · 最近 {rows.length} 筆異動
       </p>
 
-      {rows.length === 0 ? (
-        <p className="text-center text-sm text-ink-4 py-10">尚無操作紀錄</p>
-      ) : (
-        <ol className="relative ml-1.5 flex flex-col gap-5 border-l border-edge pl-5">
-          {rows.map((row, i) => (
-            <li key={row.id} className="relative anim-rise" style={{ animationDelay: `${Math.min(i * 50, 500)}ms` }}>
-              <span
-                aria-hidden="true"
-                className={`absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full ring-4 ring-surface ${dotClass(row.action)}`}
-              />
-              <p className="text-sm text-ink">
-                {formatActivityText(row, row.actor?.display_name ?? '未知成員', nameOf, row.actor_id)}
-              </p>
-              <p className="font-mono tabular-nums text-[11px] text-ink-4 mt-1">
-                {formatExpenseDateTime(row.created_at)}
-              </p>
-            </li>
-          ))}
-        </ol>
-      )}
+      <ActivityTimeline rows={rows} nameOf={nameOf} />
     </main>
   )
 }

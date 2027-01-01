@@ -3,16 +3,11 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { loadTripPhotos } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
-import { approxForeign, usableRate } from '@/lib/utils/currency'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { goneIds } from '@/lib/utils/member-merge'
-import { buildSettlementView, type LedgerRecord, type SettlementRow } from '@/lib/utils/settlement-view'
-import { actionClass, waitFirstText, type Person } from '@/components/balance/SettlementCards'
-import { SettlementResult, waitingFor } from '@/components/balance/SettlementResult'
-import { FlowSection } from '@/components/balance/FlowSection'
-import { RateWarning } from '@/components/balance/RateWarning'
-import { CalculationSection, PaymentHistorySection } from '@/components/balance/SettlementDetails'
-import { RecordSettlementButton } from '@/components/balance/RecordSettlementButton'
+import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
+import { BalanceBody } from '@/components/balance/BalanceBody'
+import type { Person } from '@/components/balance/SettlementCards'
 import { LedgerTypeIcon } from '@/components/trips/LedgerTypeIcon'
 import type { Trip } from '@/types/database'
 
@@ -58,8 +53,6 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     photo: photos[userId] ?? null,
   })
 
-  // 純 TWD 帳本沒有匯率;用 1 數學上等價(金額本來就是 TWD)
-  const exchangeRate = usableRate(trip.exchange_rate)
   const view = buildSettlementView({
     records,
     memberIds: [...profiles.keys()],
@@ -68,37 +61,6 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
     exchangeRate: trip.exchange_rate,
     gone: goneIds([...profiles.values()]),
   })
-
-  const estimate = (amountTWD: number) =>
-    trip.foreign_currency ? approxForeign(amountTWD, trip.foreign_currency, exchangeRate) : null
-
-  const canRecord = (row: SettlementRow) =>
-    row.remainingTWD > 0 && (row.from === meId || personOf(row.from).guest)
-
-  const recordButton = (row: SettlementRow) => {
-    if (!canRecord(row)) return null
-    const from = personOf(row.from)
-    const to = personOf(row.to)
-    return (
-      <RecordSettlementButton
-        tripId={id}
-        currentUserId={user!.id}
-        toUserId={to.id}
-        toName={to.name}
-        {...(from.self ? {} : { fromUserId: from.id, fromName: from.name })}
-        suggestedTWD={row.remainingTWD}
-        foreignCurrency={trip.foreign_currency}
-        exchangeRate={exchangeRate}
-        recipientAccount={from.self ? accountOf.get(to.id) ?? null : null}
-        autoApproved={from.guest || to.guest}
-        waitFirst={waitFirstText(row, personOf)}
-        className={actionClass}
-      />
-    )
-  }
-
-  const iAmAskedToPay = view.mine.some(r => r.from === meId && canRecord(r))
-  const waitFirst = waitingFor(view, meId).length > 0
 
   return (
     <main className="mx-auto max-w-lg px-5 pt-2.5 pb-8 text-ink">
@@ -119,32 +81,7 @@ export default async function BalancePage({ params }: { params: Promise<{ id: st
       </div>
 
       <h1 className="pt-2.5 pb-3 text-[1.45rem] font-bold leading-normal">結算</h1>
-      {needsRate(records, trip.exchange_rate) && <RateWarning />}
-
-      <SettlementResult view={view} meId={meId} everyone={[...profiles.keys()]} personOf={personOf} estimate={estimate} action={recordButton} />
-
-      {iAmAskedToPay && !waitFirst && (
-        <p className="pt-3.5 text-center text-base text-ink-2 text-pretty">請先自行付款，這裡只做記錄。</p>
-      )}
-
-      {/* My own single transfer is all there is to say then, and it is above */}
-      {(view.others.length > 0 || view.mine.length > 1) && (
-        <FlowSection rows={[...view.mine, ...view.others]} everyone={view.breakdowns.map(b => b.userId)} meId={meId} personOf={personOf} />
-      )}
-
-      {(view.status !== 'empty' || view.payments.length > 0) && (
-        <div className="mt-6">
-          <CalculationSection
-            breakdowns={view.breakdowns}
-            payments={view.payments}
-            totalSpendTWD={view.totalSpendTWD}
-            personOf={personOf}
-            foreignCurrency={trip.foreign_currency}
-            exchangeRate={exchangeRate}
-          />
-          <PaymentHistorySection payments={view.payments} personOf={personOf} />
-        </div>
-      )}
+      <BalanceBody trip={trip} view={view} meId={meId} everyone={[...profiles.keys()]} personOf={personOf} rateMissing={needsRate(records, trip.exchange_rate)} accountOf={accountOf} />
     </main>
   )
 }

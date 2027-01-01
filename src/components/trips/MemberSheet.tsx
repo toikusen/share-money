@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { inWords } from '@/lib/words'
 
 export const primaryClass =
   'flex w-full min-h-12 items-center justify-center rounded-xl bg-accent px-4 py-3 text-lg font-semibold leading-snug text-white transition-colors hover:bg-accent-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 wrap-anywhere'
@@ -31,6 +32,7 @@ export function MemberSheet({ title, step, busy = false, onClose, children }: Pr
     <dialog
       ref={dialog}
       aria-labelledby="member-sheet-title"
+      data-own-title
       onCancel={e => { e.preventDefault(); if (!busy) onClose() }}
       // Pressing Esc again and again closes it whatever onCancel says. Open it
       // again while saving, so the outcome still has a place to appear.
@@ -54,7 +56,7 @@ export function MemberSheet({ title, step, busy = false, onClose, children }: Pr
 
 /** Something the user has to read before going on. */
 export function SheetAlert({ children }: { children: React.ReactNode }) {
-  return <p role="alert" className="rounded-xl bg-owe/5 px-3.5 py-3 text-ink text-pretty">{children}</p>
+  return <p role="alert" className="rounded-xl bg-owe/5 px-3.5 py-3 text-ink text-pretty">{typeof children === 'string' ? inWords(children) : children}</p>
 }
 
 const MONEY = /(（?(?:NT\$|HK\$|CN¥|[¥₩₫$€฿£])[\d,.]+)/

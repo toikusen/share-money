@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { TroubleNote } from '@/components/TroubleNote'
+import { stillHere } from '@/lib/still-here'
 import { useShowDone } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import { isFinalError, isStaleAfter, type UndoResult } from '@/lib/utils/member-merge'
@@ -45,6 +46,7 @@ export function BoundMember({ tripId, member, binding, self, isCreator, blocked,
   async function unbind() {
     setError(null)
     setSending(true)
+    const here = stillHere()
     const res = await write('unbindMember', tripId, member.id)
     if (!('result' in res)) {
       const code = 'code' in res ? res.code : null
@@ -53,7 +55,10 @@ export function BoundMember({ tripId, member, binding, self, isCreator, blocked,
     } else {
       const { result } = res
       // Released themselves: this trip is no longer theirs to see.
-      if (!result.merged && self) router.push('/trips')
+      if (!result.merged && self) {
+        if (here()) router.push('/trips')
+        else void refreshInPlace(() => router.refresh())
+      }
       else await showDone(() => { if (result.merged) setUndone(result); else onClose() }, result.merged ? 'stay' : 'reload')
     }
     setSending(false)
