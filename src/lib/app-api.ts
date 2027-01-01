@@ -26,6 +26,7 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never'> = {
   switchAvatar: 'open',
   uploadAvatar: 'open',
   deleteAccount: 'open',
+  saveAppleGrant: 'open',
   saveDevice: 'open',
   forgetDevice: 'open',
   upsertPaymentAccount: 'never',

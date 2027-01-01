@@ -1,0 +1,70 @@
+import type { User } from '@supabase/supabase-js'
+import { APPLE_CLIENT_ID, AppleTrouble, exchangeCode, reasonOf, revokeToken, seal, unseal } from '@/lib/apple'
+import type { createAdminClient } from '@/lib/supabase/admin'
+
+type Admin = ReturnType<typeof createAdminClient>
+type Grant = { sub: string; client_id: string; sealed: string }
+
+const DATABASE_TIMEOUT_MS = 5_000
+
+/** Apple's ids for the person. Throws when Auth does not say how they sign in: that is not the same as "without Apple". */
+function appleIds(user: User): string[] {
+  if (!Array.isArray(user.identities)) throw new AppleTrouble('Auth did not say how this person signs in')
+  return user.identities.filter(identity => identity.provider === 'apple').map(identity => identity.id)
+}
+
+async function readGrants(admin: Admin, userId: string): Promise<Grant[]> {
+  const { data, error } = await admin.from('apple_grants').select('sub, client_id, sealed').eq('user_id', userId).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
+  if (error || !Array.isArray(data)) throw new AppleTrouble(`Reading what is kept for Apple failed: ${error?.code || 'odd answer'}`)
+  return data
+}
+
+/**
+ * Turns the code from signing in into what deleting the account will need, and
+ * keeps it. Throws when it could not: the login itself is fine without.
+ */
+export async function keepGrant(admin: Admin, user: User, code: string): Promise<void> {
+  const mine = appleIds(user)
+  const { sub, refreshToken } = await exchangeCode(code)
+  if (!mine.includes(sub)) throw new AppleTrouble('The code belongs to another Apple account')
+  const sealed = await seal({ userId: user.id, sub, clientId: APPLE_CLIENT_ID }, refreshToken)
+  const { error } = await admin.rpc('save_apple_grant', { p_user_id: user.id, p_sub: sub, p_client_id: APPLE_CLIENT_ID, p_sealed: sealed })
+    .abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
+  if (!error) return
+  // The account was deleted meanwhile, on another device: nobody would revoke this one any more
+  if (error.message?.includes('SIGNED_OUT')) await revokeToken(APPLE_CLIENT_ID, refreshToken)
+  throw new AppleTrouble(`Keeping it failed: ${error.code || 'no answer'}`)
+}
+
+/** `none`: signs in without Apple. `left`: at least one is not known to be revoked. `seen`: the grants it was about. */
+export type Revoked = { state: 'none' | 'revoked' | 'left'; seen: string[] }
+
+/** Takes back every authorization that Apple has for this account. Never throws; anything unclear is `left`. */
+export async function revokeApple(admin: Admin, user: User): Promise<Revoked> {
+  let seen: string[] = []
+  try {
+    const ids = appleIds(user)
+    if (ids.length === 0) return { state: 'none', seen }
+    const grants = await readGrants(admin, user.id)
+    seen = grants.map(grant => grant.sealed)
+    const results = await Promise.allSettled(grants.map(async ({ sub, client_id: clientId, sealed }) =>
+      revokeToken(clientId, await unseal({ userId: user.id, sub, clientId }, sealed))))
+    const reasons = results.flatMap(result => result.status === 'rejected' ? [reasonOf(result.reason)] : [])
+    if (ids.some(id => !grants.some(grant => grant.sub === id))) reasons.push('Nothing was kept for an Apple account')
+    if (reasons.length === 0) return { state: 'revoked', seen }
+    console.error('Apple authorization not revoked', reasons)
+  } catch (err) {
+    console.error('Apple authorization not revoked', reasonOf(err))
+  }
+  return { state: 'left', seen }
+}
+
+/** Whether a login on another device brought one more since; also true when that cannot be found out. */
+export async function anotherGrant(admin: Admin, userId: string, seen: string[]): Promise<boolean> {
+  try {
+    return (await readGrants(admin, userId)).some(grant => !seen.includes(grant.sealed))
+  } catch (err) {
+    console.error('Failed to look for another Apple authorization', reasonOf(err))
+    return true
+  }
+}

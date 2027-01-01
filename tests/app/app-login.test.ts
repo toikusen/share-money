@@ -98,7 +98,7 @@ const spent = (id: string, by: string, amount: number, currency: string, shares:
 beforeEach(() => {
   calls = []; selects = []; total = {}; recorded = new Map(); rpc = {}; devices = () => new Response(null, { status: 204 })
   sendPush.mockReset(); notices.mockReset()
-  auth = who => who ? json({ id: who, aud: 'authenticated', email: `${who}@example.com` }) : json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT' }, 403)
+  auth = who => who ? json({ id: who, aud: 'authenticated', email: `${who}@example.com`, identities: [] }) : json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT' }, 403)
   tables = {
     trips: [{ id: TRIP, name: '東京', type: 'travel', created_by: 'user-b', created_at: '2026-01-01', start_date: null, end_date: null, foreign_currency: 'JPY', exchange_rate: 0.2134 }],
     members: ['user-b', 'user-c', 'user-d'].map(person),
@@ -260,10 +260,10 @@ describe('the phone that notices go to', () => {
 
 describe('which writes the app may ask for', () => {
   const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice', 'createSettlement', 'confirmSettlement', 'rejectSettlement', 'createTrip', 'joinTrip', 'claimMember',
-    'updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
+    'updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount', 'saveAppleGrant', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
     'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip']
   const refused = ['upsertPaymentAccount', 'deletePaymentAccount', 'signOut']
-  it('counts all 31', () => expect(open.length + refused.length).toBe(31))
+  it('counts all 32', () => expect(open.length + refused.length).toBe(32))
   it.each(refused)('%s: refused, and says so', async name => {
     const reply = await post(name, [], bearer(B))
     expect(reply.status).toBe(200)
@@ -561,7 +561,7 @@ describe('the settings', () => {
     auth = () => json({ msg: 'x' }, 500)
     expect((await read(bearer(B))).status).toBe(503)
   })
-  it.each(['updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount'])('%s with a token that ended: refused, nothing is touched', async name => {
+  it.each(['updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount', 'saveAppleGrant'])('%s with a token that ended: refused, nothing is touched', async name => {
     vi.mocked(createAdminClient).mockReset()
     expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
     expect(toDatabase()).toEqual([])

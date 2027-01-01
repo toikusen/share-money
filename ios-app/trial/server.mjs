@@ -141,7 +141,7 @@ function gateway({ secret, password, settings }) {
   async function auth(req, res, url) {
     const claims = claimsOf(req.headers.authorization, secret)
     const exists = claims?.session_id && await sql(`SELECT 1 FROM auth.sessions WHERE id = :'id';`, { id: claims.session_id })
-    if (url.pathname === '/auth/v1/user') return exists ? answer(res, { id: claims.sub, aud: 'authenticated', role: 'authenticated', email: await sql(`SELECT email FROM auth.users WHERE id = :'id';`, { id: claims.sub }) }) : refused(res, 403, 'session_not_found')
+    if (url.pathname === '/auth/v1/user') return exists ? answer(res, { id: claims.sub, aud: 'authenticated', role: 'authenticated', email: await sql(`SELECT email FROM auth.users WHERE id = :'id';`, { id: claims.sub }), identities: [] }) : refused(res, 403, 'session_not_found')
     if (url.pathname === '/auth/v1/logout') {
       if (!exists) return refused(res, 403, 'session_not_found')
       await sql(`DELETE FROM auth.sessions WHERE id = :'id';`, { id: claims.session_id })

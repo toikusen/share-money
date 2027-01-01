@@ -1,6 +1,7 @@
 // src/lib/actions/profile.ts
 'use server'
 
+import { anotherGrant, revokeApple } from '@/lib/apple-grants'
 import { getCaller } from '@/lib/supabase/caller'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -92,17 +93,33 @@ export async function signOutAction() {
   return { success: true }
 }
 
+const HALFWAY = { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
+
 /**
  * Deletes the caller's account. The auth user (and OAuth identity) is
  * removed; the profiles row stays as an anonymized tombstone so shared
  * trip ledgers keep computing and display「已刪除使用者」.
+ *
+ * Who signs in with Apple: its authorization is revoked before anything is
+ * deleted, and unless Apple confirms that, nothing is: `apple: 'kept'`.
+ * `evenIfAppleStays`, only after the person has chosen so: deletes all the same,
+ * and `appleLeft` says that they have to remove it themselves on their iPhone.
  */
-export async function deleteAccountAction() {
+export async function deleteAccountAction(evenIfAppleStays?: boolean) {
   const supabase = await createClient()
   const { user, error: refused } = await getCaller(supabase)
   if (!user) return { error: refused }
 
   const admin = createAdminClient()
+  const anyway = evenIfAppleStays === true
+
+  const apple = await revokeApple(admin, user)
+  if (apple.state === 'left' && !anyway) {
+    // An earlier try may have got further than this one
+    const { data: profile } = await admin.from('profiles').select('deleted_at').eq('id', user.id).maybeSingle()
+    if (!profile || profile.deleted_at) return { ...HALFWAY, apple: 'kept' as const }
+    return { error: 'Apple 那邊還沒有解除登入授權，所以帳號沒有刪除。請稍後再試一次。', apple: 'kept' as const }
+  }
 
   const { error: pushError } = await admin
     .from('push_subscriptions')
@@ -110,7 +127,7 @@ export async function deleteAccountAction() {
     .eq('user_id', user.id)
   if (pushError) {
     console.error('Failed to delete push subscriptions', pushError)
-    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
+    return HALFWAY
   }
 
   // The profiles row survives as a tombstone, so the payment_accounts FK
@@ -121,7 +138,7 @@ export async function deleteAccountAction() {
     .eq('user_id', user.id)
   if (paymentError) {
     console.error('Failed to delete payment account', paymentError.code)
-    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
+    return HALFWAY
   }
 
   const { error: profileError } = await admin
@@ -134,16 +151,20 @@ export async function deleteAccountAction() {
     .eq('id', user.id)
   if (profileError) {
     console.error('Failed to anonymize profile', profileError)
-    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
+    return HALFWAY
   }
+
+  // From here on none can be added (save_apple_grant), and the ones there are go with the login
+  const another = apple.state !== 'none' && await anotherGrant(admin, user.id, apple.seen)
+  if (another && !anyway) return HALFWAY
 
   const { error: authError } = await admin.auth.admin.deleteUser(user.id)
   if (authError) {
     console.error('Failed to delete auth user', authError)
-    return { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
+    return HALFWAY
   }
 
   // Auth user is gone — only clear local session cookies.
   await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
-  return { success: true }
+  return { success: true, ...((apple.state === 'left' || another) && { appleLeft: true }) }
 }

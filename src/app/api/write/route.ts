@@ -1,3 +1,4 @@
+import { saveAppleGrantAction } from '@/lib/actions/apple'
 import { switchAvatarAction, uploadAvatarAction } from '@/lib/actions/avatars'
 import {
   confirmSettlementAction, createExpenseAction, createSettlementAction, deleteExpenseAction,
@@ -43,6 +44,7 @@ const WRITES = {
   upsertPaymentAccount: upsertPaymentAccountAction,
   deletePaymentAccount: deletePaymentAccountAction,
   deleteAccount: deleteAccountAction,
+  saveAppleGrant: saveAppleGrantAction,
   signOut: signOutAction,
   switchAvatar: switchAvatarAction,
   uploadAvatar: uploadAvatarAction,
