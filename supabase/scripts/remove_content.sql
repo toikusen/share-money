@@ -12,6 +12,11 @@
 --   kind=activity  what one entry says, for an expense or offline member that is deleted;
 --                  any of its entries will do: also what it was called before and later
 --
+-- As long as the expense is there, use kind=expense. Only when it is deleted, use kind=activity.
+-- On an entry about undoing a merge, that takes out the titles of ALL the expenses it lists,
+-- with what they were called before and later, and their notes. That cannot be undone:
+-- read the list of the check first.
+--
 -- The entries of the activity do not say which expense they are about. They are found by
 -- exactly the same text in the same field of the same ledger, so read the list: another
 -- expense with the very same title loses it in the activity too (its own row stays).
