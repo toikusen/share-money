@@ -22,7 +22,7 @@ join() { sql -c "INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES (
 name() { sql -c "SELECT display_name FROM profiles WHERE id = id($1)"; }
 named() { join "$1" "jsonb_build_object('name', $2)"; name "$1"; }
 SEALED="v1.$(printf 'n%.0s' {1..16}).$(printf 'c%.0s' {1..40})"
-save() { echo "SELECT save_apple_grant(id($1), '$2', 'app', '${3:-$SEALED}')"; }
+save() { echo "SELECT save_apple_grant(id($1), '$2', 'app', '${3-$SEALED}')"; }
 grants() { server "SELECT coalesce(string_agg(ltrim(right(user_id::text, 12), '0') || ':' || sub, ' ' ORDER BY sub), 'none') FROM apple_grants"; }
 
 sql -c "CREATE FUNCTION id(n int) RETURNS uuid LANGUAGE sql AS \$\$ SELECT (lpad(n::text, 4, '0') || '0000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid \$\$"
@@ -33,7 +33,7 @@ schema >"$OUT/before"
 sql -1 -f "$UP"; schema >"$OUT/up"
 sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up1"
 is "applied twice" "$(cmp "$OUT/up" "$OUT/up1" && echo same)" same
-is "only the sign-up function is another one" "$(diff <(sed 's/,$//' "$OUT/before") <(sed 's/,$//' "$OUT/up") | grep '^<')" "$(printf '%s\n' '<     LANGUAGE plpgsql SECURITY DEFINER' "<   VALUES (new.id, COALESCE(new.raw_user_meta_data->>'name', new.email))")"
+is "only the sign-up function is another one" "$(diff <(sed 's/,$//' "$OUT/before") <(sed 's/,$//' "$OUT/up") | grep '^<')" "<   VALUES (new.id, COALESCE(new.raw_user_meta_data->>'name', new.email))"
 is "names that were there stay" "$(name 1) $(name 2)" "小明 u2@example.com"
 
 # ---------- names ----------
