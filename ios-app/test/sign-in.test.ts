@@ -23,7 +23,7 @@ vi.stubGlobal('navigator', phone)
 import { createHash } from 'node:crypto'
 import { session } from '../src/boot'
 import { deletion } from '../src/deletion'
-import { appleState, checkApple, finishApple, link, signInWithProvider, stoppedUsingApple, waysToSignIn } from '../src/sign-in'
+import { appleState, checkApple, finishApple, forgetApple, link, signInWithProvider, stoppedUsingApple, waysToSignIn } from '../src/sign-in'
 
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
 let serial = 0
@@ -132,6 +132,55 @@ describe('what Apple gave', () => {
     write.mockClear()
     await session.begin(login('mei')); await finishApple()
     expect([write.mock.calls.length, appleState.get().unsaved]).toEqual([0, false])
+  })
+})
+
+describe('several people on one phone', () => {
+  const as = (user: string, apple: string, code: string) => { auth['/token'] = () => reply(login(user)); native.signInWithApple.mockResolvedValue({ idToken: 't', code, name: '', user: apple }) }
+  const codes = () => write.mock.calls.map(call => call[1])
+  /** 華 and then 梅 came in with Apple, and the server answered neither */
+  beforeEach(async () => {
+    write.mockResolvedValue({ error: 'x', unsure: true })
+    as('hua', 'apple-1', 'c1'); await signInWithProvider('apple'); await finishApple(); await session.signOut()
+    as('mei', 'apple-2', 'c2'); await signInWithProvider('apple'); await finishApple()
+    write.mockClear().mockResolvedValue({ success: true, kept: true, named: false })
+  })
+  it('nobody takes the place of somebody else: each is sent when they are here', async () => {
+    await finishApple()
+    expect([codes(), unsaved().apple, appleState.get().unsaved]).toEqual([['c2'], 'apple-1', false])
+    // However they sign in
+    await session.begin(login('hua')); await finishApple()
+    expect([codes(), unsaved(), appleState.get().unsaved]).toEqual([['c2', 'c1'], null, false])
+  })
+  it('noted by the server for one: still said to them, and to nobody else', async () => {
+    write.mockResolvedValue({ success: true, kept: false, named: false })
+    await finishApple()
+    await session.begin(login('hua')); write.mockResolvedValue({ success: true, kept: true, named: false }); await finishApple()
+    expect(appleState.get().unsaved).toBe(false)
+    await session.begin(login('mei')); await finishApple()
+    expect([codes(), appleState.get().unsaved]).toEqual([['c2', 'c1'], true])
+  })
+  it('the account of one is gone: only theirs goes, also when somebody else is here by then', async () => {
+    await forgetApple('hua')
+    expect([unsaved().apple, unsaved().earlier]).toEqual(['apple-2', undefined])
+    await forgetApple('mei')
+    expect(unsaved()).toBeNull()
+  })
+  it('gone before anything was sent: theirs is known by Apple\'s id', async () => {
+    await session.signOut()
+    as('lin', 'apple-3', 'c3'); await signInWithProvider('apple')
+    await forgetApple('lin')
+    expect([unsaved().apple, unsaved().earlier.length]).toEqual(['apple-2', 1])
+  })
+  it('the same person once more: the newest is what counts, and settles the one before', async () => {
+    await session.signOut()
+    as('mei', 'apple-2', 'c3'); await signInWithProvider('apple'); await finishApple()
+    expect([codes(), unsaved().apple, unsaved().earlier]).toEqual([['c3'], 'apple-1', undefined])
+  })
+  it('as an earlier version kept it, and damaged: read, and nothing to send', async () => {
+    kept.set('apple-unsaved', JSON.stringify({ of: 'mei', apple: 'apple-2', code: 'c9', name: '' })); await finishApple()
+    kept.set('apple-unsaved', '{'); await finishApple()
+    expect([codes(), appleState.get().unsaved]).toEqual([['c9'], false])
   })
 })
 

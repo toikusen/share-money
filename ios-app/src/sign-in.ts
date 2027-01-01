@@ -50,10 +50,39 @@ async function prove(provider: Provider): Promise<Proof | 'cancelled' | 'failed'
  * What the server still has to get after signing in with Apple or linking it. In the
  * Keychain before the login counts, so that closing the app in between does not lose it.
  * `code` empty: the server has noted that it could not be kept, and only signing in
- * with Apple again helps. `of`: our id of the person, when it was known by then.
+ * with Apple again helps. `of`: our id of the person, once it is known.
  */
 type Unsaved = { of: string | null; apple: string; code: string; name: string }
+/** The newest one, with the others in `earlier`: several people may use this phone */
 const UNSAVED = 'apple-unsaved'
+
+async function readUnsaved(): Promise<Unsaved[]> {
+  try {
+    const { value } = await native.read({ key: UNSAVED })
+    if (!value) return []
+    const { earlier = [], ...newest } = JSON.parse(value)
+    return [newest, ...earlier]
+  } catch { return [] }
+}
+
+let turn: Promise<unknown> = Promise.resolve()
+/** One change after the other. Resolves to what there is now, also when the Keychain did not take it. */
+function change(how: (list: Unsaved[]) => Unsaved[]): Promise<Unsaved[]> {
+  const done = turn.then(async () => {
+    const before = await readUnsaved(), after = how(before)
+    if (JSON.stringify(after) === JSON.stringify(before)) return after
+    const [newest, ...earlier] = after
+    await (newest ? native.write({ key: UNSAVED, value: JSON.stringify({ ...newest, ...(earlier.length && { earlier }) }) }) : native.erase({ key: UNSAVED }))
+      .catch(() => console.error('What Apple gave could not be kept'))
+    return after
+  })
+  turn = done
+  return done
+}
+
+/** Whether something is of this person. `apple`: Apple's id for them, when they came in with Apple. */
+const ownedBy = (user: string | null, apple: string | null) => (one: Unsaved) => one.of ? one.of === user : !!apple && one.apple === apple
+const placeOf = (one: Unsaved, list: Unsaved[]) => list.findIndex(other => other.apple === one.apple && other.code === one.code)
 
 /** `naming`: the name from Apple may still be on its way, so nobody is asked to type one. `unsaved`: deleting the account could not revoke Apple. */
 let state = { naming: false, unsaved: false }
@@ -68,27 +97,42 @@ async function remember({ code, name, user }: Proof, of: string | null) {
   set({ naming: true })
   // An empty code makes the server note that there is one it does not have
   const unsaved: Unsaved = { of, apple: user ?? '', code: code || 'none', name: name ?? '' }
-  await native.write({ key: UNSAVED, value: JSON.stringify(unsaved) }).catch(() => console.error('What Apple gave could not be kept'))
+  // Instead of an earlier try to sign in that came to nothing
+  await change(list => [unsaved, ...list.filter(one => of || one.of || one.apple !== unsaved.apple)])
 }
-/** The account is gone. */
-export const forgetApple = () => native.erase({ key: UNSAVED }).catch(() => {})
+/** The account is gone. What is kept for others on this phone stays. */
+export function forgetApple(user: string | null) {
+  const gone = ownedBy(user, session.getState().user === user ? session.apple() : null)
+  return change(list => list.filter(one => !gone(one)))
+}
 
 async function sendApple() {
-  const { value } = await native.read({ key: UNSAVED }).catch(() => ({ value: undefined }))
-  const unsaved: Unsaved | null = value ? JSON.parse(value) : null
   const { user } = session.getState()
-  if (!unsaved || !session.id() || (unsaved.of ? unsaved.of !== user : unsaved.apple !== session.apple())) return set({ unsaved: false })
-  if (!unsaved.code) return set({ unsaved: true })
-  const reply = await write('saveAppleGrant', unsaved.code, unsaved.name || null)
-  const now = await native.read({ key: UNSAVED }).catch(() => ({ value: undefined }))
-  // Signed in with Apple once more meanwhile: that one has its own turn
-  if (now.value === value && 'kept' in reply && !reply.again) {
-    if (reply.kept) await forgetApple()
-    else await native.write({ key: UNSAVED, value: JSON.stringify({ ...unsaved, of: user, code: '', name: '' }) }).catch(() => {})
+  if (!user || !session.id()) return set({ unsaved: false })
+  const mine = ownedBy(user, session.apple())
+  // From here on it is theirs however they sign in
+  let list = await change(list => list.map(one => mine(one) ? { ...one, of: user } : one))
+  let named = false
+  const settled = new Set<string>()
+  for (const one of list.filter(mine)) {
+    if (!one.code || settled.has(one.apple)) continue
+    // Somebody else by now: they have their own turn
+    if (session.getState().user !== user) return
+    const reply = await write('saveAppleGrant', one.code, one.name || null)
+    // Also without an answer: the account may have its name now, and the form has to start from that one.
+    named ||= !('named' in reply) || reply.named
+    if (!('kept' in reply) || reply.again) break
+    settled.add(one.apple)
+    // Only the newest of an Apple account counts, so this settles the earlier ones as well. A newer one has its own turn.
+    list = await change(list => {
+      const at = placeOf(one, list)
+      if (at < 0) return list
+      const rest = list.slice(at + 1).filter(other => !mine(other) || other.apple !== one.apple)
+      return [...list.slice(0, at), ...(reply.kept ? [] : [{ ...one, code: '', name: '' }]), ...rest]
+    })
   }
-  if (session.getState().user === user) set({ unsaved: !('kept' in reply && reply.kept) })
-  // Also without an answer: the account may have its name now, and the form has to start from that one.
-  if (!('named' in reply) || reply.named) await pageRefresh.request(showLatest)
+  if (session.getState().user === user) set({ unsaved: list.some(mine) })
+  if (named) await pageRefresh.request(showLatest)
 }
 
 let sending: Promise<void> = Promise.resolve()

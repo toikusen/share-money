@@ -72,10 +72,10 @@ async function deleteAccount(evenIfAppleStays: boolean) {
 }
 /** `mine`: whose account it was. By the time of the answer somebody else may have signed in. */
 function deleted(mine: string | null, appleLeft: boolean) {
+  void forgetApple(mine)
   if (session.id() && session.getState().user !== mine) return
   forgetWhatWasTyped()
   deletion.set(appleLeft ? 'appleLeft' : 'done')
-  void forgetApple()
   void session.signOut()
 }
 
