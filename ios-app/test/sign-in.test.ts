@@ -117,6 +117,16 @@ describe('what Apple gave', () => {
     await signInWithProvider('apple'); await finishApple()
     expect(write).toHaveBeenCalledExactlyOnceWith('saveAppleGrant', 'none', null)
   })
+  it('Auth refuses the login: nothing came of it, so nothing is kept', async () => {
+    auth['/token'] = () => reply({ error_code: 'bad_id_token' }, 400)
+    await signInWithProvider('apple')
+    expect(unsaved()).toBeNull()
+  })
+  it.each<[string, () => Response | Promise<Response>]>([['no answer', () => Promise.reject(new TypeError('x'))], ['a 500', () => reply({}, 500)]])('%s to the login: kept, it may have counted', async (_, answer) => {
+    auth['/token'] = answer
+    await signInWithProvider('apple')
+    expect(unsaved().code).toBe('c1')
+  })
   it('linking Google in between: still sent, and still said', async () => {
     write.mockResolvedValue({ error: 'x', unsure: true })
     await signInWithProvider('apple'); await finishApple()

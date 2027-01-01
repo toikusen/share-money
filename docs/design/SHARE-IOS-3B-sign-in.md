@@ -11,6 +11,7 @@ The website does not offer Apple.
 - **Deleting an account** asks Apple first, every Apple account of the person and every grant that is kept, also of an Apple account that is not linked any more. Only status 200 counts. Anything else (no answer, 4xx, 5xx, a missing key, nothing kept, Auth not saying how they sign in) deletes nothing.
 - Right before the login goes, Auth and `apple_grants` are read **again**: Apple linked on another device meanwhile stops it, and so does no answer.
 - **People without Apple**: no request to Apple and no keys needed, but `apple_grants` has to be readable. If it is not, nothing is deleted, the answer does not blame Apple, and 「還是要刪除」 is not offered.
+- **Refused** (400) when signing in: nobody was signed in, so the app forgets that code. Without an answer it stays until the next time with Apple.
 - **Linking**: refused by Auth, the app forgets the code at once, and only that one. Without an answer, or with a 5xx, it stays, and the server says later whose it is. It is not sent while Auth is still being asked: until then it would pass for somebody else's.
 - **Linked** (`session.replace`): Auth answers with a new login of the same person. It takes the place of the old one, which is signed out, and keeps its Apple id: who came in with Apple and links Google still did. Should Auth answer with somebody else, nothing was linked, and the app says so. A late answer, after signing out or as somebody else, is signed out instead.
 - **Stopped in the settings of the iPhone**: at every start, return and message from iOS the app asks Apple about who signed in with it, and signs out on `revoked` or `notFound`. Not once this login has asked to delete the account: then our own revoking is the reason, and the person has to be able to finish.
@@ -38,6 +39,7 @@ Back: Apple off in the dashboard, the previous website, then the rollback file. 
 
 - The app was ended after Apple's window and before Auth's answer, and the person then signs in with Google: nobody knows that the older grant is not the newest.
 - The same when the app is deleted while it still has an unsent code.
+- An account deleted on the website does not reach the phone: what the Keychain has for that person stays there, unsent, until the app is installed again. The same when the answer to deleting it in the app was lost, and the app was ended before it was asked for again. Nobody else is asked about it.
 - The app gave up waiting for a link, and the server was asked whose the code is before Auth had finished linking: the app forgets the code. Nothing is kept for that Apple account then, so deleting stops and says so.
 - The review account for the App Store has to be made with "Create user" in the dashboard. An invitation passes the hook and is refused.
 

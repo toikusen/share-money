@@ -14,12 +14,13 @@ const FAILED = '沒有登入成功，請稍後再試一次。'
 const OFFLINE = '現在沒有網路，連上後再試一次。'
 const LIMIT_MS = 15_000
 
-/** Resolves to what went wrong, or null. `apple`: Apple's id for the person. */
-export async function signInWith(path: string, body: object, apple?: string): Promise<string | null> {
+/** Resolves to what went wrong, or null. `apple`: Apple's id for the person. `refused`: called when Auth has said no, so that it is certain that nobody was signed in. */
+export async function signInWith(path: string, body: object, apple?: string, refused?: () => Promise<unknown>): Promise<string | null> {
   if (navigator.onLine === false) return OFFLINE
   try {
     const response = await askAuth(path, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(LIMIT_MS) })
-    if (!response.ok) return response.status === 400 ? '登入資料不正確，請再試一次。' : FAILED
+    if (response.status === 400) { await refused?.(); return '登入資料不正確，請再試一次。' }
+    if (!response.ok) return FAILED
     await session.begin(await response.json(), apple)
     return null
   } catch {
@@ -155,9 +156,9 @@ export async function signInWithProvider(provider: Provider): Promise<string | n
   const proof = await prove(provider)
   if (proof === 'cancelled') return null
   if (proof === 'failed') return FAILED
-  if (provider === 'apple') await remember(proof, null)
+  const unsaved = provider === 'apple' ? await remember(proof, null) : null
   // Once signed in, main.tsx has the rest sent (finishApple)
-  const trouble = await signInWith('/token?grant_type=id_token', proof.body, proof.user)
+  const trouble = await signInWith('/token?grant_type=id_token', proof.body, proof.user, async () => { if (unsaved) await forgetTry(unsaved) })
   if (trouble) set({ naming: false })
   return trouble
 }
