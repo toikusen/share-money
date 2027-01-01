@@ -16,7 +16,7 @@ import { ManagerSettings } from './ManagerSettings'
 import { MergeMember, type MergeCandidate } from './MergeMember'
 import { MemberSheet } from './MemberSheet'
 import { AskToMerge, PickOffline, whoCanMerge } from './MergeStart'
-import { nameToEdit } from '@/lib/utils/hide'
+import { HIDDEN_NAME, nameToEdit } from '@/lib/utils/hide'
 import { releaseBlock } from '@/lib/utils/member-merge'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
 import type { Versions } from '@/lib/utils/setting'
@@ -64,6 +64,12 @@ type Dialog =
   // `members` as they were on opening: the result still names someone who is gone after the refresh
   | { kind: 'merge'; member: Member; members: Member[]; candidates: MergeCandidate[] }
   | null
+
+/** Somebody in an open dialog, by the name that is shown by now: reporting hides it while the dialog stays open. */
+export function asSeenNow(members: Member[], opened: Member): Member {
+  const now = members.find(m => m.id === opened.id)
+  return now ? { ...opened, display_name: now.display_name, hidden: now.hidden, blocked: now.blocked } : opened
+}
 
 /** 一列三個入口:成員名單(點別人看小卡)、「＋ 成員」選單、操作紀錄 */
 export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos = {}, share }: Props) {
@@ -172,7 +178,8 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     }, false)
   }
 
-  const member = dialog?.kind === 'member' ? dialog.member : null
+  const member = dialog?.kind === 'member' ? asSeenNow(members, dialog.member) : null
+  const person = dialog?.kind === 'other' || dialog?.kind === 'bound' ? asSeenNow(members, dialog.member) : null
   const own = askedFrom === dialog ? trouble : null
   // Not while this very card waits for the answer
   const mustLook = !!member && lookFirst.includes(member.id) && !(isPending && askedFrom === dialog)
@@ -282,16 +289,16 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
       )}
 
       {dialog?.kind === 'other' && (
-        <MemberSheet title={dialog.member.display_name} step="other" onClose={() => setDialog(null)}>
-          <AboutMember tripId={tripId} member={dialog.member} onDone={() => setDialog(null)} />
+        <MemberSheet title={person!.display_name} step="other" onClose={() => setDialog(null)}>
+          <AboutMember tripId={tripId} member={person!} onDone={() => setDialog(null)} />
         </MemberSheet>
       )}
 
       {dialog?.kind === 'bound' && (
         <BoundMember
           tripId={tripId}
-          member={{ id: dialog.member.id, name: dialog.member.display_name, hidden: dialog.member.hidden, blocked: dialog.member.blocked }}
-          binding={dialog.binding}
+          member={{ id: person!.id, name: person!.display_name, hidden: person!.hidden, blocked: person!.blocked }}
+          binding={person!.hidden ? { ...dialog.binding, offline_name: HIDDEN_NAME } : dialog.binding}
           self={dialog.member.id === currentUserId}
           isCreator={isCreator}
           blocked={releaseBlock({
@@ -419,7 +426,9 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
             )}
 
             {member?.hidden && <HiddenName tripId={tripId} member={member} onDone={() => setDialog(null)} />}
-            {member && <ReportButton kind="member" tripId={tripId} targetId={member.id} label="檢舉這位成員的名字" />}
+            {member && <ReportButton kind="member" tripId={tripId} targetId={member.id} label="檢舉這位成員的名字"
+              // Not what was typed meanwhile, only the name that is hidden now
+              onSent={() => setName(typed => (typed === member.display_name ? '' : typed))} />}
 
             {member && canManage && (
               <div className="border-t border-edge pt-4 flex flex-col gap-2">

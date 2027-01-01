@@ -1223,7 +1223,7 @@ const TESTS = {
       const report = async button => {
         await button.click()
         const asked = page.getByRole('group', { name: /檢舉/ })
-        check(!/消失|隱藏|看不到/.test(await asked.innerText()), await asked.innerText())
+        check(/會對你收起來.*不會顯示名字和內容.*設定/s.test(await asked.innerText()), await asked.innerText())
         await asked.getByRole('button', { name: '送出檢舉' }).click()
       }
       await signIn(phone)
