@@ -1,6 +1,6 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
-import { BlockedPeople } from '@/components/blocks/Blocking'
+import { HiddenThings } from '@/components/blocks/Blocking'
 import { loadBlocked } from '@/lib/hidden'
 import { reportsFor } from '@/lib/reports'
 import { waitingText } from '@/lib/utils/reports'
@@ -20,7 +20,7 @@ export default async function SettingsPage() {
   const user = await getAuthUser()
   if (!user) redirect('/login')
 
-  const [{ data: profile, error }, { data: payment, error: paymentError }, { data: avatars, error: avatarError }, reports, blocked] = await Promise.all([
+  const [{ data: profile, error }, { data: payment, error: paymentError }, { data: avatars, error: avatarError }, reports, hiding] = await Promise.all([
     // '*': the name and its version from the same moment; a database without 0036 has none
     supabase.from('profiles').select('*').eq('id', user.id).single(),
     supabase.rpc('my_payment_account'),
@@ -103,7 +103,7 @@ export default async function SettingsPage() {
 
         <section>
           <p className="text-xs font-semibold text-ink-3 mb-2 px-1">已封鎖的人</p>
-          <div className="bg-white rounded-2xl shadow-card p-5"><BlockedPeople people={blocked} /></div>
+          <div className="bg-white rounded-2xl shadow-card p-5"><HiddenThings hiding={hiding} /></div>
         </section>
 
         {reports !== undefined && (

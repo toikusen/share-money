@@ -1,6 +1,6 @@
 import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
-import { activitySeen, hidesAnything, titlesIn, toHidden, type Hidden, type HiddenRow } from '@/lib/utils/hide'
+import { activitySeen, hidesAnything, titlesIn, toHidden, type Hidden, type HiddenByMe, type HiddenRow } from '@/lib/utils/hide'
 
 /**
  * What the caller does not want to see: whom they blocked and what they reported.
@@ -15,13 +15,16 @@ const readHidden = cache(async (): Promise<unknown> => {
   return data
 })
 
-/** For the settings: whom the caller blocked, and since when. null = could not be read. */
-export async function loadBlocked(): Promise<HiddenRow['blocked'] | null> {
+/** For the settings: whom the caller blocked, since when, and how much they reported is hidden. null = could not be read. */
+export async function loadBlocked(): Promise<HiddenByMe | null> {
   try {
     await loadHidden()
-    return ((await readHidden()) as HiddenRow).blocked.map(({ id, since }) => ({ id, since }))
+    const { blocked, reported } = (await readHidden()) as HiddenRow
+    // Taken as 0, nobody would learn why their notices say so little
+    if (!Number.isInteger(reported)) throw new Error('Got no number of what was reported')
+    return { people: blocked.map(({ id, since }) => ({ id, since })), reported }
   } catch (err) {
-    console.error('Failed to load who is blocked', err)
+    console.error('Failed to load what is hidden for the settings', err)
     return null
   }
 }

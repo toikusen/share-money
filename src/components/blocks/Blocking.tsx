@@ -5,6 +5,7 @@ import { TroubleNote } from '@/components/TroubleNote'
 import { REPORTS_WITHIN } from '@/lib/site'
 import { useWrite } from '@/lib/use-write'
 import { formatExpenseDate } from '@/lib/utils/datetime'
+import type { HiddenByMe } from '@/lib/utils/hide'
 import type { ReportKind } from '@/lib/utils/reports'
 import { write } from '@/lib/write'
 
@@ -70,22 +71,61 @@ export function BlockingExplained() {
   )
 }
 
-export function UnblockButton({ userId, about, onDone }: { userId: string; about: string; onDone?: () => void }) {
+/** `reported`: this person was only reported, so it is about the name alone. */
+export function UnblockButton({ userId, about, reported = false, onDone }: { userId: string; about: string; reported?: boolean; onDone?: () => void }) {
   const { run, busy, trouble, setTrouble } = useWrite()
+  const label = reported ? '不再收起' : '解除封鎖'
   return (
     <div className="flex flex-col gap-2">
-      <button type="button" disabled={busy} aria-label={`解除封鎖：${about}`} className={`${buttonClass} self-start text-accent-deep hover:bg-fill`}
-        onClick={() => void run(() => write('unblockMember', userId), () => onDone?.())}>{busy ? '解除中…' : '解除封鎖'}</button>
+      <button type="button" disabled={busy} aria-label={`${label}：${about}`} className={`${buttonClass} self-start text-accent-deep hover:bg-fill`}
+        onClick={() => void run(() => write('unblockMember', userId), () => onDone?.())}>{busy ? '處理中…' : label}</button>
       <TroubleNote trouble={trouble} onChange={setTrouble} />
     </div>
   )
 }
 
-export type BlockedPerson = { id: string; since: string }
+/** In the settings: whom I blocked, and below it what I reported. null = could not be read, which is not the same as nothing. */
+export function HiddenThings({ hiding }: { hiding: HiddenByMe | null }) {
+  if (!hiding) return <p className="text-base text-ink-2">現在讀不到已封鎖的人和檢舉後收起的內容，請稍後再看。</p>
+  return <>
+    <BlockedPeople people={hiding.people} />
+    {hiding.reported > 0 && <ShowReported count={hiding.reported} />}
+  </>
+}
 
-/** In the settings. Never the real names, only on request. null = could not be read, which is not the same as nobody. */
-export function BlockedPeople({ people }: { people: BlockedPerson[] | null }) {
-  if (!people) return <p className="text-base text-ink-2">現在讀不到已封鎖的人，請稍後再看。</p>
+const AFTER_SHOWING = [
+  '檢舉過的名字和內容會照原文顯示，已經刪除的也算在這幾筆裡。',
+  '檢舉紀錄會留著，我們照樣處理。',
+  '已封鎖的人不受影響，照樣收起。',
+  '沒有封鎖任何人的話，之後的通知會恢復顯示名字和內容。',
+]
+
+/** Says first what it does. Gone once it is done: then there is nothing left to show. */
+function ShowReported({ count }: { count: number }) {
+  const [asking, setAsking] = useState(false)
+  const { run, busy, trouble, setTrouble } = useWrite()
+  return (
+    <div className="mt-4 flex flex-col gap-2 border-t border-edge pt-4">
+      <p className="text-base text-ink text-pretty">檢舉後收起了 {count} 筆。{!asking && '還有收起的內容時，通知不會顯示名字和內容。'}</p>
+      {!asking ? <button type="button" onClick={() => { setTrouble(null); setAsking(true) }} className={`${buttonClass} -ml-3 self-start text-accent-deep hover:bg-fill`}>全部不再收起</button> : (
+        <div role="group" aria-label="全部不再收起" className="flex flex-col gap-3 rounded-xl bg-fill p-3.5">
+          <ShowingExplained />
+          <TroubleNote trouble={trouble} onChange={setTrouble} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={() => setAsking(false)} className={`${buttonClass} flex-1 bg-white text-ink-2`}>取消</button>
+            <button type="button" autoFocus disabled={busy} className={`${buttonClass} flex-1 bg-white text-accent-deep`}
+              onClick={() => void run(() => write('showReported'), () => setAsking(false))}>{busy ? '處理中…' : '確定不再收起'}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export const ShowingExplained = () => <ul className="list-disc pl-5 text-base text-ink text-pretty">{AFTER_SHOWING.map(text => <li key={text}>{text}</li>)}</ul>
+
+/** Never the real names, only on request. */
+function BlockedPeople({ people }: { people: HiddenByMe['people'] }) {
   if (people.length === 0) return <p className="text-base text-ink-2">沒有封鎖任何人。</p>
   return (
     <ul className="flex flex-col gap-4">

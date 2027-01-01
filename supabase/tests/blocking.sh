@@ -23,6 +23,9 @@ out() { sql -c "DELETE FROM trip_members WHERE trip_id = $T AND user_id = id($1)
 block() { by "$1" "SELECT block_member(id($3), $T, id($2))->>'status'"; }
 unblock() { by "$1" "SELECT unblock_member(id($2))" >/dev/null; }
 money() { sql -c "SELECT md5(string_agg(concat_ws('|', e.id, e.title, e.note, e.amount, e.currency, e.paid_by, e.created_by, (SELECT string_agg(concat_ws(':', s.user_id, s.amount, s.approval_status), ',' ORDER BY s.user_id) FROM expense_splits s WHERE s.expense_id = e.id)), ';' ORDER BY e.id)) FROM expenses e WHERE e.trip_id = $T"; }
+reported() { by "$1" "SELECT my_hidden()->'reported'"; }
+# Whether the notices of this person get the fixed text
+fixed() { sql -c "SET ROLE service_role; SELECT count(*) FROM who_hides(ARRAY[id($1)])"; }
 # What person 3 can read of the ledger, as the API gives it
 third() { { as 3; echo "SELECT md5(jsonb_build_object('m', (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.user_id) FROM trip_members m), 'p', (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM profiles p), 'e', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM expenses e), 'a', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM activity_logs a), 'h', my_hidden(), 'n', get_pending_review_count())::text);"; } | psql -Atq; }
 spend() { by "$1" "SELECT create_expense_with_splits($T, '$2', 300, 'TWD', id($1), now(), jsonb_build_array(jsonb_build_object('user_id', id(1), 'amount', 100), jsonb_build_object('user_id', id(2), 'amount', 100), jsonb_build_object('user_id', id(3), 'amount', 100)), '備註')"; }
@@ -79,6 +82,29 @@ is "the original, for its members" "$(by 1 "SELECT original_text('expense', $T, 
 is "the name of whom I blocked, without a ledger" "$(by 1 "SELECT original_text('member', NULL, id(2))") $(by 4 "SELECT coalesce(original_text('member', NULL, id(2))::text, 'nothing')")" '{"name": "人2"} nothing'
 unblock 1 2
 is "unblocked and reported once more: hidden again, not blocked" "$(by 1 "SELECT my_hidden()->'members' ? id(2)::text") $(by 1 "SELECT send_report(id(61), 'member', $T, id(2))->>'status'") $(by 1 "SELECT my_hidden()->'members' ? id(2)::text") $(by 1 "SELECT my_hidden()->'blocked'")" "f already t []"
+
+# ---------- no longer hidden ----------
+by 3 "SELECT send_report(id(62), 'expense', $T, '$first')" >/dev/null
+is "how many: the person and the lunch, each has their own" "$(reported 1) $(reported 3) $(reported 2)" "2 1 0"
+sql -c "UPDATE expenses SET created_by = id(1) WHERE id = '$lunch'"
+is "mine by now: in no list, but it counts" "$(by 1 "SELECT my_hidden()->'expenses'") $(reported 1)" "[] 2"
+gone="$(spend 3 '刪掉的')"; by 1 "SELECT send_report(id(63), 'expense', $T, '$gone')" >/dev/null; by 3 "SELECT drop_expense('$gone', (SELECT version FROM expenses WHERE id = '$gone'))" >/dev/null
+is "deleted: it counts" "$(sql -c "SELECT count(*) FROM expenses WHERE id = '$gone'") $(reported 1)" "0 3"
+block 1 2 64 >/dev/null
+is "blocked: no longer counted as reported" "$(reported 1)" 2
+kept="$(sql -c "SELECT count(*), count(*) FILTER (WHERE closed_at IS NULL), (SELECT count(*) FROM report_snapshots) FROM reports")"; before="$(money)"
+is "signed out: nothing" "$(psql -Atq -c "SET ROLE anon; SELECT show_reported()" 2>&1 | sed -E 's/^ERROR:  //' | head -1)" "permission denied for function show_reported"
+by 1 "SELECT show_reported()" >/dev/null
+is "all of it shown; whom I blocked stays hidden, the notices fixed" "$(reported 1) $(by 1 "SELECT (my_hidden() - 'blocked')::text") $(by 1 "SELECT jsonb_array_length(my_hidden()->'blocked')") $(fixed 1)" '0 {"trips": [], "entries": [], "members": [], "expenses": [], "reported": 0} 1 1'
+is "nothing of anybody else" "$(reported 3) $(by 3 "SELECT my_hidden()->'expenses' ? '$first'") $(fixed 3)" "1 t 1"
+is "the reports are all kept, and no amount moved" "$(sql -c "SELECT count(*), count(*) FILTER (WHERE closed_at IS NULL), (SELECT count(*) FROM report_snapshots) FROM reports") $([[ "$(money)" == "$before" ]] && echo same)" "$kept same"
+unblock 1 2
+is "nobody blocked either: the notices are as before" "$(reported 1) $(fixed 1)" "0 0"
+by 1 "SELECT send_report(id(63), 'expense', $T, '$gone')" >/dev/null
+is "an old request that comes again hides nothing" "$(reported 1)" 0
+by 1 "SELECT send_report(id(65), 'member', $T, id(2))" >/dev/null
+is "reported again: hidden again" "$(reported 1) $(fixed 1)" "1 1"
+unblock 1 2; sql -c "UPDATE expenses SET created_by = id(3) WHERE id = '$lunch'"
 
 # ---------- two connections ----------
 JOIN="SELECT join_trip(id(900)) = $T"

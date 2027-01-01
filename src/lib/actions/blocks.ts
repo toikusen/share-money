@@ -26,12 +26,22 @@ export async function blockMemberAction(requestId: string, tripId: string, userI
   return { success: true }
 }
 
+/** Also for somebody who was only reported: shows their name again. */
 export async function unblockMemberAction(userId: string): Promise<{ success: true } | Refused> {
   const supabase = await createClient()
   const { error } = await supabase.rpc('unblock_member', { p_user_id: userId })
   if (!error) return { success: true }
   console.error('Failed to unblock a member', error.code)
-  return writeError(error, '沒有解除成功，請稍後再試。')
+  return writeError(error, '沒有改成功，請稍後再試。')
+}
+
+/** 「全部不再收起」: everything the caller reported. Whom they blocked stays blocked. */
+export async function showReportedAction(): Promise<{ success: true } | Refused> {
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('show_reported')
+  if (!error) return { success: true }
+  console.error('Failed to show what was reported', error.code)
+  return writeError(error, '沒有改成功，請稍後再試。')
 }
 
 /** What original_text may answer, in the order it is read in */

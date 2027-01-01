@@ -17,7 +17,7 @@ vi.mock('@/lib/supabase/server', () => ({
 import ClaimPage from '@/app/(auth)/claim/[token]/page'
 import JoinPage from '@/app/(auth)/join/[token]/page'
 import { AboutMember } from '@/components/blocks/AboutMember'
-import { BlockedPeople, BlockingExplained } from '@/components/blocks/Blocking'
+import { BlockingExplained, HiddenThings, ShowingExplained } from '@/components/blocks/Blocking'
 import { ExpenseDetailModal } from '@/components/expenses/ExpenseDetailModal'
 import { ActivityTimeline, type ActivityRow } from '@/components/trips/ActivityTimeline'
 import { TripSettingsForms } from '@/components/trips/TripSettings'
@@ -30,15 +30,22 @@ describe('a member', () => {
   const about = (more: object) => html(<AboutMember tripId="t" member={{ id: 'u', display_name: 'x', ...more }} onDone={nothing} />)
   it('can be blocked; hidden: the original; blocked: taken back', () => {
     expect(about({})).toContain('封鎖這位成員'); expect(about({})).not.toMatch(/看原文|解除封鎖/)
-    expect(about({ hidden: true })).toMatch(/看原文.*封鎖這位成員/)
-    expect(about({ hidden: true, blocked: true })).toMatch(/看原文.*解除封鎖/); expect(about({ hidden: true, blocked: true })).not.toContain('封鎖這位成員')
+    expect(about({ hidden: true })).toMatch(/看原文.*不再收起.*封鎖這位成員/)
+    expect(about({ hidden: true, blocked: true })).toMatch(/看原文.*解除封鎖/); expect(about({ hidden: true, blocked: true })).not.toMatch(/封鎖這位成員|不再收起/)
+    expect(about({})).not.toContain('不再收起')
   })
   it('is told before what happens, the notices too', () => expect(html(<BlockingExplained />)).toMatch(/金額不會變.*不能再加入.*通知，都不會顯示名字和內容.*檢舉/))
 })
 
 it('whom I blocked, in the settings: no real name, and not read is not nobody', () => {
-  expect(html(<BlockedPeople people={[{ id: 'abcd1234', since: '2027-01-01T00:00:00Z' }]} />)).toMatch(/已封鎖的成員 abcd.*看原文.*解除封鎖/)
-  expect(html(<BlockedPeople people={null} />)).toContain('讀不到'); expect(html(<BlockedPeople people={[]} />)).toContain('沒有封鎖')
+  expect(html(<HiddenThings hiding={{ people: [{ id: 'abcd1234', since: '2027-01-01T00:00:00Z' }], reported: 0 }} />)).toMatch(/已封鎖的成員 abcd.*看原文.*解除封鎖/)
+  expect(html(<HiddenThings hiding={null} />)).toContain('讀不到'); expect(html(<HiddenThings hiding={{ people: [], reported: 0 }} />)).toContain('沒有封鎖')
+})
+it('what I reported, below it: how many, and only when there is something', () => {
+  const shown = (reported: number) => html(<HiddenThings hiding={{ people: [], reported }} />)
+  expect(shown(3)).toMatch(/沒有封鎖任何人.*檢舉後收起了 3 筆.*通知不會顯示名字和內容.*全部不再收起/)
+  expect(shown(0)).not.toMatch(/檢舉|不再收起/)
+  expect(html(<ShowingExplained />)).toMatch(/照原文顯示.*檢舉紀錄會留著.*已封鎖的人不受影響.*通知會恢復/)
 })
 
 describe('「看原文」 is there for what is hidden, and only then', () => {

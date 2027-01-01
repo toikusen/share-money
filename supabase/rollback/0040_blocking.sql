@@ -66,6 +66,7 @@ DROP FUNCTION IF EXISTS joining_refused(uuid, uuid);
 DROP FUNCTION IF EXISTS blocked_in_link(uuid);
 DROP FUNCTION IF EXISTS block_member(uuid, uuid, uuid);
 DROP FUNCTION IF EXISTS unblock_member(uuid);
+DROP FUNCTION IF EXISTS show_reported();
 DROP FUNCTION IF EXISTS my_hidden();
 DROP FUNCTION IF EXISTS known_texts(uuid, text[]);
 DROP FUNCTION IF EXISTS original_text(text, uuid, uuid);

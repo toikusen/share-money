@@ -10,7 +10,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc }) })
 vi.mock('@/lib/background', () => ({ inBackground: (task: (at: number) => unknown) => { void task(5) } }))
 vi.mock('@/lib/push', () => ({ sendPushToUsers: sendPush }))
 
-import { blockMemberAction, originalTextAction, unblockMemberAction } from '@/lib/actions/blocks'
+import { blockMemberAction, originalTextAction, showReportedAction, unblockMemberAction } from '@/lib/actions/blocks'
 import { mergeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
 import { blockedInLink, loadBlocked } from '@/lib/hidden'
 import { isStandIn, nameSeen, nameToEdit, toHidden } from '@/lib/utils/hide'
@@ -41,6 +41,16 @@ describe('blocking', () => {
     answer({ unblock_member: { data: null, error: { code: 'XX000', message: 'x' } } })
     expect(await unblockMemberAction('u')).toHaveProperty('error')
   })
+})
+
+it('no longer hidden, all that was reported: asks for nothing but that, and never calls a failure done', async () => {
+  answer({})
+  expect(await showReportedAction()).toEqual({ success: true })
+  expect(rpc.mock.calls).toEqual([['show_reported']])
+  answer({ show_reported: { data: null, error: { code: 'XX000', message: 'x' } } })
+  expect(await showReportedAction()).toHaveProperty('error')
+  answer({ show_reported: { data: null, error: { code: '', message: 'fetch failed' } } })
+  expect(await showReportedAction()).toMatchObject({ unsure: true })
 })
 
 describe('the original', () => {
@@ -85,10 +95,10 @@ describe('what stands in for a name is never saved as one', () => {
 })
 
 describe('whom I blocked', () => {
-  it('the list for the settings; cannot be read is not nobody', async () => {
-    answer({ my_hidden: { data: { ...LIST, blocked: [{ id: 'bad', since: '2027-01-01' }] }, error: null } })
-    expect(await loadBlocked()).toEqual([{ id: 'bad', since: '2027-01-01' }])
-    for (const my_hidden of [refused('down'), { data: null, error: null }]) { answer({ my_hidden }); expect(await loadBlocked()).toBeNull() }
+  it('the list for the settings, and how much was reported; cannot be read is not nothing', async () => {
+    answer({ my_hidden: { data: { ...LIST, blocked: [{ id: 'bad', since: '2027-01-01' }], reported: 2 }, error: null } })
+    expect(await loadBlocked()).toEqual({ people: [{ id: 'bad', since: '2027-01-01' }], reported: 2 })
+    for (const my_hidden of [refused('down'), { data: null, error: null }, { data: LIST, error: null }]) { answer({ my_hidden }); expect(await loadBlocked()).toBeNull() }
   })
   it('in the ledger of a link: no answer is an error, not a no', async () => {
     answer({ blocked_in_link: { data: true, error: null } })

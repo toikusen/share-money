@@ -9,7 +9,7 @@ import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import type { ActivityRow } from '@/components/trips/ActivityTimeline'
 import type { Binding } from '@/components/trips/BoundMember'
 import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
-import { HIDDEN_NAME, hidesPerson, nameSeen, tripSeen } from '@/lib/utils/hide'
+import { HIDDEN_NAME, hidesPerson, nameSeen, tripSeen, type HiddenByMe } from '@/lib/utils/hide'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { peekOutcome, type JoinCandidate } from '@/lib/utils/join'
 import type { Versions } from '@/lib/utils/setting'
@@ -47,8 +47,8 @@ export type AppSettings = { me: string } & ({ deleted: true } | {
   deleted: false; name: string; versions: Versions; email: string
   /** Only for who handles reports; null = could not be read */
   reports?: Waiting | null
-  /** Whom the caller blocked, without names; null = could not be read */
-  blocked: { id: string; since: string }[] | null
+  /** Whom the caller blocked, without names, and how much they reported is hidden; null = could not be read */
+  hiding: HiddenByMe | null
 })
 /** The screen 成員. What somebody may do is decided by the database; this only says what to offer. */
 export type AppMembers = {
@@ -268,8 +268,8 @@ export async function loadAppSettings(): Promise<AppSettings> {
   const { display_name: name, setting_versions: versions, deleted_at: deletedAt } = profile.data
   if (deletedAt) return { me: user.id, deleted: true }
   if (typeof versions !== 'object' || !versions) throw new Error('Got no versions of the settings')
-  const [reports, blocked] = await Promise.all([reportsFor(user.id), loadBlocked()])
-  return { me: user.id, deleted: false, name, versions, email: user.email ?? '', blocked, ...(reports !== undefined && { reports }) }
+  const [reports, hiding] = await Promise.all([reportsFor(user.id), loadBlocked()])
+  return { me: user.id, deleted: false, name, versions, email: user.email ?? '', hiding, ...(reports !== undefined && { reports }) }
 }
 
 /** null: there is none, or the caller is not in it. Bank accounts are not even asked for. */

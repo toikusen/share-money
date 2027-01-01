@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { BlockedPeople } from '@/components/blocks/Blocking'
+import { HiddenThings } from '@/components/blocks/Blocking'
 import { DeleteAccountButton } from '@/components/settings/DeleteAccountButton'
 import { DisplayNameForm } from '@/components/settings/DisplayNameForm'
 import type { AppSettings } from '@/lib/app-ledger'
@@ -107,7 +107,7 @@ export function Settings({ data }: { data: AppSettings }) {
         </>}
       </Part>
       {!__TRIAL__ && <Notices />}
-      <Part title="已封鎖的人"><BlockedPeople people={data.blocked} /></Part>
+      <Part title="已封鎖的人"><HiddenThings hiding={data.hiding} /></Part>
       {data.reports !== undefined && <Part title="檢舉"><p className="text-base">{waitingText(data.reports)}</p></Part>}
       <Part title="登入帳號">
         <p className="mb-4 text-base wrap-anywhere">{data.email}</p>

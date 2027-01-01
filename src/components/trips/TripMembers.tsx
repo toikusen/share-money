@@ -9,8 +9,7 @@ import { useWrite } from '@/lib/use-write'
 import { isTrouble, write } from '@/lib/write'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
-import { AboutMember } from '@/components/blocks/AboutMember'
-import { OriginalText } from '@/components/blocks/Blocking'
+import { AboutMember, HiddenName } from '@/components/blocks/AboutMember'
 import { ReportButton } from '@/components/reports/ReportButton'
 import { BoundMember, type Binding } from './BoundMember'
 import { ManagerSettings } from './ManagerSettings'
@@ -419,7 +418,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
               </button>
             )}
 
-            {member?.hidden && <OriginalText kind="member" tripId={tripId} targetId={member.id} about={member.display_name} />}
+            {member?.hidden && <HiddenName tripId={tripId} member={member} onDone={() => setDialog(null)} />}
             {member && <ReportButton kind="member" tripId={tripId} targetId={member.id} label="檢舉這位成員的名字" />}
 
             {member && canManage && (

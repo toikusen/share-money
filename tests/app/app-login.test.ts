@@ -535,7 +535,7 @@ describe('the settings', () => {
 
   it('are those of 乙, without a bank account', async () => {
     expect(await result(await read(bearer(B)))).toEqual({
-      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com', blocked: [],
+      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com', hiding: { people: [], reported: 0 },
     })
     expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
     expect(calls.map(c => c.path).join() + selects.join()).not.toMatch(/payment|account|bank|avatar|\*/)

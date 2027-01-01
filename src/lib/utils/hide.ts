@@ -6,8 +6,10 @@
  * Used by the server only, for the website and the app (src/lib/hidden.ts).
  */
 
-/** As my_hidden returns it (0040) */
-export type HiddenRow = { blocked: { id: string; since: string }[]; members: string[]; expenses: string[]; trips: string[]; entries: string[] }
+/** As my_hidden returns it (0040). `reported`: how many things were reported and still hide, also those that are in no list any more */
+export type HiddenRow = { blocked: { id: string; since: string }[]; members: string[]; expenses: string[]; trips: string[]; entries: string[]; reported: number }
+/** For the settings */
+export type HiddenByMe = { people: HiddenRow['blocked']; reported: number }
 
 /** `blocked`: everything they wrote goes. `reported`: a person only loses the name and the photo. */
 export type Hidden = { blocked: Set<string>; reported: Record<'members' | 'expenses' | 'trips' | 'entries', Set<string>> }

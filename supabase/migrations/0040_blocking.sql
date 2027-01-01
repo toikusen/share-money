@@ -210,11 +210,27 @@ $$;
 REVOKE EXECUTE ON FUNCTION unblock_member(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION unblock_member(uuid) TO authenticated;
 
+-- 「全部不再收起」: everything the caller reported, also what is deleted or theirs by now. The reports
+-- stay with whoever handles them, and whom the caller blocked stays blocked and hidden.
+CREATE OR REPLACE FUNCTION show_reported()
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM 1 FROM profiles WHERE id = auth.uid() FOR NO KEY UPDATE;
+  UPDATE reports SET hides = false WHERE reporter_id = auth.uid() AND hides;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION show_reported() FROM public, anon;
+GRANT  EXECUTE ON FUNCTION show_reported() TO authenticated;
+
 -- ============================================================
 -- 4. What is hidden. Everybody learns about their own list only.
 -- ============================================================
 
--- {blocked: [{id, since}], members, expenses, trips, entries: [id]}: whom the caller blocked, and what they reported
+-- {blocked: [{id, since}], members, expenses, trips, entries: [id], reported}: whom the caller blocked, and what
+-- they reported. `reported`: how many things, by the condition of who_hides and not by what the lists show. So
+-- it is 0 exactly when blocking nobody would bring the names back to the notices. Blocked people are not in it.
 CREATE OR REPLACE FUNCTION my_hidden()
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
@@ -227,7 +243,9 @@ AS $$
                   -- Theirs by now, after its author was unbound: they edit it, and must not save what stands in for its title
                   SELECT 1 FROM expenses e WHERE e.id = target_id AND e.created_by = auth.uid())), '[]'),
     'trips',    coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'trip'), '[]'),
-    'entries',  coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'activity'), '[]'))
+    'entries',  coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'activity'), '[]'),
+    'reported', count(DISTINCT (kind, target_id)) FILTER (WHERE NOT (kind = 'member' AND EXISTS (
+                  SELECT 1 FROM member_blocks b WHERE b.blocker_id = auth.uid() AND b.blocked_id = target_id))))
   FROM reports WHERE reporter_id = auth.uid() AND hides
 $$;
 REVOKE EXECUTE ON FUNCTION my_hidden() FROM public, anon;
@@ -289,6 +307,7 @@ REVOKE EXECUTE ON FUNCTION original_text(text, uuid, uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION original_text(text, uuid, uuid) TO authenticated;
 
 -- Which of these people hide anything: their notices get the fixed text. For the server only.
+-- The same condition as `reported` in my_hidden.
 CREATE OR REPLACE FUNCTION who_hides(p_user_ids uuid[])
 RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
