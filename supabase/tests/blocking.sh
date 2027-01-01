@@ -35,8 +35,10 @@ for n in 1 2 3 4 5; do sql -c "INSERT INTO auth.users (id, email, raw_user_meta_
 by 1 "SELECT create_trip('花蓮', NULL, NULL, NULL, NULL, 'trip')" >/dev/null
 sql -c "UPDATE trips SET invite_token = id(900)"
 for n in 2 3; do by $n "SELECT join_trip(id(900))" >/dev/null; done
+by 3 "SELECT send_report(id(40), 'member', $T, id(2))" >/dev/null
 schema >"$OUT/before"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up1"
 is "applied twice" "$(cmp "$OUT/up" "$OUT/up1" && echo same)" same
+is "reported before there was hiding: kept, and hides nothing" "$(sql -c "SELECT count(*) FROM reports WHERE reporter_id = id(3)") $(reported 3) $(fixed 3)" "1 0 0"
 
 # ---------- blocking ----------
 first="$(spend 1 '早餐')"; theirs="$(spend 2 '難聽的標題')"; spend 3 '午餐' >/dev/null
@@ -104,7 +106,49 @@ by 1 "SELECT send_report(id(63), 'expense', $T, '$gone')" >/dev/null
 is "an old request that comes again hides nothing" "$(reported 1)" 0
 by 1 "SELECT send_report(id(65), 'member', $T, id(2))" >/dev/null
 is "reported again: hidden again" "$(reported 1) $(fixed 1)" "1 1"
+sql -1 -f "$UP" 2>/dev/null
+is "applied again: what hides goes on hiding" "$(reported 1) $(fixed 1)" "1 1"
+by 1 "SELECT show_member(id(2))" >/dev/null
+is "the one person, no longer hidden" "$(reported 1) $(by 1 "SELECT my_hidden()->'members' ? id(2)::text")" "0 f"
+by 1 "SELECT send_report(id(66), 'member', $T, id(2))" >/dev/null; block 1 2 67 >/dev/null
+by 1 "SELECT show_member(id(2))" >/dev/null
+is "pressed on a page from before I blocked them: still blocked, still hidden" "$(by 1 "SELECT my_hidden()->'blocked'->0->>'id' = id(2)::text") $(by 1 "SELECT my_hidden()->'members' ? id(2)::text") $(fixed 1)" "t t 1"
+by 2 "SELECT show_member(id(2))" >/dev/null
+is "somebody else showing them changes nothing for me" "$(by 1 "SELECT my_hidden()->'members' ? id(2)::text")" t
+is "signed out: not this one either" "$(psql -Atq -c "SET ROLE anon; SELECT show_member(id(2))" 2>&1 | sed -E 's/^ERROR:  //' | head -1)" "permission denied for function show_member"
 unblock 1 2; sql -c "UPDATE expenses SET created_by = id(3) WHERE id = '$lunch'"
+
+# ---------- offline members ----------
+N() { by 1 "SELECT known_texts($T, '{}')->'$1'"; }
+# hid <offline id>: whether every id the entries have for it is in the answer
+hid() { by 1 "SELECT (known_texts($T, '{}')->'offline') ?& ARRAY['$1', (SELECT DISTINCT details->>'offline_id' FROM activity_logs WHERE trip_id = $T AND action = 'member.added_offline' AND details->>'name' = '$2')]"; }
+merge() { by 1 "SELECT merge_offline_member($T, '$1', id($2), (preview_member_merge($T, '$1', id($2), '{}')->>'version'), '{}')->>'already_done'"; }
+is "nobody is hidden: no ids, no names" "$(N offline) $(N names)" "[] []"
+by 1 "SELECT send_report(id(70), 'member', $T, id(3))" >/dev/null
+is "an account that was reported is no offline member" "$(N offline) $(N names)" "[] []"
+by 1 "SELECT show_reported()" >/dev/null
+kid="$(by 3 "SELECT add_offline_member($T, '難聽甲')")"
+by 1 "SELECT send_report(id(71), 'member', $T, '$kid')" >/dev/null
+is "reported: its id, and the name it had then" "$(N offline) $(N names)" "[\"$kid\"] [\"難聽甲\"]"
+by 3 "SELECT rename_offline_member('$kid', '難聽乙')" >/dev/null
+is "merged into somebody who is not hidden" "$(merge "$kid" 5)" false
+is "the entries have the id of the account now: that is in it, and the name it was taken over with" "$(hid "$kid" '難聽甲') $(by 1 "SELECT jsonb_array_length(known_texts($T, '{}')->'offline')") $(by 1 "SELECT (known_texts($T, '{}')->'names') ?& ARRAY['難聽甲', '難聽乙']") $(by 1 "SELECT my_hidden()->'members' ? id(5)::text")" "t 2 t f"
+is "the others get none of it" "$(by 3 "SELECT known_texts($T, '{}') - 'titles'")" '{"names": [], "offline": []}'
+by 1 "SELECT unbind_member($T, id(5))" >/dev/null
+is "undone: the binding is gone, the name it had is still known" "$(hid "$kid" '難聽甲') $(N offline) $(by 1 "SELECT (known_texts($T, '{}')->'names') ? '難聽乙'")" "t [\"$kid\"] t"
+sql -c "DELETE FROM report_snapshots"
+is "what the reports quoted is deleted: the name in the report itself" "$(by 1 "SELECT (known_texts($T, '{}')->'names') ? '難聽甲'")" t
+by 1 "SELECT remove_offline_member('$kid')" >/dev/null
+is "removed: still hidden" "$(sql -c "SELECT count(*) FROM profiles WHERE id = '$kid'") $(N offline)" "0 [\"$kid\"]"
+by 1 "SELECT show_member('$kid')" >/dev/null
+is "no longer hidden" "$(N offline) $(N names)" "[] []"
+new="$(by 3 "SELECT add_offline_member($T, '阿明')")"; by 3 "SELECT rename_offline_member('$new', '小明')" >/dev/null; merge "$new" 5 >/dev/null
+block 1 5 72 >/dev/null
+is "blocked: what they took over, also by the name from before that" "$(hid "$new" '阿明') $(N names)" 't ["小明"]'
+unblock 1 5
+by 1 "SELECT send_report(id(73), 'member', $T, id(5))" >/dev/null
+is "only reported: the same" "$(hid "$new" '阿明') $(N names)" 't ["小明"]'
+unblock 1 5
 
 # ---------- two connections ----------
 JOIN="SELECT join_trip(id(900)) = $T"
@@ -139,4 +183,5 @@ sql -1 -f "$DOWN" 2>/dev/null; schema >"$OUT/down"
 is "rollback: everything is back" "$(diff <(sed 's/,$//' "$OUT/before") <(sed 's/,$//' "$OUT/down") | grep -c '^[<>]' || true)" 0
 sql -1 -f "$DOWN" 2>/dev/null; sql -1 -f "$UP" 2>/dev/null
 is "applied once more" "$(by 2 "SELECT my_hidden()->'blocked'")" "[]"
+is "and no report from before hides anything" "$(sql -c "SELECT count(*) > 0, count(*) FILTER (WHERE hides) FROM reports")" "t|0"
 [[ "${GO_ON:-}" == 1 ]] || echo "ALL PASS"

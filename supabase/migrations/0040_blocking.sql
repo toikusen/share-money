@@ -26,7 +26,10 @@ ALTER TABLE member_blocks ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON member_blocks FROM public, anon, authenticated, service_role;
 
 -- What somebody reported is hidden from them, by the same rules. Lifted for a person who is unblocked.
-ALTER TABLE reports ADD COLUMN IF NOT EXISTS hides boolean NOT NULL DEFAULT true;
+-- Not what was reported before this was there: nobody was told that it would be. Run again, the first
+-- line does nothing, so that is decided once.
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS hides boolean NOT NULL DEFAULT false;
+ALTER TABLE reports ALTER COLUMN hides SET DEFAULT true;
 
 -- Every report that counts leaves a request, also one that says nothing new.
 CREATE OR REPLACE FUNCTION hide_what_was_reported()
@@ -210,6 +213,21 @@ $$;
 REVOKE EXECUTE ON FUNCTION unblock_member(uuid) FROM public, anon;
 GRANT  EXECUTE ON FUNCTION unblock_member(uuid) TO authenticated;
 
+-- 「不再收起」, of one person who was only reported. Somebody who was blocked since, on another phone,
+-- stays blocked and hidden: the button was pressed on a page from before that.
+CREATE OR REPLACE FUNCTION show_member(p_user_id uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM 1 FROM profiles WHERE id = auth.uid() FOR NO KEY UPDATE;
+  IF EXISTS (SELECT 1 FROM member_blocks WHERE blocker_id = auth.uid() AND blocked_id = p_user_id) THEN RETURN; END IF;
+  UPDATE reports SET hides = false WHERE reporter_id = auth.uid() AND kind = 'member' AND target_id = p_user_id AND hides;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION show_member(uuid) FROM public, anon;
+GRANT  EXECUTE ON FUNCTION show_member(uuid) TO authenticated;
+
 -- 「全部不再收起」: everything the caller reported, also what is deleted or theirs by now. The reports
 -- stay with whoever handles them, and whom the caller blocked stays blocked and hidden.
 CREATE OR REPLACE FUNCTION show_reported()
@@ -251,16 +269,32 @@ $$;
 REVOKE EXECUTE ON FUNCTION my_hidden() FROM public, anon;
 GRANT  EXECUTE ON FUNCTION my_hidden() TO authenticated;
 
--- The entries of the activity do not say who wrote a title. Returns {titles, names}:
+-- The entries of the activity do not say who wrote a title. Returns {titles, offline, names}:
 --   titles  those of p_titles that are certainly written by somebody who is not blocked (or by the
 --           caller): they made an expense with it, or renamed one to it. Not one the caller reported.
---   names   what hidden people were called before they took over an offline member
+--   offline the offline members whose name is hidden: reported ones, and those a hidden person took over.
+--           By every id an entry has for them: taking one over puts that of the account in its place (0029).
+--   names   what those were called, for what has no id of them: 'member.bound', and trip_member_bindings
 CREATE OR REPLACE FUNCTION known_texts(p_trip_id uuid, p_titles text[])
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  v_reported uuid[];
+  v_offline  uuid[];
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM trip_members WHERE trip_id = p_trip_id AND user_id = auth.uid()) THEN RAISE EXCEPTION 'NOT_MEMBER'; END IF;
+  -- Removed ones have no profile any more, and those that were taken over look like an account
+  SELECT coalesce(array_agg(r.target_id), '{}') INTO v_reported FROM reports r
+  WHERE r.reporter_id = auth.uid() AND r.hides AND r.kind = 'member' AND r.trip_id = p_trip_id
+    AND NOT EXISTS (SELECT 1 FROM profiles p WHERE p.id = r.target_id AND p.offline_trip_id IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM member_bindings m WHERE m.offline_id = p.id));
+  SELECT v_reported || coalesce(array_agg(x), '{}') INTO v_offline
+  FROM member_bindings m, unnest(ARRAY[m.offline_id, m.user_id]) x
+  WHERE m.trip_id = p_trip_id
+    AND (m.offline_id = ANY (v_reported)
+         OR EXISTS (SELECT 1 FROM member_blocks b WHERE b.blocker_id = auth.uid() AND b.blocked_id = m.user_id)
+         OR EXISTS (SELECT 1 FROM reports r WHERE r.reporter_id = auth.uid() AND r.hides AND r.kind = 'member' AND r.target_id = m.user_id));
   RETURN jsonb_build_object(
     'titles', (
       WITH written AS (
@@ -279,11 +313,22 @@ BEGIN
         AND (w.actor_id = auth.uid()
              OR (NOT EXISTS (SELECT 1 FROM member_blocks b WHERE b.blocker_id = auth.uid() AND b.blocked_id = w.actor_id)
                  AND NOT EXISTS (SELECT 1 FROM reported r WHERE r.title = w.title)))),
+    'offline', (SELECT coalesce(jsonb_agg(DISTINCT x), '[]') FROM unnest(v_offline) x),
     'names', (
-      SELECT coalesce(jsonb_agg(DISTINCT m.offline_name), '[]') FROM member_bindings m
-      WHERE m.trip_id = p_trip_id
-        AND (EXISTS (SELECT 1 FROM member_blocks b WHERE b.blocker_id = auth.uid() AND b.blocked_id = m.user_id)
-             OR EXISTS (SELECT 1 FROM reports r WHERE r.reporter_id = auth.uid() AND r.hides AND r.kind = 'member' AND r.target_id = m.user_id))));
+      SELECT coalesce(jsonb_agg(DISTINCT x), '[]') FROM (
+        SELECT m.offline_name AS x FROM member_bindings m WHERE m.trip_id = p_trip_id AND m.offline_id = ANY (v_offline)
+        UNION ALL
+        -- Undone since: the binding is gone, and its 'member.bound' is still there
+        SELECT a.details->>'offline_name' FROM activity_logs a
+        WHERE a.trip_id = p_trip_id AND a.action = 'member.unbound' AND a.details->>'offline_id' = ANY (v_reported::text[])
+        UNION ALL
+        SELECT s.content->>'name' FROM reports r JOIN report_snapshots s ON s.report_id = r.id
+        WHERE r.reporter_id = auth.uid() AND r.hides AND r.kind = 'member' AND r.target_id = ANY (v_reported)
+        UNION ALL
+        -- Stays when the snapshots are deleted
+        SELECT r.about_name FROM reports r
+        WHERE r.reporter_id = auth.uid() AND r.hides AND r.kind = 'member' AND r.target_id = ANY (v_reported)
+      ) called WHERE x IS NOT NULL));
 END;
 $$;
 REVOKE EXECUTE ON FUNCTION known_texts(uuid, text[]) FROM public, anon;

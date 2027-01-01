@@ -1,5 +1,7 @@
 -- Undoes 0040. Put the previous website back first; 0039 and older only after this.
--- Nobody is blocked from then on and nothing is hidden. Who had blocked whom is lost; to keep it:
+-- Nobody is blocked from then on and nothing is hidden. What was still hidden and what had been taken
+-- back with 「不再收起」 is lost as well: after 0040 is applied again, no report from before hides
+-- anything until the same thing is reported once more. Who had blocked whom is lost; to keep it:
 --   CREATE TABLE member_blocks_kept AS TABLE member_blocks;  (and REVOKE ALL on it from the API's roles)
 SET lock_timeout = '5s';
 
@@ -66,6 +68,7 @@ DROP FUNCTION IF EXISTS joining_refused(uuid, uuid);
 DROP FUNCTION IF EXISTS blocked_in_link(uuid);
 DROP FUNCTION IF EXISTS block_member(uuid, uuid, uuid);
 DROP FUNCTION IF EXISTS unblock_member(uuid);
+DROP FUNCTION IF EXISTS show_member(uuid);
 DROP FUNCTION IF EXISTS show_reported();
 DROP FUNCTION IF EXISTS my_hidden();
 DROP FUNCTION IF EXISTS known_texts(uuid, text[]);
