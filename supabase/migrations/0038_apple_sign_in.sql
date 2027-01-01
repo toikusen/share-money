@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS apple_grants (
   user_id   uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   -- The refresh token, encrypted by the website (lib/apple.ts). The CHECK keeps a plain one out.
   sealed    text NOT NULL CHECK (sealed ~ '^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{24,}$'),
-  saved_at  timestamptz NOT NULL DEFAULT now(),
+  saved_at  timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (sub, client_id)
 );
 CREATE INDEX IF NOT EXISTS apple_grants_user_idx ON apple_grants (user_id);
@@ -102,18 +102,59 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'SIGNED_OUT'; END IF;
 
   INSERT INTO apple_grants (sub, client_id, user_id, sealed) VALUES (p_sub, p_client_id, p_user_id, p_sealed)
-  ON CONFLICT (sub, client_id) DO UPDATE SET user_id = EXCLUDED.user_id, sealed = EXCLUDED.sealed, saved_at = now();
+  ON CONFLICT (sub, client_id) DO UPDATE SET user_id = EXCLUDED.user_id, sealed = EXCLUDED.sealed, saved_at = clock_timestamp();
 END;
 $$;
 REVOKE EXECUTE ON FUNCTION save_apple_grant(uuid, text, text, text) FROM public, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION save_apple_grant(uuid, text, text, text) TO service_role;
 
+-- When each Apple account last signed in here. Apple also answers 200 for a token that was no
+-- longer good, so one from before the last sign-in says nothing about that sign-in, and
+-- keeping the newer one may have failed or never have been asked for (the app was closed).
+-- Auth's own last_sign_in_at does not move when the app signs in with a token from Apple.
+CREATE TABLE IF NOT EXISTS apple_sign_ins (
+  sub          text PRIMARY KEY,
+  user_id      uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  signed_in_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS apple_sign_ins_user_idx ON apple_sign_ins (user_id);
+ALTER TABLE apple_sign_ins ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON apple_sign_ins FROM public, anon, authenticated, service_role;
+
+-- Auth writes the identity on signing up, on linking and on every later sign-in.
+CREATE OR REPLACE FUNCTION note_apple_sign_in()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  INSERT INTO apple_sign_ins (sub, user_id, signed_in_at) VALUES (new.provider_id, new.user_id, clock_timestamp())
+  ON CONFLICT (sub) DO UPDATE SET user_id = EXCLUDED.user_id, signed_in_at = EXCLUDED.signed_in_at;
+  RETURN NULL;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION note_apple_sign_in() FROM public, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER on_apple_sign_in AFTER INSERT OR UPDATE ON auth.identities
+  FOR EACH ROW WHEN (new.provider = 'apple') EXECUTE FUNCTION note_apple_sign_in();
+
+-- Every Apple account of somebody, with what is kept for it. `latest`: kept after its last sign-in;
+-- also false when nobody knows when that was.
+CREATE OR REPLACE FUNCTION apple_grants_of(p_user_id uuid)
+RETURNS TABLE (sub text, client_id text, sealed text, latest boolean, signed_in_at timestamptz) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT sub, g.client_id, g.sealed, coalesce(g.saved_at > s.signed_in_at, false), s.signed_in_at
+  FROM (SELECT * FROM apple_grants WHERE user_id = p_user_id) g
+  FULL JOIN (SELECT * FROM apple_sign_ins WHERE user_id = p_user_id) s USING (sub)
+$$;
+REVOKE EXECUTE ON FUNCTION apple_grants_of(uuid) FROM public, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION apple_grants_of(uuid) TO service_role;
+
 -- ============================================================
 -- 3. Who may sign up: Supabase's "Before User Created" hook
 -- ============================================================
 
--- Does nothing until it is chosen in the dashboard (Authentication > Hooks). Accounts made
--- in the dashboard do not pass here. Anything but these two is refused, also when it is missing.
+-- Does nothing until it is chosen in the dashboard (Authentication > Hooks). Accounts that are
+-- created in the dashboard do not pass here; "Send invitation" does, and is refused. Anything but these two is refused, also when it is missing.
 CREATE OR REPLACE FUNCTION only_google_or_apple(event jsonb)
 RETURNS jsonb LANGUAGE sql IMMUTABLE
 SET search_path = public

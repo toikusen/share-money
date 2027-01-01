@@ -3,7 +3,8 @@ import { APPLE_CLIENT_ID, AppleTrouble, exchangeCode, reasonOf, revokeToken, sea
 import type { createAdminClient } from '@/lib/supabase/admin'
 
 type Admin = ReturnType<typeof createAdminClient>
-type Grant = { sub: string; client_id: string; sealed: string }
+/** One Apple account of somebody. `latest`: kept after its last sign-in; an older one may be revoked already, and Apple does not tell. */
+type Grant = { sub: string; client_id: string | null; sealed: string | null; latest: boolean; signed_in_at: string | null }
 
 const DATABASE_TIMEOUT_MS = 5_000
 
@@ -14,7 +15,7 @@ function appleIds(user: User): string[] {
 }
 
 async function readGrants(admin: Admin, userId: string): Promise<Grant[]> {
-  const { data, error } = await admin.from('apple_grants').select('sub, client_id, sealed').eq('user_id', userId).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
+  const { data, error } = await admin.rpc('apple_grants_of', { p_user_id: userId }).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
   if (error || !Array.isArray(data)) throw new AppleTrouble(`Reading what is kept for Apple failed: ${error?.code || 'odd answer'}`)
   return data
 }
@@ -36,8 +37,9 @@ export async function keepGrant(admin: Admin, user: User, code: string): Promise
   throw new AppleTrouble(`Keeping it failed: ${error.code || 'no answer'}`)
 }
 
-/** `none`: signs in without Apple. `left`: at least one is not known to be revoked. `seen`: the grants it was about. */
+/** `none`: signs in without Apple. `left`: at least one is not known to be revoked. `seen`: the sign-ins and grants it was about. */
 export type Revoked = { state: 'none' | 'revoked' | 'left'; seen: string[] }
+const markOf = (grant: Grant) => JSON.stringify([grant.sub, grant.client_id, grant.sealed, grant.signed_in_at])
 
 /** Takes back every authorization that Apple has for this account. Never throws; anything unclear is `left`. */
 export async function revokeApple(admin: Admin, user: User): Promise<Revoked> {
@@ -46,9 +48,12 @@ export async function revokeApple(admin: Admin, user: User): Promise<Revoked> {
     const ids = appleIds(user)
     if (ids.length === 0) return { state: 'none', seen }
     const grants = await readGrants(admin, user.id)
-    seen = grants.map(grant => grant.sealed)
-    const results = await Promise.allSettled(grants.map(async ({ sub, client_id: clientId, sealed }) =>
-      revokeToken(clientId, await unseal({ userId: user.id, sub, clientId }, sealed))))
+    seen = grants.map(markOf)
+    const results = await Promise.allSettled(grants.map(async ({ sub, client_id: clientId, sealed, latest }) => {
+      if (!clientId || !sealed) throw new AppleTrouble('Nothing was kept for an Apple account')
+      await revokeToken(clientId, await unseal({ userId: user.id, sub, clientId }, sealed))
+      if (latest !== true) throw new AppleTrouble('What was kept is older than the last sign-in with Apple')
+    }))
     const reasons = results.flatMap(result => result.status === 'rejected' ? [reasonOf(result.reason)] : [])
     if (ids.some(id => !grants.some(grant => grant.sub === id))) reasons.push('Nothing was kept for an Apple account')
     if (reasons.length === 0) return { state: 'revoked', seen }
@@ -59,12 +64,15 @@ export async function revokeApple(admin: Admin, user: User): Promise<Revoked> {
   return { state: 'left', seen }
 }
 
-/** Whether a login on another device brought one more since; also true when that cannot be found out. */
-export async function anotherGrant(admin: Admin, userId: string, seen: string[]): Promise<boolean> {
+/** Whether somebody signed in with Apple, or linked it, on another device since `revokeApple`. */
+export async function appleSince(admin: Admin, userId: string, { state, seen }: Revoked): Promise<'no' | 'yes' | 'unknown'> {
   try {
-    return (await readGrants(admin, userId)).some(grant => !seen.includes(grant.sealed))
+    if (state !== 'none') return (await readGrants(admin, userId)).some(grant => !seen.includes(markOf(grant))) ? 'yes' : 'no'
+    const { data, error } = await admin.auth.admin.getUserById(userId)
+    if (error || !data.user) throw new AppleTrouble('Auth did not answer')
+    return appleIds(data.user).length ? 'yes' : 'no'
   } catch (err) {
     console.error('Failed to look for another Apple authorization', reasonOf(err))
-    return true
+    return 'unknown'
   }
 }

@@ -1,7 +1,7 @@
 // src/lib/actions/profile.ts
 'use server'
 
-import { anotherGrant, revokeApple } from '@/lib/apple-grants'
+import { appleSince, revokeApple } from '@/lib/apple-grants'
 import { getCaller } from '@/lib/supabase/caller'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -93,7 +93,7 @@ export async function signOutAction() {
   return { success: true }
 }
 
-const HALFWAY = { error: '帳號還沒有刪除完，請再按一次。', unsure: true }
+const HALFWAY = { error: '帳號還在，還沒有刪除完。請再按一次「確認永久刪除」。', unsure: true }
 
 /**
  * Deletes the caller's account. The auth user (and OAuth identity) is
@@ -155,8 +155,8 @@ export async function deleteAccountAction(evenIfAppleStays?: boolean) {
   }
 
   // From here on none can be added (save_apple_grant), and the ones there are go with the login
-  const another = apple.state !== 'none' && await anotherGrant(admin, user.id, apple.seen)
-  if (another && !anyway) return HALFWAY
+  const since = await appleSince(admin, user.id, apple)
+  if (since !== 'no' && !anyway) return since === 'yes' ? { ...HALFWAY, apple: 'kept' as const } : HALFWAY
 
   const { error: authError } = await admin.auth.admin.deleteUser(user.id)
   if (authError) {
@@ -166,5 +166,5 @@ export async function deleteAccountAction(evenIfAppleStays?: boolean) {
 
   // Auth user is gone — only clear local session cookies.
   await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
-  return { success: true, ...((apple.state === 'left' || another) && { appleLeft: true }) }
+  return { success: true, ...((apple.state === 'left' || since !== 'no') && { appleLeft: true }) }
 }

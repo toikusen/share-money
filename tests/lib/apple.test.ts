@@ -18,7 +18,7 @@ const CLIENT = 'com.tuyucheng.sharemoney'
 const ME = 'user-1'
 const PLAIN = 'r1.0.secret-refresh-token'
 const CODE = 'c1.0.secret-code'
-type Grant = { sub: string; client_id: string; user_id: string; sealed: string }
+type Grant = { sub: string; client_id: string | null; user_id: string; sealed: string | null; latest: boolean; signed_in_at: string | null }
 type Asked = { path: string; form: Record<string, string> }
 type Result = { data?: unknown; error: { code?: string; message?: string } | null }
 
@@ -38,7 +38,7 @@ const signsInWith = (...identities: object[]) => { world.user = { id: ME, aud: '
 const reply = (status: number, body: unknown) => (res: ServerResponse) => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)) }
 const idToken = (claims: object) => `e30.${Buffer.from(JSON.stringify({ iss: 'https://appleid.apple.com', aud: CLIENT, sub: 'apple-1', ...claims })).toString('base64url')}.c2ln`
 const tokens = (claims = {}) => ({ access_token: 'a', refresh_token: PLAIN, id_token: idToken(claims) })
-const grantOf = async (sub = 'apple-1', token = PLAIN): Promise<Grant> => ({ sub, client_id: CLIENT, user_id: ME, sealed: await seal({ userId: ME, sub, clientId: CLIENT }, token) })
+const grantOf = async (sub = 'apple-1', token = PLAIN): Promise<Grant> => ({ sub, client_id: CLIENT, user_id: ME, sealed: await seal({ userId: ME, sub, clientId: CLIENT }, token), latest: true, signed_in_at: 'monday' })
 const logged = () => JSON.stringify(vi.mocked(console.error).mock.calls)
 
 const apple = createServer((req, res) => {
@@ -61,19 +61,20 @@ function database() {
       select: () => ({
         eq: () => table === 'profiles'
           ? { maybeSingle: async () => does('read profile', () => ({ data: profile, error: null })) }
-          : withSignal(() => does('read grants', () => ({ data: grants.map(grant => ({ ...grant })), error: null }))),
+          : withSignal(() => ({ data: null, error: { code: '42501' } })),
       }),
     }),
-    rpc: (name: string, args: Record<string, string>) => withSignal(() => does(name, () => {
+    rpc: (name: string, args: Record<string, string>) => withSignal(() => does(name === 'apple_grants_of' ? 'read grants' : name, () => {
+      if (name === 'apple_grants_of') return { data: grants.map(grant => ({ ...grant })), error: null }
       if (name === 'name_new_member') {
         const may = profile.display_name.startsWith('新成員 ')
         if (may) profile.display_name = args.p_name
         return { data: may, error: null }
       }
-      grants = [...grants.filter(grant => grant.sub !== args.p_sub), { sub: args.p_sub, client_id: args.p_client_id, user_id: args.p_user_id, sealed: args.p_sealed }]
+      grants = [...grants.filter(grant => grant.sub !== args.p_sub), { sub: args.p_sub, client_id: args.p_client_id, user_id: args.p_user_id, sealed: args.p_sealed, latest: true, signed_in_at: 'monday' }]
       return { error: null }
     })),
-    auth: { admin: { deleteUser: async () => does('login', () => { gone.push('login'); grants = []; return { error: null } }) } },
+    auth: { admin: { getUserById: async () => does('read user', () => ({ data: { user: world.user }, error: null })), deleteUser: async () => does('login', () => { gone.push('login'); grants = []; return { error: null } }) } },
   }
 }
 
@@ -217,9 +218,27 @@ describe('deleting the account', () => {
     expect(console.error).not.toHaveBeenCalled()
   })
 
+  it.each([[undefined, { unsure: true, apple: 'kept' }], [true, { success: true, appleLeft: true }]])('without Apple, and another device links it meanwhile (still wanted: %s)', async (anyway, said) => {
+    signsInWith(identity('google', 'g-1'))
+    on.profiles = () => { signsInWith(identity('google', 'g-1'), identity('apple', 'apple-1')); on = {} }
+    expect(await deleteAccountAction(anyway)).toMatchObject(said)
+    expect(gone.includes('login')).toBe(!!anyway)
+  })
+  it.each([
+    ['an error', () => ({ data: { user: null }, error: { code: 'x' } })],
+    ['no word about how they sign in', () => ({ data: { user: { id: ME } }, error: null })],
+  ])('without Apple, and whether that is still so cannot be found out: %s', async (_, odd) => {
+    signsInWith(identity('google', 'g-1'))
+    on['read user'] = odd
+    expect(await deleteAccountAction()).toEqual({ error: expect.stringContaining('帳號還在'), unsure: true })
+    expect(gone).not.toContain('login')
+  })
+
   const UNREVOKED: [string, () => void | Promise<void>][] = [
     ...APPLE_FAILS.map(([name, fail]): [string, () => void] => [`Apple ${name}`, fail]),
     ['nothing was kept', () => { grants = [] }],
+    ['only the last sign-in was not kept, and Apple says 200 to the one before', () => { grants[0].latest = false }],
+    ['the one there was never asked to be kept', () => { grants = [{ ...grants[0], client_id: null, sealed: null, latest: false }] }],
     ['it was encrypted with another key', () => vi.stubEnv('APPLE_TOKEN_KEY', Buffer.alloc(32, 8).toString('base64'))],
     ['what was kept is damaged', () => { grants[0].sealed = 'v1.x' }],
     ['the table cannot be read', () => { on['read grants'] = () => ({ data: null, error: { code: '57014' } }) }],
@@ -278,6 +297,11 @@ describe('deleting the account', () => {
     expect(gone).not.toContain('login')
     expect(await deleteAccountAction()).toEqual({ success: true })
     expect(asked.map(a => a.form.token)).toEqual([PLAIN, 'late'])
+  })
+  it('another device signs in meanwhile, and that is not even kept: the login stays', async () => {
+    on.payment_accounts = () => { grants = [{ ...grants[0], latest: false, signed_in_at: 'tuesday' }]; on = {} }
+    expect(await deleteAccountAction()).toMatchObject({ unsure: true, apple: 'kept' })
+    expect(gone).not.toContain('login')
   })
   it('that cannot be found out: stops, unless the person wants it all the same', async () => {
     const later = () => { let reads = 0; on['read grants'] = () => reads++ ? { data: null, error: { code: '57014' } } : undefined }
