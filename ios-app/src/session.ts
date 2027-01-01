@@ -79,8 +79,8 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   const replaced = new Set<string>()
   /** Under way, and for which login: nobody waits for the renewal of somebody else's */
   let renewing: { old: Login; result: Promise<Login | Refused> } | null = null
-  /** Every login whose renewal has no answer yet, also of those who left meanwhile */
-  const renewals = new Set<Login>()
+  /** Every login whose renewal has no answer yet, also of those who left meanwhile. Each ends within LIMIT_MS. */
+  const renewals = new Map<Login, Promise<unknown>>()
   /** What LEAVING says, once it was read. This is what counts: writing it may fail. */
   let leaving: Login[] = []
   let leavingRead = false
@@ -145,7 +145,6 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
 
   function renew(old: Login): Promise<Login | Refused> {
     if (renewing?.old === old) return renewing.result
-    renewals.add(old)
     const result = renewOnce(old).then(async result => {
       renewals.delete(old)
       // Signed out, or somebody else signed in, meanwhile
@@ -156,8 +155,10 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
           leaving = leaving.map(l => l.id === old.id ? result : l)
           void keepLeaving()
         }
-        tried.delete(old)
-        void finishLeaving()
+        // Once more after the round that waited for this: when it brought nothing, nobody waits for another try.
+        const again = () => void finishLeaving()
+        if (finishing) void finishing.then(again)
+        else again()
         return { access: 'login' as const }
       }
       if ('refresh' in result) {
@@ -171,6 +172,7 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
       }
       return result
     }).finally(() => { if (renewing?.old === old) renewing = null })
+    renewals.set(old, result)
     renewing = { old, result }
     return result
   }
@@ -182,10 +184,16 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
     // A renewal from before the sign-out may have brought a newer token by now.
     let old = leaving.find(l => l.id === left.id) ?? left
     tried.add(old)
-    const onItsWay = () => [...renewals].some(l => l.id === old.id)
-    if (old.expiresAt - now() < EARLY_MS) {
-      // A refresh token counts once. After that renewal this is called again.
-      if (onItsWay()) return
+    const onItsWay = () => [...renewals].find(([l]) => l.id === old.id)?.[1]
+    const coming = old.expiresAt - now() < EARLY_MS && onItsWay()
+    if (coming) {
+      // A refresh token counts once, so this waits for that renewal instead of asking too.
+      await coming
+      const newer = leaving.find(l => l.id === old.id)
+      if (!newer || newer === old) return
+      tried.add(newer)
+      old = newer
+    } else if (old.expiresAt - now() < EARLY_MS) {
       const fresh = await renewOnce(old)
       if ('refresh' in fresh) {
         leaving = leaving.map(l => l.id === old.id ? fresh : l)
@@ -198,8 +206,12 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
     await within(LIMIT_MS / 2, leave(old).catch(() => false), false)
     // local: only this login. Without it the website would be signed out too.
     const response = await within(LIMIT_MS / 2, ask('/logout?scope=local', { method: 'POST', headers: { authorization: `Bearer ${old.access}` } }).catch(() => null), null)
-    // Refused says that it has ended only when there is no newer token of it, here or on its way.
-    if (response?.ok || (response && [401, 403, 404].includes(response.status) && leaving.includes(old) && !onItsWay())) await off()
+    if (response?.ok) return off()
+    if (!response || ![401, 403, 404].includes(response.status)) return
+    // Refused says that it has ended only when there is no newer token of it. That one has its turn in the same round.
+    const newer = onItsWay()
+    if (newer) await newer
+    else if (leaving.includes(old)) await off()
 
     async function off() {
       if (!dropped) return
@@ -269,7 +281,8 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
     /** After signing in, with what Auth answered. `apple`: who it is for Apple. */
     async begin(body: unknown, apple?: string) {
       const next = { ...toLogin(body, now()), ...(apple && { apple }) }
-      // Before anybody else uses this phone. Whoever was here before gets nothing more.
+      // Before anybody else uses this phone, so that whoever was here before gets nothing more: also waits for a token
+      // of theirs that is on its way. Without an answer it goes on after the limits, and the server is told later.
       await finishLeaving()
       await keep(next)
       replaced.clear()
