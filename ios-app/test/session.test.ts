@@ -426,9 +426,13 @@ describe('signing out while the token is being renewed', () => {
     expect(later.getState().phase).toBe('signedOut')
   }
 
-  it('the new token is there first: the server is told with it', async () => {
-    let erased = () => {}
-    const erase = async (key: string) => { if (key === 'login') await new Promise<void>(done => { erased = done }); kept.delete(key) }
+  it.each([['before the list is gone through', 0], ['while it is', 1]])('the new token is there first, %s: the server is told with it', async (_, failures) => {
+    let erased = () => {}, times = 0
+    const erase = async (key: string) => {
+      if (key === 'login' && times++ < failures) throw new Error('Keychain')
+      if (key === 'login') await new Promise<void>(done => { erased = done })
+      kept.delete(key)
+    }
     const session = createSession({ store: { ...store, erase }, ask, leave }), { told, fresh, answer } = server()
     await session.begin(answerFor('hua', 's1', 1))
     const token = session.token()
