@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { NO_CONNECTION, useShowDone } from '@/lib/use-write'
 import { sendingForm } from '@/lib/unsent'
+import { stillHere } from '@/lib/still-here'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
 import { isTrouble, write, type Trouble } from '@/lib/write'
 
@@ -47,7 +48,7 @@ export function useSubmission<Values>(
     storageKey: string
     send: (id: string, values: Values) => Promise<object>
     onDone: () => void
-    /** Goes to another page with the answer, instead of showing the outcome on this one */
+    /** Goes to another page with the answer, instead of showing the outcome on this one. Not when this one was left. */
     leave?: (reply: object) => void
   },
 ) {
@@ -83,13 +84,15 @@ export function useSubmission<Values>(
     kept.current = { id: id.current, sent, mixed: before !== null && (before.mixed || edited) }
     keep(storageKey, kept.current)
     const notSent = sendingForm()
+    const here = stillHere()
 
     const reply: object = await send(id.current, sent)
     if (isTrouble(reply)) notSent()
     if (!isTrouble(reply)) {
       settle()
-      if (leave) leave(reply)
-      else await showDone(onDone)
+      if (!leave) await showDone(onDone)
+      else if (here()) leave(reply)
+      else await showDone(() => {})
     } else if ('changed' in reply) {
       settle()
       if ('gone' in reply) id.current = ''

@@ -879,6 +879,52 @@ const TESTS = {
       check(phone.errors.length === 0, phone.errors.join())
     }
   },
+  async 'deleted, released or created after the page was left: nobody is moved, and the page is up to date'(browser) {
+    const other = '週五聚餐'
+    for (const what of ['deleteTrip', 'unbindMember', 'createTrip']) {
+      const phone = await iphone(browser), { page } = phone, name = `離開後${what}`, held = hold(phone, what)
+      page.on('dialog', dialog => dialog.accept())
+      if (what === 'deleteTrip') await managed(name)
+      if (what === 'unbindMember') {
+        const { claim } = await invitedTo(name, '小華姑')
+        await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT claim_offline_member('${claim.split('/').at(-1)}');
+          UPDATE trip_members SET is_manager = true WHERE user_id = '${PEOPLE.hua.id}' AND trip_id = (SELECT id FROM trips WHERE name = :'name');`, { name })
+      }
+      await signIn(phone)
+      if (what === 'deleteTrip') {
+        await openPart(phone, name, '設定', '帳本設定')
+        await page.getByRole('button', { name: '刪除帳本' }).click()
+      } else if (what === 'unbindMember') {
+        await openPart(phone, name, '2 人', '成員')
+        await page.getByRole('button', { name: /綁定自「小華姑」/ }).click()
+        await page.getByRole('button', { name: '解除綁定' }).click()
+        await page.getByRole('button', { name: '確定解除' }).click()
+      } else {
+        await page.getByRole('link', { name: '新帳本' }).click()
+        await page.getByLabel('名稱').fill(name)
+        if (await page.getByRole('switch').getAttribute('aria-checked') === 'true') await page.getByRole('switch').click()
+        await page.getByRole('button', { name: '建立', exact: true }).click()
+      }
+      await until('it is on its way', () => held.go)
+      // To the list, and on to a form in another ledger
+      await page.evaluate(() => { window.location.hash = '/trips' })
+      await page.getByRole('link', { name: other }).waitFor()
+      if (what !== 'createTrip') await openLedger(phone, other)
+      if (what !== 'createTrip') await fill(phone, '打到一半')
+      const before = phone.bar.title
+      await held.go()
+      await until('the answer', () => held.done)
+      await quiet(1_000)
+      check(phone.bar.title === before, `${what}: at ${phone.bar.title}`)
+      if (what !== 'createTrip') {
+        check(await page.getByLabel('費用名稱').inputValue() === '打到一半', `${what}: the form is gone`)
+        await page.evaluate(() => { window.location.hash = '/trips' })
+        await page.getByRole('link', { name: other }).waitFor()
+        await until(`${what}: gone from the list`, async () => await page.getByRole('link', { name }).count() === 0)
+      } else await page.getByRole('link', { name }).waitFor({ timeout: 8_000 })
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
   async 'an account deleted halfway: only the rest of it can be done'(browser) {
     const phone = await iphone(browser), me = await somebody('小半', '週五聚餐'), { page } = phone
     await sql(`UPDATE profiles SET display_name = '已刪除使用者', deleted_at = now() WHERE id = :'id';`, me)

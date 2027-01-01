@@ -9,6 +9,7 @@ import { LedgerTypeGrid } from '@/components/trips/LedgerTypeGrid'
 import { TroubleNote } from '@/components/TroubleNote'
 import { appUpdate } from '@/lib/app-update'
 import { EARLIER, readKept, useSubmission } from '@/lib/submission'
+import { stillHere } from '@/lib/still-here'
 import { NO_CONNECTION } from '@/lib/use-write'
 import { write } from '@/lib/write'
 import type { ForeignCurrency, LedgerType } from '@/types/database'
@@ -75,7 +76,9 @@ function TripForm({ rates, userId, goTo, storageKey }: Props & { storageKey: str
 
   /** Refreshing this page would not tell: the ledger would be in the list. */
   async function toList() {
+    const here = stillHere()
     if (await appUpdate.check() === 'unknown') return { error: NO_CONNECTION, unsure: true }
+    if (!here()) return null
     if (goTo) goTo('/trips')
     else window.location.assign('/trips')
     return null
