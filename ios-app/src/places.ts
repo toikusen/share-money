@@ -35,13 +35,16 @@ export function createPlaces({ history, at, to }: Deps) {
   }
 
   return {
-    /** Another page was opened. Has to come before it is drawn. */
+    /** Another page was opened. Nothing to do when it was drawn before this was told (`shown`). */
     moved() {
+      if (history.state === visit.key) return
       leave(visit)
       visit = arrive()
     },
     /** The content is there, perhaps long after the page was opened. Ends with what it gives back, before it goes. */
     shown() {
+      // Drawn before the browser said that the address is another one: the page before has left already
+      if (history.state !== visit.key) visit = arrive()
       const mine = visit
       mine.there = true
       to(left.get(mine.key) ?? 0)

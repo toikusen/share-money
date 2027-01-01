@@ -1936,6 +1936,7 @@ const TESTS = {
     const { id } = await managed(name)
     await until('the bar', () => phone.bar.title !== undefined)
     check(!phone.bar.pull, 'can be pulled while signing in')
+    await page.addStyleTag({ content: 'main { padding-bottom: 600px !important }' })
     await signIn(phone)
     await openLedger(phone, name)
     await until('it can be pulled', () => phone.bar.pull)

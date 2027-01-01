@@ -163,6 +163,8 @@ function App() {
 class Safe extends Component<{ children: React.ReactNode }, { broken: boolean }> {
   state = { broken: false }
   static getDerivedStateFromError = () => ({ broken: true })
+  /** Whoever answers when the page is pulled down is gone as well: it would never stop turning. */
+  componentDidCatch() { void native.setBar({ title: 'ShareMoney', left: '', arrow: false, swipe: false, pull: false }).catch(() => {}) }
   render() {
     return this.state.broken ? <Message action={() => window.location.reload()} label="重新打開">畫面出了問題。已經送出的內容不會因此消失。</Message> : this.props.children
   }

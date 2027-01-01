@@ -43,4 +43,4 @@ Nobody waits for it. When it fails, nothing is said, and the form closes as ever
 
 ## Only on an iPhone
 
-Not checked yet: the vibration itself; whether 「記一筆」 and the notices at the bottom move along while it turns; whether the page jumps when it was read before the finger is lifted; going back while the page still scrolls by itself; and whether room is left above the page when a form is opened while it turns.
+Not checked yet: whether room is left above the page when the login ends while it turns (`letPull` always waits half a second before the control goes; look at it on a simulator too); the vibration itself; whether 「記一筆」 and the notices at the bottom move along while it turns; whether the page jumps when it was read before the finger is lifted; going back while the page still scrolls by itself; and whether room is left above the page when a form is opened while it turns.

@@ -7,7 +7,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SITE_PORT, sql, start, stop } from '../../trial/server.mjs'
+import { PEOPLE, SITE_PORT, sql, start, stop } from '../../trial/server.mjs'
 
 const [udid, derived, shots] = process.argv.slice(2)
 if (!derived) { console.error('run.mjs <udid> <derived data> [<folder for pictures>]'); process.exit(2) }
@@ -45,6 +45,10 @@ const control = http.createServer(async (request, response) => {
     else if (what === 'lose') lose = true
     else if (what === 'nocheck') noCheck = true
     else if (what === 'check') noCheck = false
+    else if (what.startsWith('add/')) {
+      await sql(`SELECT set_config('request.jwt.claims', json_build_object('sub', :'me')::text, false);
+        SELECT create_expense_once(gen_random_uuid(), (SELECT id FROM trips WHERE name = '室友日常'), :'title', 100, 'TWD', :'me', now(), json_build_array(json_build_object('user_id', :'me', 'amount', 100))::jsonb, NULL);`, { me: PEOPLE.hua.id, title: what.slice(4) })
+    }
     else if (what === 'expire') await sql('DELETE FROM auth.sessions;')
     else said = 'unknown'
     response.end(said)
