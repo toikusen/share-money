@@ -32,8 +32,9 @@ spend() { by "$1" "SELECT create_expense_with_splits($T, '$2', 300, 'TWD', id($1
 
 sql -c "CREATE FUNCTION id(n int) RETURNS uuid LANGUAGE sql AS \$\$ SELECT (lpad(n::text, 4, '0') || '0000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid \$\$; GRANT EXECUTE ON FUNCTION id(int) TO public"
 for n in 1 2 3 4 5; do sql -c "INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES (id($n), 'u$n@example.com', '{\"name\": \"人$n\"}')"; done
-by 1 "SELECT create_trip('花蓮', NULL, NULL, NULL, NULL, 'trip')" >/dev/null
+by 1 "SELECT create_trip('花蓮', NULL, NULL, NULL, NULL, 'travel')" >/dev/null
 sql -c "UPDATE trips SET invite_token = id(900)"
+[[ "$(sql -c "SELECT count(*) FROM trips WHERE invite_token = id(900)")" == 1 ]] || { echo "FAIL  there is no ledger to test with"; exit 1; }
 for n in 2 3; do by $n "SELECT join_trip(id(900))" >/dev/null; done
 by 3 "SELECT send_report(id(40), 'member', $T, id(2))" >/dev/null
 schema >"$OUT/before"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up1"
