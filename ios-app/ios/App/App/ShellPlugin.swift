@@ -29,6 +29,8 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         center.addObserver(self, selector: #selector(registered), name: .capacitorDidRegisterForRemoteNotifications, object: nil)
         center.addObserver(self, selector: #selector(notRegistered), name: .capacitorDidFailToRegisterForRemoteNotifications, object: nil)
         center.addObserver(self, selector: #selector(appleRevoked), name: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil)
+        Self.loaded = self
+        tellLink()
     }
 
     @objc func setBar(_ call: CAPPluginCall) {
@@ -196,6 +198,25 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         let url = notification.request.content.userInfo["url"] as? String ?? ""
         // Kept until the page listens: a tap may have started the app.
         notifyListeners("notice", data: ["url": url, "opened": opened], retainUntilConsumed: true)
+    }
+
+    // MARK: - Links
+
+    private static weak var loaded: ShellPlugin?
+    /// The last link that was opened, until there is a plugin to tell: it may have started the app.
+    private static var link: URL?
+
+    /// What is a link to an invite the page decides (src/links.ts). Never write one to the log: whoever has it can join.
+    static func open(_ url: URL) {
+        link = url
+        loaded?.tellLink()
+    }
+
+    private func tellLink() {
+        guard let url = Self.link else { return }
+        Self.link = nil
+        // Kept until the page listens, like a notice.
+        notifyListeners("link", data: ["url": url.absoluteString], retainUntilConsumed: true)
     }
 
     // MARK: - Google
