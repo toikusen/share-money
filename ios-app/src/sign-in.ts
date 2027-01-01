@@ -57,20 +57,28 @@ type Unsaved = { of: string | null; apple: string; code: string; name: string }
 /** The newest one, with the others in `earlier`: several people may use this phone */
 const UNSAVED = 'apple-unsaved'
 
-async function readUnsaved(): Promise<Unsaved[]> {
+/** null: the Keychain cannot be read now, which is not the same as nothing in it. */
+async function readUnsaved(): Promise<Unsaved[] | null> {
+  let value: string | undefined
+  try { ({ value } = await native.read({ key: UNSAVED })) } catch { return null }
+  if (!value) return []
   try {
-    const { value } = await native.read({ key: UNSAVED })
-    if (!value) return []
     const { earlier = [], ...newest } = JSON.parse(value)
     return [newest, ...earlier]
   } catch { return [] }
 }
 
 let turn: Promise<unknown> = Promise.resolve()
-/** One change after the other. Resolves to what there is now, also when the Keychain did not take it. */
+/** Changes from while the Keychain could not be read. Writing then would wipe what is in there for others. */
+let late: ((list: Unsaved[]) => Unsaved[])[] = []
+/** One change after the other. Resolves to what there is now, as far as it is known, also when the Keychain did not take it. */
 function change(how: (list: Unsaved[]) => Unsaved[]): Promise<Unsaved[]> {
   const done = turn.then(async () => {
-    const before = await readUnsaved(), after = how(before)
+    const before = await readUnsaved()
+    late.push(how)
+    const after = late.reduce((list, change) => change(list), before ?? [])
+    if (!before) { console.error('What is kept for Apple cannot be read now'); return after }
+    late = []
     if (JSON.stringify(after) === JSON.stringify(before)) return after
     const [newest, ...earlier] = after
     await (newest ? native.write({ key: UNSAVED, value: JSON.stringify({ ...newest, ...(earlier.length && { earlier }) }) }) : native.erase({ key: UNSAVED }))
