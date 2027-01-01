@@ -1,11 +1,23 @@
-import { session } from '@app/boot'
+import { keeping, session } from '@app/boot'
 import { deletion } from '@app/deletion'
+import { offline } from '@app/offline'
 import { forgetOtherPages, writeBegins } from './app-update'
 import { NO_ANSWER, SIGN_IN } from '@/lib/utils/access'
 
 const UPDATE_APP = '這個版本的 App 太舊了，沒有送出。請更新 App 後再試一次。'
 /** Read like a refusal of the server: nothing was sent, so nothing can have been saved. */
 const notSent = (access: 'login' | 'unknown') => Response.json({ result: { error: access === 'login' ? SIGN_IN : NO_ANSWER, access } })
+
+/** What the app sends by itself, also while there is only what was kept to look at */
+const BY_ITSELF = ['saveDevice', 'forgetDevice', 'saveAppleGrant']
+/** Which write it is, and with what (lib/write.ts). One that cannot be read counts as one that changes everything. */
+function writeIn(body: BodyInit | null | undefined): { name: string; args: unknown[] } {
+  if (!(body instanceof FormData)) return { name: '', args: [] }
+  try {
+    const args: unknown = JSON.parse(String(body.get('$args')))
+    return { name: String(body.get('$name')), args: Array.isArray(args) ? args : [] }
+  } catch { return { name: String(body.get('$name')), args: [] } }
+}
 
 const stopped = (signal?: AbortSignal | null) => new Promise<never>((_, fail) => {
   const stop = () => fail(new DOMException('Given up', 'AbortError'))
@@ -20,8 +32,12 @@ const stopped = (signal?: AbortSignal | null) => new Promise<never>((_, fail) =>
  */
 export async function siteFetch(path: string, init: RequestInit): Promise<Response> {
   if (init.method !== 'POST') return ask(path, init)
+  const { name, args } = writeIn(init.body)
+  if (offline.isOpen() && !BY_ITSELF.includes(name)) return notSent('unknown')
   writeBegins()
-  try { return await ask(path, init) } finally { forgetOtherPages() }
+  // What is kept and shown without a connection must not say 你要付 once this may have arrived.
+  const ends = await keeping.begins(name, args)
+  try { return await ask(path, init) } finally { ends(); forgetOtherPages() }
 }
 
 async function ask(path: string, init: RequestInit): Promise<Response> {

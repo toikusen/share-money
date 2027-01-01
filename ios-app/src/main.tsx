@@ -23,7 +23,7 @@ import { Settings } from './Settings'
 import { OPEN_WINDOW, Shell, useWindowOnTop } from './Shell'
 import { SignIn } from './SignIn'
 import { checkApple, finishApple } from './sign-in'
-import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
+import { checkKept, pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
 import { currentPath, leave, usePathname, useRouter } from './stand-ins/next-navigation'
 import { createTaps } from './taps'
 import { Trips } from './Trips'
@@ -170,6 +170,7 @@ function followLogin() {
     if (now.phase === 'signedOut' || now.phase === 'expired') { lastId = null; deletion.setTried(false); void device.stop(); return }
     if (now.phase !== 'signedIn' || !id || id === lastId) return
     lastId = id
+    void checkKept()
     void finishApple()
     void checkApple()
     if (before.phase === 'expired' && before.user === now.user) void pageRefresh.request(showLatest)
@@ -210,7 +211,7 @@ function Root() {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     const stop = pageRefresh.watch(), ignore = watchFilling()
-    const again = () => { if (document.visibilityState === 'visible') { device.retry(); void permission.again(); void session.finishLeaving(); void finishApple(); void checkApple() } }
+    const again = () => { if (document.visibilityState === 'visible') { device.retry(); void permission.again(); void session.finishLeaving(); void finishApple(); void checkApple(); void checkKept() } }
     document.addEventListener('visibilitychange', again)
     window.addEventListener('online', again)
     window.addEventListener('hashchange', visits.moved)

@@ -1,5 +1,7 @@
 import { native } from './native'
+import { deletion } from './deletion'
 import { createDevice } from './device'
+import { createKeeping } from './keeping'
 import { createPermission } from './permission'
 import { createSession } from './session'
 import { write } from '@/lib/write'
@@ -34,5 +36,21 @@ export const device = createDevice({
     get: () => localStorage.getItem(PHONE_OF),
     set: login => { if (login) localStorage.setItem(PHONE_OF, login); else localStorage.removeItem(PHONE_OF) },
   },
+})
+const DOUBT = 'kept-doubt'
+export const keeping = createKeeping({
+  session,
+  files: {
+    names: async () => (await native.keptNames()).names,
+    read: async name => (await native.readKept({ name })).value,
+    write: (name, value) => native.writeKept({ name, value }),
+    erase: name => native.eraseKept(name ? { name } : {}),
+  },
+  epochs: { read: async () => (await native.read({ key: 'kept-epoch' })).value, write: value => native.write({ key: 'kept-epoch', value }) },
+  doubt: {
+    get: () => localStorage.getItem(DOUBT) !== null,
+    set: on => { if (on) localStorage.setItem(DOUBT, '1'); else localStorage.removeItem(DOUBT) },
+  },
+  deleting: () => deletion.get() !== null,
 })
 export const permission = createPermission({ native, session, device })
