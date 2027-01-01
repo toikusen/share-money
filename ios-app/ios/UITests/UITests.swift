@@ -234,4 +234,21 @@ final class UITests: XCTestCase {
         pull()
         XCTAssertEqual(field.frame.minY, place, accuracy: 1, "the form moved"); try shot("pulled-under-a-form")
     }
+
+    // MARK: - Pictures for the store
+
+    /// Started by screenshots.mjs, and skipped in every other run
+    func testStorePictures() throws {
+        try XCTSkipUnless(env["STORE"] != nil, "only for the pictures of the store")
+        openApp(); try shot("1-ledgers")
+        open("京都五天"); try shot("2-ledger")
+        fill("晚餐"); app.swipeDown(velocity: .slow); try shot("3-record"); closeSheet()
+        let balance = web.links.matching(NSPredicate(format: "label CONTAINS '結算'")).firstMatch
+        scroll(to: balance); seen(balance).tap(); seen(app.navigationBars["結算"]); try shot("4-balance"); back()
+        seen(text("位臨時成員")).tap(); seen(text("傳送邀請連結")); try shot("5-members")
+        ctl("off")
+        app.terminate(); app.launch()
+        seen(text("現在連不上。這是")); try shot("6-offline")
+        ctl("on")
+    }
 }

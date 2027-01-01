@@ -166,6 +166,6 @@ ShareMoney 只幫你們記帳和計算，不會代收、代付或轉帳，也不
 | 5 | 成員和邀請 |
 | 6 | 沒有網路時看上次的帳 |
 
-用 `ios-app/trial/screenshots.mjs` 產生，資料是虛構的。
+用 `ios-app/ios/UITests/screenshots.mjs <udid> <derived data> <資料夾>` 產生：先照 `ios-app/README.md` 把試用版裝到模擬器，medium 用 iPhone 17 Pro，large 用 iPhone 17 Pro Max，各跑一次。資料是試用環境的虛構人物。**還沒跑過**，第一次跑完要一張一張看。
 
 隱私標示見 `docs/app-store-privacy.md`，審查備註和審查帳號見 `docs/app-store-review.md`。
