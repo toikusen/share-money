@@ -246,7 +246,7 @@ const doubleText = () => {
 }
 
 let opened = 0
-async function open(browser, ledger, { page: which = '', at, width = 390, text = 1, creator = 'me', init, timeZone = TIME_ZONE, change } = {}) {
+async function open(browser, ledger, { page: which = '', at, width = 390, text = 1, creator = 'me', init, timeZone = TIME_ZONE, change, now } = {}) {
   const tripId = `${ledger}-${++opened}`
   trips.set(tripId, { people: ['me', 'mei', 'ming', 'fen'], creator, ...LEDGERS[ledger]() })
   change?.(trips.get(tripId))
@@ -256,6 +256,7 @@ async function open(browser, ledger, { page: which = '', at, width = 390, text =
   else await context.addInitScript(() => localStorage.setItem('push-prompt-dismissed', '1'))
   if (text === 2) await context.addInitScript(doubleText)
   const page = await context.newPage()
+  if (now) await page.clock.setFixedTime(now)
   page.setDefaultTimeout(6000)
   page.problems = []
   page.on('pageerror', error => page.problems.push(error.message))
@@ -490,15 +491,26 @@ const TESTS = {
   },
 
   async 'keyboard: arrows move, Enter picks'(browser) {
-    const { page } = await open(browser, 'month')
-    await bar(page, 0).focus()
-    for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowLeft')
-    check(await page.evaluate(() => document.activeElement.dataset.day) === day(-9), 'the focus moved')
-    check(await picked(page) === day(0), 'moving does not pick')
-    await page.keyboard.press('Enter')
-    check(await picked(page) === day(-9), 'Enter picks')
-    check(await page.locator('[data-day][tabindex="0"]').count() === 1, 'one tab stop')
-    check(/^\d+\/\d+（.）.*¥/.test(await bar(page, -9).getAttribute('aria-label')), 'the bar has a name with date and amount')
+    // Fixed days: only a bar of another year has the year in its name
+    for (const [today, target, name] of [['2026-06-15', '2026-06-06', '6/6（六），¥4,000'], ['2026-01-05', '2025-12-27', '2025/12/27（六），¥4,000']]) {
+      const days = Math.round((Date.parse(today) - Date.parse(day(0))) / 86_400_000)
+      const moved = at => new Date(Date.parse(at) + days * 86_400_000).toISOString()
+      const change = ({ trip, rows }) => {
+        for (const key of ['start_date', 'end_date']) trip[key] = moved(trip[key]).slice(0, 10)
+        for (const row of rows) row.paid_at = moved(row.paid_at)
+      }
+      const { page } = await open(browser, 'month', { change, now: `${today}T12:00:00+08:00` })
+      const onDay = date => page.locator(`[data-day="${date}"]`)
+      await onDay(today).focus()
+      for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowLeft')
+      check(await page.evaluate(() => document.activeElement.dataset.day) === target, `${today}: the focus moved`)
+      check(await picked(page) === today, `${today}: moving does not pick`)
+      await page.keyboard.press('Enter')
+      check(await picked(page) === target, `${today}: Enter picks`)
+      check(await page.locator('[data-day][tabindex="0"]').count() === 1, `${today}: one tab stop`)
+      const label = await onDay(target).getAttribute('aria-label')
+      check(label === name, `${today}: the bar is called ${label}`)
+    }
   },
 
   async 'details and back, settlement page and back: same day, same place'(browser) {
