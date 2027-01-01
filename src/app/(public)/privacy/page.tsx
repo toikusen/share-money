@@ -50,10 +50,7 @@ export default function PrivacyPage() {
             <strong className="text-ink">你輸入的內容</strong>：帳本名稱、費用紀錄、分帳明細與相關備註。
           </li>
           <li>
-            <strong className="text-ink">推播訂閱資訊</strong>：若你開啟通知，我們會儲存瀏覽器產生的推播訂閱端點，用於傳送費用相關通知。
-          </li>
-          <li>
-            <strong className="text-ink">手機識別碼（只在 iPhone App）</strong>：你在 iPhone 允許通知後，我們會儲存 Apple 給這支手機的推播代碼、App 版本和儲存時間，只用來傳送通知。這不是廣告識別碼。通知經過 Apple 傳送，手機上的通知不會寫出名字、金額或你們輸入的內容。登出或刪除帳號時會刪除；登出時手機沒有連上網路的話，會等連上後再刪。
+            <strong className="text-ink">推播訂閱資訊</strong>：若你開啟通知，我們會儲存瀏覽器產生的推播訂閱端點；在 iPhone App 則是 Apple 發給這支手機的裝置代碼、代碼屬於正式或測試環境、App 版本和儲存時間。這些只用來傳送費用相關通知，iPhone 的通知會經由 Apple 送出。裝置代碼不是廣告識別碼，登出或刪除帳號時會刪除；登出時手機沒有連上網路的話，會等連上後再刪。iPhone 上的通知不會寫出名字、金額或你們輸入的內容。
           </li>
           <li>
             <strong className="text-ink">收款帳戶（選填）</strong>：你可以在設定中儲存銀行代碼、帳號與戶名，僅用於在結算時向與你同帳本的成員顯示收款方式，方便對方轉帳給你。此資料只有同帳本成員可見，可隨時在設定中刪除；刪除帳號時也會一併永久刪除。我們不會蒐集網路銀行帳號密碼、OTP 或金融卡資訊。
@@ -85,7 +82,7 @@ export default function PrivacyPage() {
       <Section title="資料儲存與委託處理">
         <p>
           資料儲存於 Supabase（資料庫與登入驗證）並透過 Cloudflare 提供服務。登入由 Google 或 Apple 驗證（Apple 登入只在 iPhone App），我們不會取得或儲存你的 Google 或 Apple 密碼。
-          iPhone App 另外有信箱和密碼登入，只給已經有這種帳號的人用，由 Supabase 驗證。
+          已經有信箱帳號的人，也可以在 iPhone App 用信箱和密碼登入，由 Supabase 驗證。
         </p>
         <p>
           iPhone App 的 Google 登入使用 Google 提供的元件。Google 說明這個元件會處理姓名、電子郵件、電話號碼、大概位置、裝置識別碼和使用情形等資料。
@@ -150,11 +147,11 @@ export default function PrivacyPage() {
 
       <Section title="資料保留與刪除" id="account-deletion">
         <p>
-          你可以隨時刪除帳號：在 app 內前往「<strong className="text-ink">設定 → 危險區域 → 刪除帳號</strong>」，確認後立即生效。
+          你可以隨時刪除帳號：在 app 內前往「<strong className="text-ink">設定 → 危險區域 → 刪除帳號</strong>」，確認後就會開始刪除。
         </p>
         <p>刪除帳號時：</p>
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
-          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶、推播訂閱、手機識別碼和你的封鎖名單會被永久刪除。</li>
+          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶、推播訂閱、裝置代碼和你的封鎖名單會被永久刪除。</li>
           <li>
             你在共同帳本中的費用與分帳紀錄屬於帳本成員共有，會以匿名形式（顯示為「已刪除使用者」）保留，讓其他成員仍能正確結算；這些紀錄不再連到你的名字或登入帳號；你或其他成員自己寫在費用名稱和備註裡的文字會照原樣留著。
           </li>
