@@ -10,7 +10,7 @@ The website does not offer Apple.
 - **The name from Apple** comes to the app once and never to Auth. It only replaces 「新成員 xxxx」. `named: true`: the screens must be read again before the person edits the name, otherwise their save is taken for an old one.
 - **Deleting an account** asks Apple first, every Apple account of the person and every grant that is kept, also of an Apple account that is not linked any more. Only status 200 counts. Anything else (no answer, 4xx, 5xx, a missing key, nothing kept, Auth not saying how they sign in) deletes nothing.
 - Right before the login goes, Auth and `apple_grants` are read **again**: Apple linked on another device meanwhile stops it, and so does no answer.
-- **People without Apple**: no request to Apple and no keys needed, but `apple_grants` has to be readable.
+- **People without Apple**: no request to Apple and no keys needed, but `apple_grants` has to be readable. If it is not, nothing is deleted, the answer does not blame Apple, and 「還是要刪除」 is not offered.
 - **Linking** (`session.replace`): Auth answers with a new login of the same person. It takes the place of the old one, which is signed out. A late answer, after signing out or as somebody else, is signed out instead.
 - **Stopped in the settings of the iPhone**: at every start, return and message from iOS the app asks Apple about who signed in with it, and signs out on `revoked` or `notFound`. Not once this login has asked to delete the account: then our own revoking is the reason, and the person has to be able to finish.
 
@@ -20,6 +20,7 @@ The website does not offer Apple.
 |---|---|
 | `{ success: true }` | Deleted; revoked if there was anything to revoke |
 | `{ success: true, appleLeft: true }` | Deleted. They have to remove the app themselves: iPhone Settings, their name, Sign in with Apple |
+| `{ error }` | Nothing was deleted, and Apple is not the reason. Try again later |
 | `{ error, apple: 'kept' }` | Nothing was deleted. Offer to try again, and 「還是要刪除」, which sends `true` |
 | `{ error, unsure: true, apple: 'kept' }` | The same, but an earlier try had already deleted something |
 | `{ error, unsure: true }` | Stopped halfway. Pressing again goes on from there |

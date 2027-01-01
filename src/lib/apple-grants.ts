@@ -54,19 +54,22 @@ export async function keepGrant(admin: Admin, user: User, code: string): Promise
   return 'unknown'
 }
 
-/** `none`: nothing to revoke. `left`: at least one is not known to be revoked. `seen`: the Apple accounts and grants it was about. */
-export type Revoked = { state: 'none' | 'revoked' | 'left'; seen: string[] }
+/** `none`: nothing to revoke. `left`: at least one is not known to be revoked. `unread`: they do not use Apple, and whether something is kept from before cannot be read. `seen`: the Apple accounts and grants it was about. */
+export type Revoked = { state: 'none' | 'revoked' | 'left' | 'unread'; seen: string[] }
 const markOf = (grant: Grant) => JSON.stringify([grant.sub, grant.client_id, grant.sealed, grant.missed_at])
 
 /**
  * Takes back every authorization that Apple has for this account, also of an Apple
- * account that is not linked any more. Never throws; anything unclear is `left`.
+ * account that is not linked any more. Never throws; anything unclear is `left`, or `unread`.
  */
 export async function revokeApple(admin: Admin, user: User): Promise<Revoked> {
   let seen: string[] = []
+  let unclear: 'left' | 'unread' = 'left'
   try {
     const ids = appleIds(user)
+    if (ids.length === 0) unclear = 'unread'
     const grants = await readGrants(admin, user.id)
+    unclear = 'left'
     seen = [...ids, ...grants.map(markOf)]
     if (seen.length === 0) return { state: 'none', seen }
     const results = await Promise.allSettled(grants.map(async ({ sub, client_id: clientId, sealed, missed_at: missedAt }) => {
@@ -80,7 +83,7 @@ export async function revokeApple(admin: Admin, user: User): Promise<Revoked> {
   } catch (err) {
     console.error('Apple authorization not revoked', reasonOf(err))
   }
-  return { state: 'left', seen }
+  return { state: unclear, seen }
 }
 
 /** Whether another device signed in with Apple or linked it since `revokeApple`. `user`: as Auth knows them now. */

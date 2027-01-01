@@ -101,7 +101,8 @@ const HALFWAY = { error: '帳號還在，還沒有刪除完。請再按一次「
  * trip ledgers keep computing and display「已刪除使用者」.
  *
  * Who signs in with Apple, or did: its authorization is revoked before anything is
- * deleted, and unless Apple confirms that, nothing is: `apple: 'kept'`.
+ * deleted, and unless Apple confirms that, nothing is: `apple: 'kept'`. Without that
+ * word Apple is not the reason, and deleting all the same is not offered.
  * `evenIfAppleStays`, only after the person has chosen so: deletes all the same,
  * and `appleLeft` says that they have to remove it themselves on their iPhone.
  */
@@ -114,11 +115,14 @@ export async function deleteAccountAction(evenIfAppleStays?: boolean) {
   const anyway = evenIfAppleStays === true
 
   const apple = await revokeApple(admin, user)
-  if (apple.state === 'left' && !anyway) {
+  const revoked = apple.state === 'none' || apple.state === 'revoked'
+  if (!revoked && !anyway) {
+    const why = apple.state === 'left' && { apple: 'kept' as const }
     // An earlier try may have got further than this one
     const { data: profile } = await admin.from('profiles').select('deleted_at').eq('id', user.id).maybeSingle()
-    if (!profile || profile.deleted_at) return { ...HALFWAY, apple: 'kept' as const }
-    return { error: 'Apple 那邊還沒有解除登入授權，所以帳號沒有刪除。請稍後再試一次。', apple: 'kept' as const }
+    if (!profile || profile.deleted_at) return { ...HALFWAY, ...why }
+    if (!why) return { error: '現在刪不了，帳號沒有刪除。請稍後再試一次。' }
+    return { error: 'Apple 那邊還沒有解除登入授權，所以帳號沒有刪除。請稍後再試一次。', ...why }
   }
 
   const { error: pushError } = await admin
@@ -166,5 +170,5 @@ export async function deleteAccountAction(evenIfAppleStays?: boolean) {
 
   // Auth user is gone — only clear local session cookies.
   await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
-  return { success: true, ...((apple.state === 'left' || since !== 'no') && { appleLeft: true }) }
+  return { success: true, ...((!revoked || since !== 'no') && { appleLeft: true }) }
 }

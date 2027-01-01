@@ -223,6 +223,20 @@ describe('deleting the account', () => {
     expect(console.error).not.toHaveBeenCalled()
   })
 
+  it.each<[string, Result]>([['fails', { data: null, error: { code: '42P01' } }], ['answers oddly', { data: null, error: null }]])('without Apple, and the database %s: not now, and Apple is not the reason', async (_, odd) => {
+    signsInWith(identity('google', 'g-1'))
+    grants = []
+    on['read grants'] = () => odd
+    const said = await deleteAccountAction()
+    expect(said).toEqual({ error: expect.stringMatching(/帳號沒有刪除。請稍後再試/) })
+    expect(JSON.stringify(said)).not.toContain('Apple')
+    expect([asked, gone]).toEqual([[], []])
+    // An earlier try had got further: never says that nothing was deleted
+    profile.deleted_at = 'then'
+    expect(await deleteAccountAction()).toEqual({ error: expect.stringContaining('還沒有刪除完'), unsure: true })
+    on = {}; profile.deleted_at = null
+    expect(await deleteAccountAction()).toEqual({ success: true })
+  })
   it('Apple is not linked any more, but something is kept: revoked like any other', async () => {
     signsInWith(identity('google', 'g-1'))
     answer = reply(500, {})
