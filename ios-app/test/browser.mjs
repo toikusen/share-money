@@ -850,80 +850,103 @@ const TESTS = {
       }
     }
   },
-  async 'joined or taken over after the page was left: the list has it, and only that link is used up'(browser) {
-    for (const [kind, name] of [['joinTrip', '晚到有加入'], ['claimMember', '晚到有接手']]) {
-      const phone = await iphone(browser), { page } = phone, { join, claim } = await invitedTo(name, '小華嬸'), link = kind === 'joinTrip' ? join : claim
-      const held = hold(phone, kind)
-      await signIn(phone)
-      await paste(phone, link)
-      if (kind === 'joinTrip') {
-        await page.getByRole('button', { name: '都不是，我是新成員' }).click()
-        await page.getByRole('button', { name: '確認加入' }).click()
-      } else await page.getByRole('button', { name: '確認', exact: true }).click()
-      await until('it is on its way', () => held.go)
-      await phone.swift('left', {})
-      await page.getByText('週五聚餐').waitFor()
-      const field = page.getByLabel('貼上邀請連結')
-      check(await field.inputValue() === link && await page.getByRole('link', { name }).count() === 0, `${name}: before the answer`)
-      await held.go()
-      await page.getByRole('link', { name }).waitFor({ timeout: 8_000 })
-      check(phone.bar.title === '我的帳本', `${name}: at ${phone.bar.title}`)
-      check(await field.inputValue() === '' && await page.evaluate(() => localStorage.getItem('invite')) === null, `${name}: the used link is still there`)
-      // The same link again: not 失效, it worked
-      await paste(phone, link)
-      if (kind === 'joinTrip') await page.getByText('你已經在這本帳本裡了').waitFor()
-      else {
-        await page.getByRole('button', { name: '看看結果' }).click()
-        await page.getByRole('heading', { name: '費用明細' }).waitFor()
-      }
-      check(phone.errors.length === 0, phone.errors.join())
+  ...Object.fromEntries([['joinTrip', '晚到有加入'], ['claimMember', '晚到有接手']].map(([kind, name]) => [`${kind} answered after the page was left: the list has it, and only that link is used up`, async browser => {
+    const phone = await iphone(browser), { page } = phone, { join, claim } = await invitedTo(name, '小華嬸'), link = kind === 'joinTrip' ? join : claim
+    const held = hold(phone, kind)
+    await signIn(phone)
+    await paste(phone, link)
+    if (kind === 'joinTrip') {
+      await page.getByRole('button', { name: '都不是，我是新成員' }).click()
+      await page.getByRole('button', { name: '確認加入' }).click()
+    } else await page.getByRole('button', { name: '確認', exact: true }).click()
+    await until('it is on its way', () => held.go)
+    await phone.swift('left', {})
+    await page.getByText('週五聚餐').waitFor()
+    const field = page.getByLabel('貼上邀請連結')
+    check(await field.inputValue() === link && await page.getByRole('link', { name }).count() === 0, `${name}: before the answer`)
+    await held.go()
+    await page.getByRole('link', { name }).waitFor({ timeout: 8_000 })
+    check(phone.bar.title === '我的帳本', `${name}: at ${phone.bar.title}`)
+    check(await field.inputValue() === '' && await page.evaluate(() => localStorage.getItem('invite')) === null, `${name}: the used link is still there`)
+    // The same link again: not 失效, it worked
+    await paste(phone, link)
+    if (kind === 'joinTrip') await page.getByText('你已經在這本帳本裡了').waitFor()
+    else {
+      await page.getByRole('button', { name: '看看結果' }).click()
+      await page.getByRole('heading', { name: '費用明細' }).waitFor()
     }
-  },
-  async 'deleted, released or created after the page was left: nobody is moved, and the page is up to date'(browser) {
+    check(phone.errors.length === 0, phone.errors.join())
+  }])),
+  // One test each, so that each can be seen to fail
+  ...Object.fromEntries(['deleteTrip', 'unbindMember', 'createTrip'].map(what => [`${what} answered after the page was left: nobody is moved, and the page is up to date`, async browser => {
     const other = '週五聚餐'
-    for (const what of ['deleteTrip', 'unbindMember', 'createTrip']) {
-      const phone = await iphone(browser), { page } = phone, name = `離開後${what}`, held = hold(phone, what)
-      page.on('dialog', dialog => dialog.accept())
-      if (what === 'deleteTrip') await managed(name)
-      if (what === 'unbindMember') {
-        const { claim } = await invitedTo(name, '小華姑')
-        await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT claim_offline_member('${claim.split('/').at(-1)}');
-          UPDATE trip_members SET is_manager = true WHERE user_id = '${PEOPLE.hua.id}' AND trip_id = (SELECT id FROM trips WHERE name = :'name');`, { name })
-      }
-      await signIn(phone)
-      if (what === 'deleteTrip') {
-        await openPart(phone, name, '設定', '帳本設定')
-        await page.getByRole('button', { name: '刪除帳本' }).click()
-      } else if (what === 'unbindMember') {
-        await openPart(phone, name, '2 人', '成員')
-        await page.getByRole('button', { name: /綁定自「小華姑」/ }).click()
-        await page.getByRole('button', { name: '解除綁定' }).click()
-        await page.getByRole('button', { name: '確定解除' }).click()
-      } else {
-        await page.getByRole('link', { name: '新帳本' }).click()
-        await page.getByLabel('名稱').fill(name)
-        if (await page.getByRole('switch').getAttribute('aria-checked') === 'true') await page.getByRole('switch').click()
-        await page.getByRole('button', { name: '建立', exact: true }).click()
-      }
-      await until('it is on its way', () => held.go)
-      // To the list, and on to a form in another ledger
+    const phone = await iphone(browser), { page } = phone, name = `離開後${what}`, held = hold(phone, what)
+    page.on('dialog', dialog => dialog.accept())
+    if (what === 'deleteTrip') await managed(name)
+    if (what === 'unbindMember') {
+      const { claim } = await invitedTo(name, '小華姑')
+      await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT claim_offline_member('${claim.split('/').at(-1)}');
+        UPDATE trip_members SET is_manager = true WHERE user_id = '${PEOPLE.hua.id}' AND trip_id = (SELECT id FROM trips WHERE name = :'name');`, { name })
+    }
+    await signIn(phone)
+    if (what === 'deleteTrip') {
+      await openPart(phone, name, '設定', '帳本設定')
+      await page.getByRole('button', { name: '刪除帳本' }).click()
+    } else if (what === 'unbindMember') {
+      await openPart(phone, name, '2 人', '成員')
+      await page.getByRole('button', { name: /綁定自「小華姑」/ }).click()
+      await page.getByRole('button', { name: '解除綁定' }).click()
+      await page.getByRole('button', { name: '確定解除' }).click()
+    } else {
+      await page.getByRole('link', { name: '新帳本', exact: true }).click()
+      await page.getByLabel('名稱').fill(name)
+      if (await page.getByRole('switch').getAttribute('aria-checked') === 'true') await page.getByRole('switch').click()
+      await page.getByRole('button', { name: '建立', exact: true }).click()
+    }
+    await until('it is on its way', () => held.go)
+    // To the list, and on to a form in another ledger
+    await page.evaluate(() => { window.location.hash = '/trips' })
+    await page.getByRole('link', { name: other }).waitFor()
+    if (what !== 'createTrip') await openLedger(phone, other)
+    if (what !== 'createTrip') await fill(phone, '打到一半')
+    const before = phone.bar.title
+    await held.go()
+    await until('the answer', () => held.done)
+    await quiet(1_000)
+    check(phone.bar.title === before, `${what}: at ${phone.bar.title}`)
+    if (what !== 'createTrip') {
+      check(await page.getByLabel('費用名稱').inputValue() === '打到一半', `${what}: the form is gone`)
       await page.evaluate(() => { window.location.hash = '/trips' })
       await page.getByRole('link', { name: other }).waitFor()
-      if (what !== 'createTrip') await openLedger(phone, other)
-      if (what !== 'createTrip') await fill(phone, '打到一半')
-      const before = phone.bar.title
-      await held.go()
-      await until('the answer', () => held.done)
-      await quiet(1_000)
-      check(phone.bar.title === before, `${what}: at ${phone.bar.title}`)
-      if (what !== 'createTrip') {
-        check(await page.getByLabel('費用名稱').inputValue() === '打到一半', `${what}: the form is gone`)
-        await page.evaluate(() => { window.location.hash = '/trips' })
-        await page.getByRole('link', { name: other }).waitFor()
-        await until(`${what}: gone from the list`, async () => await page.getByRole('link', { name }).count() === 0)
-      } else await page.getByRole('link', { name }).waitFor({ timeout: 8_000 })
-      check(phone.errors.length === 0, phone.errors.join())
+      await until(`${what}: gone from the list`, async () => await page.getByRole('link', { name }).count() === 0)
+    } else await page.getByRole('link', { name }).waitFor({ timeout: 8_000 })
+    check(phone.errors.length === 0, phone.errors.join())
+  }])),
+  async 'two links of one member without an answer: both are remembered after leaving the page'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '兩條連結', { id } = await managed(name), part = '4 人含 2 位臨時成員'
+    await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT add_offline_member('${id}', '爸爸');`)
+    await signIn(phone)
+    await openPart(phone, name, part, '成員')
+    const unsure = async who => {
+      await page.getByRole('button', { name: `${who}（臨時成員）` }).click()
+      await page.getByRole('button', { name: /產生專屬綁定連結/ }).waitFor()
+      await quiet(300)
+      return page.getByText(UNSURE).count()
     }
+    lose(phone, 'createMemberClaim')
+    for (const who of ['媽媽', '爸爸']) {
+      await unsure(who)
+      await page.getByRole('button', { name: /產生專屬綁定連結/ }).click()
+      await page.getByText(UNSURE).waitFor()
+      await phone.swift('left', {})
+    }
+    phone.onSite = null
+    const seen = []
+    for (const who of ['媽媽', '爸爸']) { seen.push(await unsure(who)); await phone.swift('left', {}) }
+    await phone.swift('left', {})
+    await page.getByRole('link', { name: part }).click()
+    for (const who of ['媽媽', '爸爸']) { seen.push(await unsure(who)); await phone.swift('left', {}) }
+    check(seen.join() === '1,1,1,1', `remembered before and after leaving: ${seen}`)
   },
   async 'a link of one member: no share sheet after leaving, and each unseen answer is remembered'(browser) {
     const phone = await iphone(browser), { page } = phone, name = '連結離開', { id, mom } = await managed(name)
@@ -934,7 +957,7 @@ const TESTS = {
     await openPart(phone, name, '6 人含 4 位臨時成員', '成員')
     // Before the answer the card is closed, or another one is open by then, or the page is left
     const openAnother = async () => { await card('阿姨').click(); await until('the other card', () => phone.bar.title === '阿姨') }
-    for (const [who, leave] of [['媽媽', async () => {}], ['阿伯', openAnother], ['爸爸', async () => { await phone.swift('left', {}); await page.getByRole('heading', { name: '費用明細' }).waitFor() }]]) {
+    for (const [who, leave] of [['阿伯', openAnother], ['媽媽', async () => {}], ['爸爸', async () => { await phone.swift('left', {}); await page.getByRole('heading', { name: '費用明細' }).waitFor() }]]) {
       const held = hold(phone, 'createMemberClaim')
       await card(who).click()
       await make.click()
