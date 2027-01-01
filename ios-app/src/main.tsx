@@ -10,8 +10,10 @@ import { Balance } from './Balance'
 import { device, permission, session } from './boot'
 import { deletion, forgetWhatWasTyped } from './deletion'
 import { isFilling, watchFilling } from './filling'
+import { invite } from './invite'
 import { Claim, ClaimAgain, Join, LinkGone, wasClaimed } from './Join'
 import { Ledger } from './Ledger'
+import { createLinks } from './links'
 import { native } from './native'
 import { Members } from './Members'
 import { NewTrip } from './NewTrip'
@@ -128,6 +130,9 @@ function App() {
   /** Whoever was signed in last: an ended login keeps their page and what they typed */
   const inside = phase === 'signedIn' || phase === 'expired'
   const goBack = useCallback(() => leave(path), [path])
+  const invited = useSyncExternalStore(links.subscribe, links.getState)
+  // After the sign-in page has left the screen
+  useEffect(() => { if (phase === 'signedIn') links.entered() }, [phase, user])
 
   return (
     <>
@@ -135,7 +140,7 @@ function App() {
       {(phase === 'starting') && <Message>載入中…</Message>}
       {phase === 'locked' && <Message action={() => void session.start()}>現在讀不到登入資料。請先把手機解鎖，再試一次。</Message>}
       {inside && <div key={user} className="min-h-dvh"><Pages path={path} /><Notice /><RefreshOnFocus /></div>}
-      {(phase === 'signedOut' || phase === 'expired') && <SignIn again={phase === 'expired'} />}
+      {(phase === 'signedOut' || phase === 'expired') && <SignIn again={phase === 'expired'} invited={invited} />}
     </>
   )
 }
@@ -148,6 +153,8 @@ class Safe extends Component<{ children: React.ReactNode }, { broken: boolean }>
   }
 }
 
+const startOver = () => window.history.replaceState('first', '', '#/trips')
+
 /** Follows the login: whose data is shown, and whose notices this phone gets. */
 function followLogin() {
   let last = session.getState(), lastId: string | null = null
@@ -159,7 +166,7 @@ function followLogin() {
     // Deleted without an answer, and now the login is gone: asking to sign in again would make a new, empty account.
     if (now.phase === 'expired' && deletion.get() === 'sent') { forgetWhatWasTyped(); void session.signOut(); return }
     if (now.phase === 'signedIn' && (before.phase === 'signedOut' || before.phase === 'expired')) deletion.set(null)
-    if (now.phase === 'signedOut' && window.location.hash) window.history.replaceState('first', '', '#/trips')
+    if (now.phase === 'signedOut' && window.location.hash) startOver()
     if (now.phase === 'signedOut' || now.phase === 'expired') { lastId = null; deletion.setTried(false); void device.stop(); return }
     if (now.phase !== 'signedIn' || !id || id === lastId) return
     lastId = id
@@ -185,6 +192,7 @@ const visits = createVisits({
   },
   refresh,
 })
+const links = createLinks({ session, visits, invite, site: __SITE__, startOver })
 const taps = createTaps({
   session,
   device,
@@ -208,15 +216,16 @@ function Root() {
     window.addEventListener('hashchange', visits.moved)
     const revoked = native.addListener('appleRevoked', () => void checkApple())
     const notices = native.addListener('notice', taps.arrived)
+    const tapped = native.addListener('link', links.arrived)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true)
     void session.start()
-    return () => { stop(); ignore(); window.removeEventListener('hashchange', visits.moved); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()); void revoked.then(n => n.remove()) }
+    return () => { stop(); ignore(); window.removeEventListener('hashchange', visits.moved); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()); void tapped.then(t => t.remove()); void revoked.then(n => n.remove()) }
   }, [])
   return ready && <App />
 }
 
 keepWhatWasSent()
 followLogin()
-if (!window.location.hash) window.history.replaceState('first', '', '#/trips')
+if (!window.location.hash) startOver()
 createRoot(document.getElementById('app')!).render(<Safe><Root /></Safe>)

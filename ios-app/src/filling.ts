@@ -17,8 +17,11 @@ export function watchFilling() {
   return () => events.forEach(type => document.removeEventListener(type, note, true))
 }
 
-/** Also while an answer is awaited: a button outside of any form was pressed (加入, 刪除帳號), and its outcome would not be seen. */
-export function isFilling(): boolean {
+/**
+ * Also while an answer is awaited: a button outside of any form was pressed (加入, 刪除帳號), and its outcome would not be seen.
+ * `justIn`: they came in this moment, so what is being saved is the app's own (the token of the phone, what Apple gave).
+ */
+export function isFilling(justIn = false): boolean {
   for (const form of touched) if (!form.isConnected) touched.delete(form)
-  return isWriting() || touched.size > 0 || document.querySelector(`${OPEN_WINDOW}, input:focus, textarea:focus, select:focus`) !== null
+  return (!justIn && isWriting()) || touched.size > 0 || document.querySelector(`${OPEN_WINDOW}, input:focus, textarea:focus, select:focus`) !== null
 }

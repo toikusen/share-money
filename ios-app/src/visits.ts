@@ -1,10 +1,12 @@
 import type { Session } from './session'
 
 export type Offer = { path: string; text: string }
+/** `refused`: nobody is signed in, so nothing came of it */
+export type Arrival = 'opened' | 'offered' | 'refused'
 type Deps = {
   session: Pick<Session, 'getState' | 'subscribe'>
-  /** Something is being filled in or saved, and would be lost by leaving (filling.ts) */
-  busy: () => boolean
+  /** Something is being filled in or saved, and would be lost by leaving (filling.ts). `justIn`: nobody has pressed anything here yet */
+  busy: (justIn: boolean) => boolean
   here: () => string
   open: (path: string) => void
   refresh: () => void
@@ -35,14 +37,15 @@ export function createVisits({ session, busy, here, open, refresh }: Deps) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
-    /** `text`: what came, as the offer says it */
-    arrived(path: string, text: string) {
+    /** `text`: what came, as the offer says it. `justIn`: it waited for them to sign in */
+    arrived(path: string, text: string, justIn = false): Arrival {
       const { phase, user } = session.getState()
-      if (phase !== 'signedIn' || !user) return
-      if (path === here()) { set(null); refresh(); return }
-      if (busy()) { set({ path, text, user }); return }
+      if (phase !== 'signedIn' || !user) return 'refused'
+      if (path === here()) { set(null); refresh(); return 'opened' }
+      if (busy(justIn)) { set({ path, text, user }); return 'offered' }
       set(null)
       open(path)
+      return 'opened'
     },
     accept() {
       if (!offer) return
@@ -55,3 +58,4 @@ export function createVisits({ session, busy, here, open, refresh }: Deps) {
     moved() { if (offer?.path === here()) set(null) },
   }
 }
+export type Visits = ReturnType<typeof createVisits>

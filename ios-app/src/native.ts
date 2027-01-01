@@ -37,6 +37,8 @@ export type Native = {
   addListener(event: 'left', then: () => void): Promise<PluginListenerHandle>
   /** Somebody stopped using Apple for this app, in the settings of the iPhone */
   addListener(event: 'appleRevoked', then: () => void): Promise<PluginListenerHandle>
+  /** A link of our website was tapped outside of the app */
+  addListener(event: 'link', then: (link: { url: string }) => void): Promise<PluginListenerHandle>
   /** `opened`: tapped. Otherwise it came while the app was open, and nothing was shown. */
   addListener(event: 'notice', then: (notice: { url: string; opened: boolean }) => void): Promise<PluginListenerHandle>
 }

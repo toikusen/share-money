@@ -75,3 +75,12 @@ it.each<State['phase']>(['starting', 'locked', 'signedOut', 'expired'])('nothing
   visits.arrived('/trips/a', 'x')
   expect([open.mock.calls.length, visits.getState()]).toEqual([0, null])
 })
+it('says what came of it', () => {
+  const visits = setUp()
+  expect(visits.arrived('/trips/a', 'x')).toBe('opened')
+  expect(visits.arrived('/trips/a', 'x')).toBe('opened')
+  busy = true
+  expect(visits.arrived('/trips/b', 'x')).toBe('offered')
+  become('expired', 'hua')
+  expect(visits.arrived('/trips/b', 'x')).toBe('refused')
+})

@@ -32,3 +32,12 @@ it.each<[string, () => Promise<unknown>, object]>([
   visits.arrived('/trips/a', 'x')
   expect(open.mock.calls).toEqual([['/trips/a']])
 })
+
+it('right after signing in only the app itself can be saving something, so that does not count', async () => {
+  const saving = write('saveDevice', { token: 'a', environment: 'sandbox', appVersion: '1' })
+  expect([isFilling(), isFilling(true)]).toEqual([true, false])
+  vi.stubGlobal('document', { querySelector: () => ({}) })
+  expect(isFilling(true)).toBe(true)
+  answer(Response.json({ result: { success: true } }))
+  await saving
+})

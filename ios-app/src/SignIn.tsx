@@ -19,8 +19,8 @@ const AFTER_DELETING = {
 
 const provider = 'min-h-12 w-full rounded-xl border text-base font-semibold disabled:opacity-50'
 
-/** `again`: the login ended by itself, and what was being typed is still underneath. */
-export function SignIn({ again }: { again: boolean }) {
+/** `again`: the login ended by itself, and what was being typed is still underneath. `invited`: an invite link waits for somebody to sign in. */
+export function SignIn({ again, invited }: { again: boolean; invited: boolean }) {
   const [trouble, setTrouble] = useState<string | null>(null)
   const [busy, setBusy] = useState<Provider | null>(null)
   const [gone] = useState(deletion.get)
@@ -46,6 +46,7 @@ export function SignIn({ again }: { again: boolean }) {
         <div className="pt-[8vh] pb-4 text-center">
           <p className="text-2xl font-bold">{title}</p>
           <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty">{text}</p>
+          <p role="status" className="text-[1.0625rem] font-semibold text-pretty">{invited && <span className="mt-2 block">登入後會打開邀請</span>}</p>
         </div>
         {trouble && <p role="alert" className="rounded-xl bg-owe/5 px-3.5 py-3 text-base text-pretty">{trouble}</p>}
         {Trial && <Trial onTrouble={setTrouble} />}

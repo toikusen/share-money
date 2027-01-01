@@ -28,19 +28,21 @@ function Card({ title, text, children }: { title: string; text?: string; childre
   )
 }
 
-/** Only links of our own website; a tap on one in another app still opens the browser. */
+/** Only links of our own website. Also for those that open the browser when tapped, as in some other apps. */
 export function PasteInvite() {
   const router = useRouter()
   const [text, setText] = useState(invite.get)
   const [wrong, setWrong] = useState(false)
   useEffect(() => invite.onUsed(path => setText(now => inviteIn(now, __SITE__) === path ? '' : now)), [])
+  // One was tapped elsewhere while this is on the screen. What somebody is typing stays.
+  useEffect(() => invite.onKept((before, text) => setText(now => now === before ? text : now)), [])
 
   function open(event: React.FormEvent) {
     event.preventDefault()
     const path = inviteIn(text, __SITE__)
     setWrong(!path)
     if (!path) return
-    invite.keep(text)
+    invite.keep(text, session.getState().user)
     router.push(path)
   }
 
