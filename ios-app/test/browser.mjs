@@ -48,12 +48,12 @@ function bridge() {
 /** One iPhone. Its Keychain and storage outlive the app, as they do there. */
 async function iphone(browser, { scheme = 'light' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
-  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, shared: [], mayShare: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
+  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, linked: null, locked: false, shared: [], mayShare: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
   // Its own: the server gives a phone to the login that came last.
   const token = randomBytes(32).toString('hex')
   const swift = {
     setBar: bar => { phone.bar = bar },
-    read: ({ key }) => phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {},
+    read: ({ key }) => { if (phone.locked) throw new Error('Keychain -25308'); return phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {} },
     write: ({ key, value }) => { phone.keychain.set(key, value) },
     erase: ({ key }) => { phone.keychain.delete(key) },
     phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: phone.providers, apple: phone.providers }),
@@ -66,8 +66,8 @@ async function iphone(browser, { scheme = 'light' } = {}) {
     registerForNotices: () => { phone.registered = true; return { token } },
     unregisterForNotices: () => { phone.registered = false },
     share: ({ url }) => { if (!phone.mayShare) throw new Error('cannot open'); phone.shared.push(url) },
-    // A tap that started the app is kept until the page listens, and handed over right then.
-    listening: ({ eventName }) => { if (eventName !== 'notice') return; const kept = phone.tapped; phone.tapped = null; return kept },
+    // A tap that started the app is kept until the page listens, and handed over right then. `tapped`: a notice, `linked`: a link.
+    listening: ({ eventName }) => { const what = { notice: 'tapped', link: 'linked' }[eventName]; if (!what) return; const kept = phone[what]; phone[what] = null; return kept },
   }
   await context.exposeFunction('toSwift', (method, options) => { phone.calls.push(method); try { return swift[method](options) ?? {} } catch (error) { if (error.code) return { failed: error.code }; throw error } })
   await context.addInitScript(bridge)
@@ -794,6 +794,118 @@ const TESTS = {
       check(await phone.page.getByLabel('貼上邀請連結').inputValue() === '', 'a link that worked is still there')
       await paste(phone, join)
       await phone.page.getByText('你已經在這本帳本裡了').waitFor()
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  async 'a tapped invite link: opens its page and joins nobody, and is only offered over a form'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `點開${scheme}`, { join, claim } = await invitedTo(name, '小華妹')
+      const at = () => page.evaluate(() => window.location.hash), pathOf = link => `#${new URL(link).pathname}`
+      const field = page.getByLabel('貼上邀請連結'), offer = page.getByText('有一條邀請連結')
+      let sent = 0
+      phone.onSite = async ({ request }) => { if (isWrite(request, 'joinTrip') || isWrite(request, 'claimMember')) sent++; return false }
+      await signIn(phone)
+      await page.getByText('京都五天').waitFor()
+      await phone.swift('link', { url: 'https://example.com/join/00000000-0000-4000-8000-000000000000' })
+      await phone.swift('link', { url: `${server.site}/join/invalid` })
+      await quiet(300)
+      check(await at() === '#/trips' && await field.inputValue() === '', `a link that is none: at ${await at()}`)
+
+      await phone.swift('link', { url: join })
+      await page.getByRole('button', { name: /小華妹/ }).waitFor()
+      check(await at() === pathOf(join), `at ${await at()}`)
+      // Once more: still there, with what was chosen
+      await page.getByRole('button', { name: /小華妹/ }).click()
+      await phone.swift('link', { url: join })
+      await quiet(500)
+      check(await page.getByRole('heading', { name: '你是「小華妹」嗎？' }).count() === 1, 'the same link again changed the page')
+      await phone.swift('left', {})
+      await field.waitFor()
+      check(await field.inputValue() === join, 'not in the field')
+      await phone.swift('link', { url: claim })
+      await page.getByRole('heading', { name: '以「小華妹」的身分加入' }).waitFor()
+      check(sent === 0 && !await isIn(name), 'joined without a button')
+
+      await phone.swift('left', {})
+      await openLedger(phone, '京都五天')
+      await fill(phone, '打到一半')
+      const before = await at()
+      await phone.swift('link', { url: join })
+      await page.getByRole('dialog').getByText('有一條邀請連結').waitFor()
+      await phone.shot('offer-invite')
+      check(await at() === before && await page.getByLabel('費用名稱').inputValue() === '打到一半', 'what was typed is gone')
+      await page.getByRole('dialog').getByRole('button', { name: '打開', exact: true }).click()
+      await page.getByRole('button', { name: /小華妹/ }).waitFor()
+      check(await at() === pathOf(join) && await offer.count() === 0 && sent === 0, 'not opened by the offer')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  async 'a tapped invite link waits for the login: signed out, closed and locked'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), name = `先點再登入${scheme}`, { join } = await invitedTo(name, '小華姨')
+      phone.permission = 'granted'
+      const waits = () => phone.page.getByText('登入後會打開邀請'), opened = () => phone.page.getByRole('button', { name: /小華姨/ }).waitFor()
+      await phone.page.getByLabel('信箱').waitFor()
+      check(await waits().count() === 0, 'says so without an invite')
+      await phone.swift('link', { url: join })
+      await waits().waitFor()
+      await phone.shot('sign-in-invited')
+      await signIn(phone)
+      await opened()
+      check(await phone.page.getByText('有一條邀請連結').count() === 0, 'only offered after signing in')
+      await phone.swift('left', {})
+      await phone.page.getByText('京都五天').waitFor()
+
+      // It starts the app
+      await phone.kill()
+      phone.linked = { url: join }
+      await phone.open()
+      await opened()
+
+      await phone.kill()
+      phone.linked = { url: join }
+      phone.locked = true
+      await phone.open()
+      await phone.page.getByText('請先把手機解鎖').waitFor()
+      phone.locked = false
+      await phone.page.getByRole('button', { name: '再試一次' }).click()
+      await opened()
+
+      // Waiting is over once the app is closed: then it is in the field
+      await phone.swift('left', {})
+      await signOut(phone)
+      await waits().waitFor({ state: 'detached' })
+      await phone.page.getByLabel('信箱').waitFor()
+      await phone.swift('link', { url: join })
+      await waits().waitFor()
+      await phone.kill()
+      await phone.open()
+      await signIn(phone)
+      await phone.page.getByText('京都五天').waitFor()
+      check(await phone.page.getByLabel('貼上邀請連結').inputValue() === join, 'not in the field')
+      check(!await isIn(name) && phone.errors.length === 0, `joined, or ${phone.errors.join()}`)
+    }
+  },
+  async 'an invite link of somebody whose login ended is not for the next person'(browser) {
+    const { claim } = await invitedTo('不給別人看', '小華公')
+    for (const how of ['tapped', 'open', 'closed']) {
+      const phone = await iphone(browser), at = () => phone.page.evaluate(() => window.location.hash)
+      await signIn(phone)
+      await phone.page.getByText('京都五天').waitFor()
+      const tap = async () => { await phone.swift('link', { url: claim }) }
+      if (how === 'open') { await tap(); await phone.page.getByRole('heading', { name: '以「小華公」的身分加入' }).waitFor() }
+      await sql(`DELETE FROM auth.sessions WHERE id = :'id';`, { id: phone.session() })
+      await phone.page.evaluate(() => { const real = Date.now; Date.now = () => real() + 4_000_000; window.dispatchEvent(new Event('focus')) })
+      await phone.page.getByText('登入已經失效', { exact: true }).waitFor()
+      if (how !== 'open') { await tap(); await phone.page.getByText('登入後會打開邀請').waitFor() }
+      if (how === 'closed') { await phone.kill(); await phone.open() }
+      let asked = 0
+      phone.onSite = async ({ url }) => { if (url.pathname.startsWith('/api/app/claim/')) asked++; return false }
+      await signIn(phone, PEOPLE.mei)
+      await phone.page.getByText('京都五天').waitFor()
+      await quiet(500)
+      check(await at() === '#/trips' && asked === 0 && await phone.page.getByText('小華公').count() === 0, `${how}: somebody else gets it, at ${await at()}`)
+      check(await phone.page.getByLabel('貼上邀請連結').inputValue() === '', `${how}: it is in the field`)
       check(phone.errors.length === 0, phone.errors.join())
     }
   },
