@@ -28,15 +28,19 @@ const save = (admin: Admin, userId: string, sub: string, sealed: string | null) 
  * Turns the code from signing in into what deleting the account will need, and
  * keeps it. Never throws: the login itself is fine without. `missed`: not kept, and
  * noted, so that an older one does not pass for it. `unknown`: that failed as well.
+ * `foreign`: it is certain that the code is not of an Apple account of theirs, so
+ * there is nothing to keep: linking it was refused.
  */
-export async function keepGrant(admin: Admin, user: User, code: string): Promise<'kept' | 'missed' | 'unknown'> {
+export async function keepGrant(admin: Admin, user: User, code: string): Promise<'kept' | 'missed' | 'unknown' | 'foreign'> {
   /** Which of their Apple accounts it may have been */
   let about: string[] = []
   try {
     about = appleIds(user)
+    // Not even asked: a code that is too old would only look like a failure
+    if (about.length === 0) return 'foreign'
     const { sub, refreshToken } = await exchangeCode(code)
     about = about.filter(id => id === sub)
-    if (about.length === 0) throw new AppleTrouble('The code belongs to another Apple account')
+    if (about.length === 0) return 'foreign'
     const { error } = await save(admin, user.id, sub, await seal({ userId: user.id, sub, clientId: APPLE_CLIENT_ID }, refreshToken))
     if (!error) return 'kept'
     if (error.message?.includes('SIGNED_OUT')) {

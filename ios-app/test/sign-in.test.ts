@@ -210,6 +210,49 @@ describe('linking', () => {
     expect(await link('apple')).toEqual({ linked: false, text: expect.stringContaining('已經用在另一個') })
     expect(session.id()).toBe('old')
   })
+  describe('Apple, and it did not come to that', () => {
+    const MISSED = { success: true, kept: false, named: false }, FOREIGN = { ...MISSED, foreign: true }
+    const taken = () => reply({ error_code: 'identity_already_exists' }, 422)
+    it.each<[string, () => Response]>([
+      ['it belongs to another account', taken], ['refused', () => reply({ error_code: 'bad_id_token' }, 400)], ['the login has ended', () => reply({ error_code: 'session_not_found' }, 403)], ['Auth answers with somebody else', () => reply(login('mei'))],
+    ])('%s: nothing is sent or asked for, also later', async (_, answer) => {
+      auth['/token'] = answer
+      write.mockResolvedValue(MISSED)
+      expect((await link('apple')).linked).toBe(false)
+      expect(unsaved()).toBeNull()
+      await finishApple()
+      expect([write.mock.calls.length, appleState.get()]).toEqual([0, { naming: false, unsaved: false }])
+    })
+    it.each<[string, () => void]>([
+      ['no answer', () => { auth['/token'] = () => Promise.reject(new TypeError('x')) }],
+      ['a 500', () => { auth['/token'] = () => reply({}, 500) }],
+      ['whose it is cannot be read', () => { auth['/token'] = taken; auth['/user'] = () => reply({}, 500) }],
+    ])('%s: stays until the server says whose it is', async (_, fail) => {
+      fail()
+      await link('apple')
+      write.mockResolvedValue({ error: 'x', unsure: true }); await finishApple()
+      expect([unsaved().code, appleState.get().unsaved]).toEqual(['c1', true])
+      write.mockResolvedValue(FOREIGN); await finishApple(); await finishApple()
+      expect([write.mock.calls.length, unsaved(), appleState.get().unsaved]).toEqual([2, null, false])
+    })
+    it('an earlier try without an answer is not forgotten with it', async () => {
+      auth['/token'] = () => reply({}, 500); await link('apple')
+      native.signInWithApple.mockResolvedValue({ idToken: 't', code: 'c2', name: '', user: 'apple-1' })
+      auth['/token'] = () => reply({ error_code: 'bad_id_token' }, 400); await link('apple')
+      expect(unsaved()).toEqual({ of: 'hua', apple: 'apple-1', code: 'c1', name: '王小明' })
+    })
+    it('back in the app before Auth has answered: not sent yet, or it would pass for somebody else\'s', async () => {
+      auth['/token'] = async () => {
+        write.mockResolvedValue(FOREIGN); await finishApple()
+        expect([write.mock.calls.length, unsaved().code, appleState.get().unsaved]).toEqual([0, 'c1', false])
+        write.mockResolvedValue({ success: true, kept: true, named: false })
+        return reply(login('hua', 'new'))
+      }
+      expect((await link('apple')).linked).toBe(true)
+      await finishApple()
+      expect([write.mock.calls.length, unsaved()]).toEqual([1, null])
+    })
+  })
   it('it belongs to this one already, from a try without an answer: fine', async () => {
     auth['/token'] = () => reply({ error_code: 'identity_already_exists' }, 422)
     auth['/user'] = () => reply({ identities: [{ provider: 'google' }, { provider: 'apple' }] })

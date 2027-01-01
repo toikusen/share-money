@@ -1313,6 +1313,12 @@ const TESTS = {
     await openSettings(phone)
     await page.getByRole('button', { name: '連結 Apple' }).click()
     await page.getByText('已經用在另一個 ShareMoney 帳號').waitFor()
+    // Nothing is missing: signing out and in with Apple would lead to the other account
+    const calls = phone.calls.filter(call => call === 'read').length
+    await page.evaluate(() => { window.dispatchEvent(new Event('online')) })
+    await until('it has looked again', () => phone.calls.filter(call => call === 'read').length > calls)
+    await quiet(1000)
+    check(await page.getByText('還沒有存好').count() === 0, 'asks to sign in with Apple, although it was refused')
     await phone.shot('link-taken')
   },
   async 'Apple cannot be revoked: nothing is deleted, then deleted all the same, and told what is left'(browser) {

@@ -82,6 +82,8 @@ function change(how: (list: Unsaved[]) => Unsaved[]): Promise<Unsaved[]> {
 
 /** Whether something is of this person. `apple`: Apple's id for them, when they came in with Apple. */
 const ownedBy = (user: string | null, apple: string | null) => (one: Unsaved) => one.of ? one.of === user : !!apple && one.apple === apple
+/** What is being linked right now. Before Auth has answered, the server would take it for somebody else's. */
+let linking: Unsaved | null = null
 const placeOf = (one: Unsaved, list: Unsaved[]) => list.findIndex(other => other.apple === one.apple && other.code === one.code)
 
 /** `naming`: the name from Apple may still be on its way, so nobody is asked to type one. `unsaved`: deleting the account could not revoke Apple. */
@@ -93,13 +95,17 @@ export const appleState = {
   subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
 }
 
-async function remember({ code, name, user }: Proof, of: string | null) {
+async function remember({ code, name, user }: Proof, of: string | null): Promise<Unsaved> {
   set({ naming: true })
   // An empty code makes the server note that there is one it does not have
   const unsaved: Unsaved = { of, apple: user ?? '', code: code || 'none', name: name ?? '' }
+  if (of) linking = unsaved
   // Instead of an earlier try to sign in that came to nothing
   await change(list => [unsaved, ...list.filter(one => of || one.of || one.apple !== unsaved.apple)])
+  return unsaved
 }
+/** Auth has refused it, so nothing came of it. Only this one: an earlier one may still be missing. */
+const forgetTry = (unsaved: Unsaved) => change(list => { const at = placeOf(unsaved, list); return list.filter((_, i) => i !== at) })
 /** The account is gone. What is kept for others on this phone stays. */
 export function forgetApple(user: string | null) {
   const gone = ownedBy(user, session.getState().user === user ? session.apple() : null)
@@ -109,7 +115,8 @@ export function forgetApple(user: string | null) {
 async function sendApple() {
   const { user } = session.getState()
   if (!user || !session.id()) return set({ unsaved: false })
-  const mine = ownedBy(user, session.apple())
+  const owned = ownedBy(user, session.apple())
+  const mine = (one: Unsaved) => owned(one) && !(linking && placeOf(linking, [one]) === 0)
   // From here on it is theirs however they sign in
   let list = await change(list => list.map(one => mine(one) ? { ...one, of: user } : one))
   let named = false
@@ -128,7 +135,7 @@ async function sendApple() {
       const at = placeOf(one, list)
       if (at < 0) return list
       const rest = list.slice(at + 1).filter(other => !mine(other) || other.apple !== one.apple)
-      return [...list.slice(0, at), ...(reply.kept ? [] : [{ ...one, code: '', name: '' }]), ...rest]
+      return [...list.slice(0, at), ...(reply.kept || reply.foreign ? [] : [{ ...one, code: '', name: '' }]), ...rest]
     })
   }
   if (session.getState().user === user) set({ unsaved: list.some(mine) })
@@ -184,24 +191,29 @@ export async function link(provider: Provider): Promise<Linked> {
   // Only to the account they pressed the button in
   const token = await session.token(undefined, mine)
   if (typeof token !== 'string') return no(token.access === 'login' ? null : `現在連不上，沒有連結 ${PROVIDER[provider]}。請稍後再試一次。`)
-  if (provider === 'apple') await remember(proof, session.getState().user)
+  const unsaved = provider === 'apple' ? await remember(proof, session.getState().user) : null
+  const refused = async (text: string) => { if (unsaved) await forgetTry(unsaved); return no(text) }
   try {
     const response = await askAuth('/token?grant_type=id_token', {
       method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ ...proof.body, link_identity: true }), signal: AbortSignal.timeout(LIMIT_MS),
-    })
+    }).finally(() => { linking = null })
     if (response.ok) {
       const became = await session.replace(mine, await response.json())
-      return became === 'linked' ? { linked: true, text: null } : no(became === 'other' ? failed : null)
+      if (became === 'other') return await refused(failed)
+      return became === 'linked' ? { linked: true, text: null } : no(null)
     }
     const code = (await response.json().catch(() => null))?.error_code
     if (code === 'identity_already_exists') {
       // Perhaps with this very account, by a try whose answer was lost
-      if ((await waysToSignIn())?.includes(provider)) return { linked: true, text: null }
-      return no(`這個 ${PROVIDER[provider]} 帳號已經用在另一個 ShareMoney 帳號，所以沒有連結。兩個帳號的帳本不會合在一起。`)
+      const ways = await waysToSignIn()
+      if (ways?.includes(provider)) return { linked: true, text: null }
+      const taken = `這個 ${PROVIDER[provider]} 帳號已經用在另一個 ShareMoney 帳號，所以沒有連結。兩個帳號的帳本不會合在一起。`
+      // Not known whether it is theirs: the server will say (`foreign`)
+      return ways ? await refused(taken) : no(taken)
     }
     // The login has ended elsewhere: asking for another token finds out
-    if (isSignedOut({ status: response.status, code })) { void session.token(token, mine); return no(failed) }
-    if (response.status < 500) return no(failed)
+    if (isSignedOut({ status: response.status, code })) { void session.token(token, mine); return await refused(failed) }
+    if (response.status < 500) return await refused(failed)
   } catch { /* Nobody knows, as with a 500 */ } finally { set({ naming: false }) }
   return no(`沒有收到回應，不確定有沒有連結 ${PROVIDER[provider]}。請看上面有沒有「已連結」，沒有的話再試一次。`)
 }

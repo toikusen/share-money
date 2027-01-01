@@ -143,7 +143,6 @@ describe('keeping what revoking needs', () => {
     expect(console.error).toHaveBeenCalledOnce()
   })
   it.each([
-    ['of another Apple account', tokens({ sub: 'apple-2' })],
     ['for another app', tokens({ aud: 'com.example.other' })],
     ['from somebody else', tokens({ iss: 'https://example.com' })],
     ['without a person', tokens({ sub: '' })],
@@ -156,12 +155,23 @@ describe('keeping what revoking needs', () => {
     expect(await saveAppleGrantAction(CODE)).toMatchObject({ success: true, kept: false })
     expect([grants, asked.length]).toEqual([[], 1])
   })
-  it('somebody without Apple, or Auth does not say: Apple\'s answer is not kept', async () => {
+  it('of an Apple account that is not theirs: says so, and theirs is not noted as missed', async () => {
+    grants = [await grantOf()]
+    answer = reply(200, tokens({ sub: 'apple-2' }))
+    expect(await saveAppleGrantAction(CODE)).toEqual({ success: true, kept: false, named: false, foreign: true })
+    expect(grants).toEqual([expect.objectContaining({ sub: 'apple-1', missed_at: null })])
+  })
+  it('somebody without Apple: the same, also when Apple would not take the code any more', async () => {
     signsInWith(identity('google', 'apple-1'))
-    expect(await saveAppleGrantAction(CODE)).toMatchObject({ kept: false })
+    answer = reply(400, { error: 'invalid_grant' })
+    expect(await saveAppleGrantAction(CODE)).toEqual({ success: true, kept: false, named: false, foreign: true })
+    expect([grants, asked]).toEqual([[], []])
+  })
+  it('Auth does not say how they sign in: not kept, and never called somebody else\'s', async () => {
     world.user = { id: ME }
-    expect(await saveAppleGrantAction(CODE)).toMatchObject({ kept: false })
-    expect(grants).toEqual([])
+    const said = await saveAppleGrantAction(CODE)
+    expect([said, grants]).toEqual([expect.objectContaining({ kept: false }), []])
+    expect(said).not.toHaveProperty('foreign')
   })
   it('the database fails: not kept, and the authorization is left alone', async () => {
     on.save_apple_grant = () => ({ error: { code: '57014', message: 'timeout' } })

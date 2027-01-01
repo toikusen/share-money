@@ -12,7 +12,8 @@ import { createClient } from '@/lib/supabase/server'
  * when the account is deleted, and takes over the name, which Apple tells only the
  * first time. The login is fine whatever comes of it, so neither is an error.
  * `kept`: deleting the account can revoke Apple's authorization. `again`: not kept, and not
- * even noted, so the app has to send it once more.
+ * even noted, so the app has to send it once more. `foreign`: not their Apple account, so
+ * nothing is missing.
  * `named`: the account had no name yet and has this one now.
  */
 export async function saveAppleGrantAction(code: string, name?: string | null) {
@@ -27,7 +28,7 @@ export async function saveAppleGrantAction(code: string, name?: string | null) {
     takeName(admin, user.id, name),
   ])
   if (named) revalidatePath('/', 'layout')
-  return { success: true, kept: kept === 'kept', named, ...(kept === 'unknown' && { again: true }) }
+  return { success: true, kept: kept === 'kept', named, ...(kept === 'unknown' && { again: true }), ...(kept === 'foreign' && { foreign: true }) }
 }
 
 async function takeName(admin: ReturnType<typeof createAdminClient>, userId: string, name: unknown): Promise<boolean> {
