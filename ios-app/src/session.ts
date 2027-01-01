@@ -79,10 +79,14 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   const replaced = new Set<string>()
   /** Under way, and for which login: nobody waits for the renewal of somebody else's */
   let renewing: { old: Login; result: Promise<Login | Refused> } | null = null
+  /** Every login whose renewal has no answer yet, also of those who left meanwhile */
+  const renewals = new Set<Login>()
   /** What LEAVING says, once it was read. This is what counts: writing it may fail. */
   let leaving: Login[] = []
   let leavingRead = false
   let finishing: Promise<boolean> | null = null
+  /** What `finishing` had its turn with */
+  let tried = new Set<Login>()
   /** One change of the Keychain after the other */
   let turn: Promise<unknown> = Promise.resolve()
 
@@ -141,9 +145,21 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
 
   function renew(old: Login): Promise<Login | Refused> {
     if (renewing?.old === old) return renewing.result
+    renewals.add(old)
     const result = renewOnce(old).then(async result => {
+      renewals.delete(old)
       // Signed out, or somebody else signed in, meanwhile
-      if (login !== old) return login?.id === old.id ? login : { access: 'login' as const }
+      if (login !== old) {
+        if (login?.id === old.id) return login
+        // Only to end that login with it: whoever left never comes back in.
+        if ('refresh' in result && leaving.some(l => l.id === old.id)) {
+          leaving = leaving.map(l => l.id === old.id ? result : l)
+          void keepLeaving()
+        }
+        tried.delete(old)
+        void finishLeaving()
+        return { access: 'login' as const }
+      }
       if ('refresh' in result) {
         login = result
         // Still good without it, until the app is closed
@@ -160,22 +176,30 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   }
 
   /** Tells the server about one sign-out, and takes it off the list once that is certain. */
-  async function tell(old: Login) {
+  async function tell(left: Login) {
     // While the Keychain still has the login, the list has to say that it does not count.
-    const dropped = await drop(old.id).then(() => true, () => false)
+    const dropped = await drop(left.id).then(() => true, () => false)
+    // A renewal from before the sign-out may have brought a newer token by now.
+    let old = leaving.find(l => l.id === left.id) ?? left
+    tried.add(old)
+    const onItsWay = () => [...renewals].some(l => l.id === old.id)
     if (old.expiresAt - now() < EARLY_MS) {
+      // A refresh token counts once. After that renewal this is called again.
+      if (onItsWay()) return
       const fresh = await renewOnce(old)
       if ('refresh' in fresh) {
         leaving = leaving.map(l => l.id === old.id ? fresh : l)
-        await keepLeaving()
+        tried.add(fresh)
         old = fresh
+        await keepLeaving()
       } else if (fresh.access === 'unknown') return
       else return off()
     }
     await within(LIMIT_MS / 2, leave(old).catch(() => false), false)
     // local: only this login. Without it the website would be signed out too.
     const response = await within(LIMIT_MS / 2, ask('/logout?scope=local', { method: 'POST', headers: { authorization: `Bearer ${old.access}` } }).catch(() => null), null)
-    if (response && (response.ok || [401, 403, 404].includes(response.status))) await off()
+    // Refused says that it has ended only when there is no newer token of it, here or on its way.
+    if (response?.ok || (response && [401, 403, 404].includes(response.status) && leaving.includes(old) && !onItsWay())) await off()
 
     async function off() {
       if (!dropped) return
@@ -191,11 +215,11 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   function finishLeaving(): Promise<boolean> {
     finishing ??= (async () => {
       const readable = await readLeaving().then(() => true, () => false)
-      const tried = new Set<string>()
+      tried = new Set()
       for (;;) {
-        const next = leaving.filter(l => !tried.has(l.id))
+        const next = leaving.filter(l => !tried.has(l))
         if (!next.length) break
-        next.forEach(l => tried.add(l.id))
+        next.forEach(l => tried.add(l))
         await Promise.all(next.map(l => tell(l).catch(() => {})))
       }
       // In the same step as the last look at the list, so that nothing can be added in between.
