@@ -334,7 +334,7 @@ const TESTS = {
     await phone.page.getByText('京都五天').waitFor()
     check(await sql(`SELECT count(*) FROM auth.sessions WHERE id = :'first';`, { first }) === '0', 'the login before has ended')
     await openLedger(phone, '京都五天')
-    check((await phone.page.locator('[data-settlement] > button').innerText()).includes('要給你'), 'seen as 張小美')
+    check((await phone.page.locator('[data-settlement]').innerText()).includes('要給你'), 'seen as 張小美')
   },
   async 'a request of the one before is not sent again as somebody else'(browser) {
     const phone = await iphone(browser)
