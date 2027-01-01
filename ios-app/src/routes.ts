@@ -1,8 +1,8 @@
-import type { AppActivity, AppClaim, AppJoin, AppLedger, AppNewTrip, AppReview, AppSettings, AppTrips } from '@/lib/app-ledger'
+import type { AppActivity, AppClaim, AppJoin, AppLedger, AppMembers, AppNewTrip, AppReview, AppSettings, AppTrips, AppTripSettings } from '@/lib/app-ledger'
 
 /** `gone`: deleted, or no longer mine to see */
 export type Page = { gone: string } | { trips: AppTrips } | { ledger: AppLedger } | { activity: AppActivity } | { review: AppReview }
-  | { newTrip: AppNewTrip } | { join: AppJoin } | { claim: AppClaim } | { settings: AppSettings }
+  | { newTrip: AppNewTrip } | { join: AppJoin } | { claim: AppClaim } | { settings: AppSettings } | { members: AppMembers } | { tripSettings: AppTripSettings }
 
 type Route = {
   path: RegExp
@@ -27,6 +27,8 @@ const ROUTES: Route[] = [
   { path: /^\/trips\/[\w-]+$/, data: same, parent: toTrips, read: readLedger },
   { path: /^\/trips\/[\w-]+\/balance$/, data: ledgerOf, parent: ledgerOf, read: readLedger },
   { path: /^\/trips\/[\w-]+\/activity$/, data: same, parent: ledgerOf, read: r => r.trip && r.names && Array.isArray(r.rows) ? { activity: r as AppActivity } : null },
+  { path: /^\/trips\/[\w-]+\/members$/, data: same, parent: ledgerOf, read: r => r.trip && Array.isArray(r.members) && Array.isArray(r.bindings) && typeof r.inviteUrl === 'string' ? { members: r as AppMembers } : null },
+  { path: /^\/trips\/[\w-]+\/settings$/, data: same, parent: ledgerOf, read: r => r.trip && r.versions && Array.isArray(r.accounts) && 'rates' in r ? { tripSettings: r as AppTripSettings } : null },
   { path: /^\/review$/, data: same, parent: toTrips, read: r => Array.isArray(r.settlements) ? { review: r as AppReview } : null },
   { path: /^\/settings$/, data: same, parent: toTrips, read: r => r.deleted === true || (typeof r.name === 'string' && r.versions) ? { settings: r as AppSettings } : null },
   { path: /^\/join\/[\w-]+$/, data: same, parent: toTrips, read: r => Array.isArray(r.candidates) && 'joined' in r ? { join: r as AppJoin } : null },

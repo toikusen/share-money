@@ -14,6 +14,7 @@ import { MergeMember, type MergeCandidate } from './MergeMember'
 import { MemberSheet } from './MemberSheet'
 import { AskToMerge, PickOffline, whoCanMerge } from './MergeStart'
 import { releaseBlock } from '@/lib/utils/member-merge'
+import { UNSURE } from '@/lib/utils/rpc-outcome'
 import type { Versions } from '@/lib/utils/setting'
 
 type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean; setting_versions?: Versions; manager_versions?: Versions }
@@ -32,7 +33,13 @@ type Props = {
   bindings: Binding[]
   /** 成員 id → 照片網址;沒有照片的人不在裡面 */
   photos: Record<string, string>
+  /** The app: the list and what can be done are the page itself, and links go through the phone's share sheet. Answers whether it opened. */
+  share?: (url: string) => Promise<boolean>
 }
+
+/** Nobody knows whether there is a new link by now. Another one would end it, and any link given to somebody since. */
+const MAYBE_NEW_LINK = '剛才可能已經產生新連結，所以之前給過的連結可能失效了。還要給對方連結的話，請再產生一次。'
+const NOT_A_GUEST = '這位臨時成員已經不在了，可能剛剛已經合併、被本人接手或刪除。請關閉後看最新的成員。'
 
 const inputClass =
   'w-full bg-fill border-0 rounded-[10px] px-3 py-2.5 text-sm text-ink placeholder:text-ink-4 focus:outline-none focus:ring-2 focus:ring-accent/35'
@@ -53,7 +60,7 @@ type Dialog =
   | null
 
 /** 一列三個入口:成員名單(點臨時或綁定過的人看小卡)、「＋ 成員」選單、操作紀錄 */
-export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos }: Props) {
+export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos, share }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -85,9 +92,11 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
   const managers = members.filter(m => m.is_manager)
   const canMerge = canManage && candidates.some(c => c.boundTo === null)
 
+  const copy = (url: string) => navigator.clipboard.writeText(url)
+
   function copyInvite() {
     setMenuOpen(false)
-    navigator.clipboard.writeText(inviteUrl)
+    copy(inviteUrl)
       .then(() => setCopyState('copied'))
       .catch(() => setCopyState('error'))
       .finally(() => {
@@ -106,6 +115,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     setTrouble(null)
     setConfirmRemove(false)
     setClaim(null)
+    setLooked(false)
     setName(next?.kind === 'member' ? next.member.display_name : '')
     if (next?.kind === 'member') rename.current = newAttempt(next.member.setting_versions)
     setDialog(next)
@@ -119,18 +129,87 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     void send(action, () => setDialog(current => current === mine ? null : current))
   }
 
+  /** The app only: for whom a link was asked without an answer. What became of it has to be looked at before there is another one. */
+  const [lookFirst, setLookFirst] = useState<string | null>(null)
+  const [looked, setLooked] = useState(false)
+  const [inviteStuck, setInviteStuck] = useState(false)
+
   function issueClaim(offlineId: string) {
     setAskedFrom(dialog)
-    void send(() => write('createMemberClaim', offlineId), async ({ url }) => {
-      const copied = await navigator.clipboard.writeText(url).then(() => true, () => false)
+    setLooked(false)
+    void send(async () => {
+      const reply = await write('createMemberClaim', offlineId)
+      if (share && 'unsure' in reply && reply.unsure) { setLookFirst(offlineId); setClaim(null) }
+      return reply
+    }, async ({ url }) => {
+      const copied = await (share ? share(url) : copy(url).then(() => true, () => false))
       setClaim({ url, copied })
     }, false)
   }
 
   const member = dialog?.kind === 'member' ? dialog.member : null
+  const own = askedFrom === dialog ? trouble : null
+  const mustLook = !!member && lookFirst === member.id
+  const isGuest = guests.some(m => m.id === member?.id)
+  const list = (
+    <ul className="flex flex-col gap-1">
+      {members.map(m => {
+        const offline = !!m.offline_trip_id
+        const binding = bindings.find(b => b.user_id === m.id)
+        const about = offline ? '臨時成員' : binding ? `綁定自「${binding.offline_name}」` : m.id === creatorId && !m.deleted_at ? '建立者' : m.is_manager ? '管理者' : ''
+        const row = (
+          <>
+            <MemberAvatar id={m.id} name={m.display_name} photo={photos[m.id]} guest={offline} self={m.id === currentUserId} className="text-lg" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold wrap-anywhere">{m.display_name}{m.id === currentUserId && '（你）'}</span>
+              {about && <span className="block text-base text-ink-2 wrap-anywhere">{about}</span>}
+            </span>
+          </>
+        )
+        return (
+          <li key={m.id}>
+            {offline || binding ? (
+              <button
+                type="button"
+                onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
+                aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
+                className="flex w-full min-h-14 items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fill focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                {row}
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="hidden size-4 shrink-0 text-ink-4 @[12rem]:block">
+                  <path d="M9 18l6-6-6-6" />
+                </svg>
+              </button>
+            ) : <div className="flex min-h-14 items-center gap-3 px-2 py-2">{row}</div>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+  const actions: { name: string; about: string; opens: Dialog }[] = [
+    { name: '新增臨時成員', about: '沒有帳號或還沒加入的人，例如長輩', opens: { kind: 'add' } },
+    ...(guests.length > 0 ? [{ name: '合併重複成員', about: '臨時成員已經用自己的帳號加入了', opens: { kind: canManage ? 'merge-pick' : 'merge-ask' } as Dialog }] : []),
+    ...(isCreator ? [{ name: '設定管理者', about: '請別人幫忙處理臨時成員', opens: { kind: 'managers' } as Dialog }] : []),
+  ]
 
   return (
-    <div className="relative flex flex-wrap items-center justify-between gap-x-2 border-b border-edge py-1">
+    <div className={share ? '' : 'relative flex flex-wrap items-center justify-between gap-x-2 border-b border-edge py-1'}>
+      {share && (
+        <div className="flex flex-col gap-4">
+          <div className="rounded-2xl bg-white p-2 shadow-card">{list}</div>
+          <div className="flex flex-col gap-1 rounded-2xl bg-white p-2 shadow-card">
+            <ActionRow name="傳送邀請連結" about="對方用自己的帳號加入" onPress={() => void share(inviteUrl).then(opened => setInviteStuck(!opened))} />
+            {inviteStuck && (
+              <label className="px-3 pb-2 text-base text-ink-2">
+                現在打不開分享選單，請手動複製這條連結
+                <input readOnly value={inviteUrl} onFocus={e => e.currentTarget.select()} className={`mt-1 ${inputClass}`} />
+              </label>
+            )}
+            {actions.map(({ name, about, opens }) => <ActionRow key={name} name={name} about={about} onPress={() => open(opens)} />)}
+          </div>
+        </div>
+      )}
+      {!share && <>
       <button type="button" onClick={() => open({ kind: 'list' })} aria-haspopup="dialog" className={toolClass}>
         {members.length} 人{guests.length > 0 && `含 ${guests.length} 位臨時成員`}
       </button>
@@ -155,67 +234,24 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
                 <span className="block text-[13.5px] text-ink">複製邀請連結</span>
                 <span className="block text-[11.5px] text-ink-4">對方用自己的帳號加入</span>
               </button>
-              <button role="menuitem" type="button" onClick={() => open({ kind: 'add' })}
-                className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
-                <span className="block text-[13.5px] text-ink">新增臨時成員</span>
-                <span className="block text-[11.5px] text-ink-4">沒有帳號或還沒加入的人，例如長輩</span>
-              </button>
-              {guests.length > 0 && (
-                <button role="menuitem" type="button" onClick={() => open({ kind: canManage ? 'merge-pick' : 'merge-ask' })}
+              {actions.map(({ name, about, opens }) => (
+                <button key={name} role="menuitem" type="button" onClick={() => open(opens)}
                   className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
-                  <span className="block text-[13.5px] text-ink">合併重複成員</span>
-                  <span className="block text-[11.5px] text-ink-4">臨時成員已經用自己的帳號加入了</span>
+                  <span className="block text-[13.5px] text-ink">{name}</span>
+                  <span className="block text-[11.5px] text-ink-4">{about}</span>
                 </button>
-              )}
-              {isCreator && (
-                <button role="menuitem" type="button" onClick={() => open({ kind: 'managers' })}
-                  className="w-full text-left px-3.5 py-2.5 hover:bg-fill transition-colors">
-                  <span className="block text-[13.5px] text-ink">設定管理者</span>
-                  <span className="block text-[11.5px] text-ink-4">請別人幫忙處理臨時成員</span>
-                </button>
-              )}
+              ))}
             </div>
           </>
         )}
       </div>
 
       <Link href={`/trips/${tripId}/activity`} className={`${toolClass} inline-flex items-center no-underline!`}>操作紀錄</Link>
+      </>}
 
       {dialog?.kind === 'list' && (
         <MemberSheet title={`成員 ${members.length} 人`} step="list" onClose={() => setDialog(null)}>
-          <ul className="flex flex-col gap-1">
-            {members.map(m => {
-              const offline = !!m.offline_trip_id
-              const binding = bindings.find(b => b.user_id === m.id)
-              const about = offline ? '臨時成員' : binding ? `綁定自「${binding.offline_name}」` : m.id === creatorId && !m.deleted_at ? '建立者' : m.is_manager ? '管理者' : ''
-              const row = (
-                <>
-                  <MemberAvatar id={m.id} name={m.display_name} photo={photos[m.id]} guest={offline} self={m.id === currentUserId} className="text-lg" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-semibold wrap-anywhere">{m.display_name}{m.id === currentUserId && '（你）'}</span>
-                    {about && <span className="block text-base text-ink-2 wrap-anywhere">{about}</span>}
-                  </span>
-                </>
-              )
-              return (
-                <li key={m.id}>
-                  {offline || binding ? (
-                    <button
-                      type="button"
-                      onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
-                      aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
-                      className="flex w-full min-h-14 items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fill focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      {row}
-                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="hidden size-4 shrink-0 text-ink-4 @[12rem]:block">
-                        <path d="M9 18l6-6-6-6" />
-                      </svg>
-                    </button>
-                  ) : <div className="flex min-h-14 items-center gap-3 px-2 py-2">{row}</div>}
-                </li>
-              )
-            })}
-          </ul>
+          {list}
         </MemberSheet>
       )}
 
@@ -292,7 +328,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
             <div className="flex items-center justify-between">
               <h2 id="member-dialog-title" className="font-bold text-[17px]">
                 {member ? member.display_name : '新增臨時成員'}
-                {member && <span className="ml-2 align-middle text-[11px] font-medium text-ink-3 border border-dashed border-ink-4 rounded-full px-2 py-0.5">臨時成員</span>}
+                {member && <span data-aside className="ml-2 align-middle text-[11px] font-medium text-ink-3 border border-dashed border-ink-4 rounded-full px-2 py-0.5">臨時成員</span>}
               </h2>
               <button type="button" onClick={() => setDialog(null)}
                 className="text-[13px] text-ink-4 hover:text-ink-2 p-1 transition-colors">
@@ -322,7 +358,14 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
               />
             </div>
 
-            <TroubleNote trouble={askedFrom === dialog ? trouble : null} onChange={setTrouble} />
+            <TroubleNote
+              trouble={own ?? (looked ? { error: isGuest ? MAYBE_NEW_LINK : NOT_A_GUEST } : mustLook ? { error: UNSURE, unsure: true } : null)}
+              onChange={left => {
+                if (mustLook && !left) { setLookFirst(null); setLooked(true) }
+                setAskedFrom(dialog)
+                setTrouble(left)
+              }}
+            />
 
             <button
               type="submit"
@@ -347,7 +390,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
               <div className="border-t border-edge pt-4 flex flex-col gap-2">
                 <button
                   type="button"
-                  disabled={isPending}
+                  disabled={isPending || mustLook || (looked && !isGuest)}
                   onClick={() => issueClaim(member.id)}
                   className="w-full rounded-xl text-sm font-semibold py-2.5 text-accent bg-accent/10 hover:bg-accent/15 transition-colors disabled:opacity-50"
                 >
@@ -355,9 +398,10 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
                 </button>
                 {claim && askedFrom === dialog ? (
                   <div className="text-xs text-ink-3 bg-fill rounded-xl px-3.5 py-2.5 flex flex-col gap-1">
-                    <span className="font-medium text-ink-2">{claim.copied ? '✓ 已複製，傳給本人或幫他操作的家人' : '請手動複製這條連結'}</span>
+                    <span className="font-medium text-ink-2">{!claim.copied ? '請手動複製這條連結' : share ? '傳給本人或幫他操作的家人' : '✓ 已複製，傳給本人或幫他操作的家人'}</span>
                     <input readOnly value={claim.url} aria-label="專屬綁定連結" onFocus={e => e.currentTarget.select()}
                       className="w-full bg-white rounded-md px-2 py-1.5 text-[11.5px] text-ink-2 font-mono" />
+                    {share && <button type="button" onClick={() => void share(claim.url)} className="min-h-11 self-start text-base font-semibold text-accent-deep">再傳一次同一條連結</button>}
                     <span>7 天內有效，只能用一次；重新產生後舊連結會失效。</span>
                   </div>
                 ) : (
@@ -407,5 +451,15 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
         </div>
       )}
     </div>
+  )
+}
+
+/** One thing to do on the page of the app */
+function ActionRow({ name, about, onPress }: { name: string; about: string; onPress: () => void }) {
+  return (
+    <button type="button" onClick={onPress} aria-haspopup="dialog" className="min-h-14 w-full rounded-xl px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-accent">
+      <span className="block font-semibold text-accent-deep">{name}</span>
+      <span className="block text-base text-ink-2">{about}</span>
+    </button>
   )
 }

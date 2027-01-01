@@ -30,6 +30,12 @@ button, a { touch-action: manipulation; }
 /* The website's sheets are white with grey fields; on the grey page it is the other way round. */
 .fixed > [role="dialog"] .bg-fill { background-color: var(--card); }
 
+/* MemberSheet fills the screen as well, but keeps its title; its 關閉 is in the bar. */
+dialog[data-own-title] { background: var(--color-surface); align-items: stretch; padding: 0; }
+dialog[data-own-title] > div { max-width: none; max-height: none; border-radius: 0; background: var(--color-surface); padding: 1rem 20px max(1.25rem, env(safe-area-inset-bottom)); }
+dialog[data-own-title] > div > :first-child > button { display: none; }
+dialog[data-own-title] .bg-fill { background-color: var(--card); }
+
 :root { --card: #fff; }
 @media (prefers-color-scheme: dark) {
   :root {

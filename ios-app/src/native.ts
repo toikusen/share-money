@@ -26,6 +26,8 @@ export type Native = {
   registerForNotices(): Promise<{ token: string }>
   unregisterForNotices(): Promise<void>
   signInWithGoogle(options: { nonce: string }): Promise<{ idToken: string }>
+  /** Opens the share sheet with a link. Resolves once it is open, whatever is chosen there. */
+  share(what: { url: string }): Promise<void>
   addListener(event: 'left', then: () => void): Promise<PluginListenerHandle>
   /** `opened`: tapped. Otherwise it came while the app was open, and nothing was shown. */
   addListener(event: 'notice', then: (notice: { url: string; opened: boolean }) => void): Promise<PluginListenerHandle>

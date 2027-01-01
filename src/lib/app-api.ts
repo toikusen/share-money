@@ -10,9 +10,8 @@ const APP_ORIGIN = 'capacitor://localhost'
  * Which writes the app may ask for. A write that is not listed does not compile.
  * `open`: its screens or its notices need it. `never`: bank accounts stay out of the app
  * (App Store 5.1.1(ix)), and it ends its own login, there is none here to end.
- * `later`: no screen of the app has it yet; refused until one does.
  */
-const APP_WRITES: Record<keyof Writes, 'open' | 'never' | 'later'> = {
+const APP_WRITES: Record<keyof Writes, 'open' | 'never'> = {
   createExpense: 'open',
   updateExpense: 'open',
   deleteExpense: 'open',
@@ -32,18 +31,18 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never' | 'later'> = {
   upsertPaymentAccount: 'never',
   deletePaymentAccount: 'never',
   signOut: 'never',
-  addOfflineMember: 'later',
-  renameOfflineMember: 'later',
-  removeOfflineMember: 'later',
-  createMemberClaim: 'later',
-  previewMemberMerge: 'later',
-  mergeOfflineMember: 'later',
-  unbindMember: 'later',
-  setTripManager: 'later',
-  updateTripInfo: 'later',
-  updateExchangeRate: 'later',
-  updateTripCurrency: 'later',
-  deleteTrip: 'later',
+  addOfflineMember: 'open',
+  renameOfflineMember: 'open',
+  removeOfflineMember: 'open',
+  createMemberClaim: 'open',
+  previewMemberMerge: 'open',
+  mergeOfflineMember: 'open',
+  unbindMember: 'open',
+  setTripManager: 'open',
+  updateTripInfo: 'open',
+  updateExchangeRate: 'open',
+  updateTripCurrency: 'open',
+  deleteTrip: 'open',
 }
 export const appMayWrite = (name: keyof Writes): boolean => APP_WRITES[name] === 'open'
 

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { isInApp } from '@app/routes'
+import { isInApp, parentOf } from '@app/routes'
 import { showLatest } from './app-update'
 
 /** Where the app is, as the website would write it (routes.ts). */
@@ -19,5 +19,10 @@ const router = {
   push: (path: string) => { window.location.hash = path },
   replace: (path: string) => window.location.replace(`#${path}`),
   back: () => window.history.back(),
+}
+/** Opened by a notice there may be nothing to go back to. */
+export function leave(path: string) {
+  if (window.history.length > 1 && window.history.state !== 'first') router.back()
+  else router.replace(parentOf(path))
 }
 export const useRouter = () => router

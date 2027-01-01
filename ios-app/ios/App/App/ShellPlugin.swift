@@ -11,7 +11,7 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     let jsName = "Shell"
     let pluginMethods: [CAPPluginMethod] = [
         "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices",
-        "registerForNotices", "unregisterForNotices", "signInWithGoogle"
+        "registerForNotices", "unregisterForNotices", "signInWithGoogle", "share"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     struct Bar {
@@ -35,6 +35,22 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         DispatchQueue.main.async {
             self.show?(bar)
             call.resolve()
+        }
+    }
+
+    // MARK: - Share sheet
+
+    @objc func share(_ call: CAPPluginCall) {
+        guard let url = URL(string: call.getString("url") ?? ""), url.scheme?.hasPrefix("http") == true else { return call.reject("no link") }
+        DispatchQueue.main.async {
+            // One on top of another cannot be shown, and would never answer.
+            guard let screen = self.bridge?.viewController, screen.presentedViewController == nil else { return call.reject("cannot open") }
+            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            // Without a place to come from an iPad refuses it
+            sheet.popoverPresentationController?.sourceView = screen.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: screen.view.bounds.midX, y: screen.view.bounds.midY, width: 0, height: 0)
+            sheet.popoverPresentationController?.permittedArrowDirections = []
+            screen.present(sheet, animated: true) { call.resolve() }
         }
     }
 

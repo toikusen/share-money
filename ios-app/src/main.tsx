@@ -10,17 +10,19 @@ import { deletion, forgetWhatWasTyped } from './deletion'
 import { Claim, ClaimAgain, Join, LinkGone, wasClaimed } from './Join'
 import { Ledger } from './Ledger'
 import { native } from './native'
+import { Members } from './Members'
 import { NewTrip } from './NewTrip'
 import { Review } from './Review'
-import { isInApp, parentOf } from './routes'
+import { isInApp } from './routes'
 import { Settings } from './Settings'
 import { OPEN_WINDOW, Shell } from './Shell'
 import { SignIn } from './SignIn'
 import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
 import { forgetPictures } from './stand-ins/next-image'
-import { usePathname, useRouter } from './stand-ins/next-navigation'
+import { leave, usePathname, useRouter } from './stand-ins/next-navigation'
 import { createTaps } from './taps'
 import { Trips } from './Trips'
+import { TripSettingsPage } from './TripSettingsPage'
 import './app.css'
 
 const big = 'mx-auto mt-4 flex min-h-12 items-center rounded-xl bg-accent px-6 text-base font-semibold text-white disabled:opacity-50'
@@ -65,6 +67,8 @@ function Pages({ path }: { path: string }) {
   // One ledger never takes over the open form or the tab of another.
   if ('ledger' in page) return path.endsWith('/balance') ? <Balance key={path} data={page.ledger} /> : <Ledger key={path} data={page.ledger} />
   if ('activity' in page) return <Activity data={page.activity} />
+  if ('members' in page) return <Members key={path} data={page.members} />
+  if ('tripSettings' in page) return <TripSettingsPage key={path} data={page.tripSettings} />
   if ('settings' in page) return <Settings data={page.settings} />
   if ('newTrip' in page) return <NewTrip data={page.newTrip} />
   if ('join' in page) return <Join key={path} data={page.join} token={token} />
@@ -80,6 +84,8 @@ function titleOf(path: string): string {
   if (/^\/(join|claim)\//.test(path)) return '加入帳本'
   if (path.endsWith('/balance')) return '結算'
   if (path.endsWith('/activity')) return '操作紀錄'
+  if (path.endsWith('/members')) return '成員'
+  if (path.endsWith('/settings')) return '帳本設定'
   const page = pageAt(path)
   return page && 'ledger' in page ? page.ledger.trip.name : ''
 }
@@ -88,14 +94,9 @@ function App() {
   const { phase, user } = useSyncExternalStore(session.subscribe, session.getState)
   const path = usePathname()
   const title = useSyncExternalStore(subscribePages, () => titleOf(path))
-  const router = useRouter()
   /** Whoever was signed in last: an ended login keeps their page and what they typed */
   const inside = phase === 'signedIn' || phase === 'expired'
-  const goBack = useCallback(() => {
-    // Opened by a notice there may be nothing to go back to.
-    if (window.history.length > 1 && window.history.state !== 'first') router.back()
-    else router.replace(parentOf(path))
-  }, [router, path])
+  const goBack = useCallback(() => leave(path), [path])
 
   return (
     <>

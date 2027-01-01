@@ -25,10 +25,7 @@ export function Ledger({ data }: { data: AppLedger }) {
   const { me, trip, members, expenses, rateMissing, settlement } = data
   const currency = trip.foreign_currency as ForeignCurrency | null
   const personOf = personIn(data)
-  const meta = [
-    currency && isRate(trip.exchange_rate) ? `1 ${CURRENCIES[currency].label} = NT$${trip.exchange_rate}` : '',
-    `${members.length} 人`,
-  ].filter(Boolean)
+  const guests = members.filter(m => m.offline_trip_id).length
   const longName = useSyncExternalStore(onResize, () => cutOff(trip.name), () => false)
   const line = settlement?.line
 
@@ -38,7 +35,7 @@ export function Ledger({ data }: { data: AppLedger }) {
       <p className="flex flex-wrap items-center justify-center gap-x-3 text-center text-[.9375rem] text-ink-2">
         <LedgerTypeIcon type={trip.type} size={24} />
         {(trip.start_date || trip.end_date) && <span><TripDates start={trip.start_date} end={trip.end_date} withYear /></span>}
-        {meta.map(part => <span key={part}>{part}</span>)}
+        {currency && isRate(trip.exchange_rate) && <span>{`1 ${CURRENCIES[currency].label} = NT$${trip.exchange_rate}`}</span>}
       </p>
 
       <Link href={`/trips/${trip.id}/balance`} data-settlement className="@container mt-2.5 block rounded-xl bg-accent/10 text-ink no-underline!">
@@ -51,7 +48,11 @@ export function Ledger({ data }: { data: AppLedger }) {
         </span>
       </Link>
       {rateMissing && <RateWarning />}
-      <p className="text-right"><Link href={`/trips/${trip.id}/activity`} className="inline-flex min-h-11 items-center font-semibold text-accent-deep">操作紀錄</Link></p>
+      <nav aria-label="這本帳本" className="flex flex-wrap justify-between gap-x-4 border-b border-edge py-1">
+        {[['members', `${members.length} 人${guests > 0 ? `含 ${guests} 位臨時成員` : ''}`], ['activity', '操作紀錄'], ['settings', '設定']].map(([page, name]) => (
+          <Link key={page} href={`/trips/${trip.id}/${page}`} className="inline-flex min-h-11 min-w-11 items-center font-semibold text-accent-deep">{name}</Link>
+        ))}
+      </nav>
 
       <ExpenseList
         tripId={trip.id}

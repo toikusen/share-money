@@ -32,7 +32,7 @@ if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'tr
 
 /** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
 function bridge() {
-  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle']
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'share']
   const then = {}
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
   window.fromSwift = (event, value) => then[event]?.(value)
@@ -46,7 +46,7 @@ function bridge() {
 /** One iPhone. Its Keychain and storage outlive the app, as they do there. */
 async function iphone(browser, { scheme = 'light' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
-  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, calls: [], onSite: null, errors: [] }
+  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, shared: [], mayShare: true, calls: [], onSite: null, errors: [] }
   // Its own: the server gives a phone to the login that came last.
   const token = randomBytes(32).toString('hex')
   const swift = {
@@ -59,6 +59,7 @@ async function iphone(browser, { scheme = 'light' } = {}) {
     askForNotices: () => ({ state: (phone.permission = 'granted') }),
     registerForNotices: () => { phone.registered = true; return { token } },
     unregisterForNotices: () => { phone.registered = false },
+    share: ({ url }) => { if (!phone.mayShare) throw new Error('cannot open'); phone.shared.push(url) },
     // A tap that started the app is kept until the page listens, and handed over right then.
     listening: ({ eventName }) => { if (eventName !== 'notice') return; const kept = phone.tapped; phone.tapped = null; return kept },
   }
@@ -144,6 +145,31 @@ async function paste(phone, text) {
   await phone.page.getByLabel('貼上邀請連結').fill(text)
   await phone.page.getByRole('button', { name: '打開', exact: true }).click()
 }
+
+/** A ledger of its own for one test: `owner` made it, `other` joined, and 媽媽 is offline in it with one shared expense. */
+async function managed(name, { owner = PEOPLE.hua, other = PEOPLE.mei } = {}) {
+  const as = who => `SELECT set_config('request.jwt.claims', '{"sub":"${who.id}"}', false);`
+  await sql(`${as(owner)} SELECT create_trip_once(gen_random_uuid(), :'name', NULL, NULL, NULL, NULL, 'dining'); SELECT add_offline_member((SELECT id FROM trips WHERE name = :'name'), '媽媽');
+    ${as(other)} SELECT join_trip((SELECT invite_token FROM trips WHERE name = :'name'));`, { name })
+  const [id, mom] = (await sql(`SELECT t.id || ' ' || p.id FROM trips t JOIN profiles p ON p.offline_trip_id = t.id WHERE t.name = :'name';`, { name })).split(' ')
+  await sql(`${as(owner)} SELECT create_expense_once(gen_random_uuid(), '${id}', '火鍋', 900, 'TWD', '${owner.id}', now(), '${JSON.stringify([owner.id, other.id, mom].map(user_id => ({ user_id, amount: 300 })))}', NULL);`)
+  return { id, mom }
+}
+const one = statement => sql(statement).then(Number)
+/** Opens one of the pages of a ledger, from the ledger */
+async function openPart(phone, ledger, part, title) {
+  await openLedger(phone, ledger)
+  await phone.page.getByRole('link', { name: part, exact: true }).click()
+  await until(title, () => phone.bar.title === title && phone.bar.swipe)
+  await phone.page.getByRole('main').getByRole('button').first().waitFor()
+}
+/** The server does it, and its answer is lost. Counts how often it was asked. */
+function lose(phone, name) {
+  const asked = { times: 0 }
+  phone.onSite = async ({ request, send, route }) => { if (!isWrite(request, name)) return false; asked.times++; await send(); await route.abort(); return true }
+  return asked
+}
+const quiet = ms => new Promise(done => setTimeout(done, ms))
 
 // ---------- Tests ----------
 
@@ -726,6 +752,219 @@ const TESTS = {
     await page.getByRole('button', { name: '確認永久刪除' }).click()
     await page.getByText('帳號已經刪除').waitFor()
     check(!await exists(me), 'still there')
+  },
+  async 'the ledger itself: name, dates, currency, a manager; each page in both colours'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `設定${scheme}`, { id } = await managed(name)
+      await signIn(phone)
+      await openPart(phone, name, '設定', '帳本設定')
+      await page.getByLabel('帳本名稱').waitFor()
+      await phone.shot('trip-settings')
+      const asked = lose(phone, 'updateTripInfo')
+      await page.getByLabel('帳本名稱').fill(`${name}改`)
+      await page.getByRole('button', { name: '單日' }).click()
+      await page.getByLabel('日期', { exact: true }).fill('2026-12-31')
+      const save = page.getByRole('button', { name: '儲存名稱和日期' })
+      await save.click()
+      await page.getByText(UNSURE).waitFor()
+      check(asked.times === 1 && phone.bar.title === '帳本設定', `sent ${asked.times} times, at ${phone.bar.title}`)
+      phone.onSite = null
+      await save.click()
+      await until('back at the ledger with its new name', () => phone.bar.title === `${name}改`)
+      check(await sql(`SELECT start_date || ' ' || end_date FROM trips WHERE id = '${id}';`) === '2026-12-31 2026-12-31', 'the dates')
+
+      await page.getByRole('link', { name: '設定', exact: true }).click()
+      await page.getByRole('button', { name: '＋ 開啟外幣記帳' }).click()
+      await page.getByLabel('匯率').fill('0.25')
+      await page.getByRole('button', { name: '開啟', exact: true }).click()
+      await page.getByRole('button', { name: '更新匯率' }).waitFor()
+      await until('the currency', async () => await sql(`SELECT foreign_currency || ' ' || exchange_rate::float FROM trips WHERE id = '${id}';`) === 'JPY 0.25')
+      // Somebody else was faster: says so, in words of this page, and keeps theirs
+      await sql(`UPDATE trips SET exchange_rate = 0.3 WHERE id = '${id}';`)
+      await page.locator('input[type=number]').fill('0.26')
+      await page.getByRole('button', { name: '更新匯率' }).click()
+      const told = await page.getByRole('alert').innerText()
+      check(/0\.3/.test(told) && /回到上一頁/.test(told) && !/關閉/.test(told), told)
+
+      await page.getByRole('button', { name: '設定管理者' }).click()
+      await until('the sheet', () => phone.bar.left === '關閉' && !phone.bar.swipe)
+      await page.getByRole('switch').click()
+      await until('the manager', async () => await one(`SELECT count(*) FROM trip_members WHERE trip_id = '${id}' AND is_manager;`) === 1)
+      await page.locator('dialog').getByText('管理者', { exact: true }).waitFor()
+      await phone.shot('managers')
+      await phone.swift('left', {})
+      await page.locator('dialog').waitFor({ state: 'detached' })
+      await until('the page again', () => phone.bar.title === '帳本設定')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  async 'a ledger is deleted without an answer: asked first, sent once, and never said to be done'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '要刪的帳本', { id } = await managed(name)
+    const left = () => one(`SELECT count(*) FROM trips WHERE id = '${id}';`)
+    let question = '', yes = false
+    page.on('dialog', dialog => { question = dialog.message(); return yes ? dialog.accept() : dialog.dismiss() })
+    await signIn(phone)
+    await openPart(phone, name, '設定', '帳本設定')
+    const button = page.getByRole('button', { name: '刪除帳本' }), asked = lose(phone, 'deleteTrip')
+    await button.click()
+    check(/所有費用與分帳資料都會一併刪除/.test(question) && asked.times === 0 && await left() === 1, `after 取消: ${question}`)
+    yes = true
+    await button.click()
+    await page.getByText(UNSURE).waitFor()
+    await quiet(1_500)
+    check(asked.times === 1 && await left() === 0, `sent ${asked.times} times`)
+    check(phone.bar.title === '帳本設定', 'it looks as if it was done')
+    await phone.shot('trip-delete-unsure')
+    phone.onSite = null
+    await page.getByRole('button', { name: '重新載入' }).click()
+    await page.getByText('找不到這本帳本').waitFor()
+    await page.getByRole('button', { name: '回到帳本清單' }).click()
+    await page.getByText('京都五天').waitFor()
+    check(await page.getByText(name).count() === 0, 'still on the list')
+  },
+  async 'the members: the invite goes to the share sheet, somebody offline is added and removed'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `成員${scheme}`, { id } = await managed(name)
+      await signIn(phone)
+      await openPart(phone, name, '3 人含 1 位臨時成員', '成員')
+      check(!/帳戶|銀行/.test(await page.locator('main').innerText()), 'a word about bank accounts')
+      await phone.shot('members')
+      await page.getByRole('button', { name: '傳送邀請連結' }).click()
+      const invite = `${server.site}/join/${await sql(`SELECT invite_token FROM trips WHERE id = '${id}';`)}`
+      await until('the share sheet', () => phone.shared.join() === invite)
+      phone.mayShare = false
+      await page.getByRole('button', { name: '傳送邀請連結' }).click()
+      await page.getByLabel('請手動複製這條連結').waitFor()
+      await page.getByRole('button', { name: '新增臨時成員' }).click()
+      await until('the form', () => phone.bar.title === '新增臨時成員' && phone.bar.left === '取消')
+      await page.getByLabel('名字').fill('阿公')
+      await phone.shot('member-add')
+      await page.getByRole('button', { name: '新增', exact: true }).click()
+      await page.getByRole('button', { name: '阿公（臨時成員）' }).click()
+      await until('their card', () => phone.bar.title === '阿公')
+      await phone.shot('member')
+      await page.getByLabel('名字').fill('外公')
+      await page.getByRole('button', { name: '儲存名字' }).click()
+      await page.getByRole('button', { name: '外公（臨時成員）' }).click()
+      await page.getByRole('button', { name: '刪除這位成員' }).click()
+      await page.getByRole('button', { name: '確定刪除' }).click()
+      await page.getByRole('button', { name: '外公（臨時成員）' }).waitFor({ state: 'detached' })
+      check(await one(`SELECT count(*) FROM profiles WHERE offline_trip_id = '${id}';`) === 1, 'somebody else is gone')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  async 'a link of one member without an answer: not sent again before looking, and never shown as one'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `專屬連結${scheme}`, { id, mom } = await managed(name)
+      const token = () => sql(`SELECT token FROM member_claims WHERE offline_id = '${mom}';`)
+      await signIn(phone)
+      await openPart(phone, name, '3 人含 1 位臨時成員', '成員')
+      await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
+      await page.getByRole('button', { name: '產生專屬綁定連結' }).click()
+      await until('the share sheet', async () => phone.shared.join() === `${server.site}/claim/${await token()}`)
+      await page.getByRole('button', { name: '再傳一次同一條連結' }).click()
+      await until('the same link again', () => phone.shared.length === 2 && phone.shared[0] === phone.shared[1])
+      await phone.shot('claim-link')
+      const first = await token(), asked = lose(phone, 'createMemberClaim'), again = page.getByRole('button', { name: /產生專屬綁定連結/ })
+      await again.click()
+      await page.getByText(UNSURE).waitFor()
+      await quiet(1_500)
+      const second = await token()
+      check(asked.times === 1 && second !== first, `sent ${asked.times} times`)
+      check(await again.isDisabled(), 'can be sent again without looking')
+      check(await page.getByLabel('專屬綁定連結').count() === 0, 'a link that ended is still shown')
+      await page.getByRole('alert').scrollIntoViewIfNeeded()
+      await phone.shot('claim-link-unsure')
+      // Closing the card is no way around it
+      await phone.swift('left', {})
+      await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
+      await page.getByText(UNSURE).waitFor()
+      check(await again.isDisabled(), 'can be sent again after closing the card')
+      phone.onSite = null
+      await page.getByRole('button', { name: '重新載入' }).click()
+      await page.getByText('之前給過的連結可能失效了').waitFor()
+      check(await token() === second && phone.shared.length === 2, 'looking made another one')
+      await again.click()
+      await until('the new link', async () => phone.shared.length === 3 && phone.shared[2] === `${server.site}/claim/${await token()}`)
+
+      // Lost again, and meanwhile 媽媽 was merged: there is nobody left to make a link for
+      lose(phone, 'createMemberClaim')
+      await again.click()
+      await page.getByText(UNSURE).waitFor()
+      phone.onSite = null
+      await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false);
+        SELECT merge_offline_member('${id}', '${mom}', '${PEOPLE.mei.id}', p ->> 'version', p -> 'choices') FROM (SELECT to_jsonb(preview_member_merge('${id}', '${mom}', '${PEOPLE.mei.id}', '{}')) AS p) AS seen;`)
+      await page.getByRole('button', { name: '重新載入' }).click()
+      await page.getByText('這位臨時成員已經不在了').waitFor()
+      check(await again.isDisabled(), 'a link for nobody')
+    }
+  },
+  async 'merged and undone without an answer: sent once each, and not said to be done'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `合併${scheme}`, { id } = await managed(name)
+      const bound = () => one(`SELECT count(*) FROM member_bindings WHERE trip_id = '${id}';`), merges = () => one(`SELECT count(*) FROM member_merges WHERE trip_id = '${id}';`)
+      await signIn(phone)
+      await openPart(phone, name, '3 人含 1 位臨時成員', '成員')
+      await page.getByRole('button', { name: '合併重複成員' }).click()
+      await phone.shot('merge-who')
+      await page.locator('dialog').getByRole('button', { name: '媽媽' }).click()
+      await page.locator('dialog').getByText('張小美').click()
+      await phone.shot('merge-pick')
+      await page.getByRole('button', { name: '下一步，看金額怎麼變' }).click()
+      const confirm = page.getByRole('button', { name: '把「媽媽」合併到 張小美' })
+      await confirm.waitFor()
+      check(!/帳戶|銀行/.test(await page.locator('dialog').innerText()) && await bound() === 0, 'the preview')
+      await phone.shot('merge-preview')
+      let asked = lose(phone, 'mergeOfflineMember')
+      await confirm.click()
+      await page.getByText('不確定有沒有完成').waitFor()
+      await quiet(1_500)
+      check(asked.times === 1 && await merges() === 1, `merged ${await merges()} times, asked ${asked.times}`)
+      check(await page.getByText('合併好了').count() === 0, 'said to be done')
+      phone.onSite = null
+      await confirm.click()
+      await page.getByRole('heading', { name: '合併好了' }).waitFor()
+      check(await merges() === 1, 'merged twice')
+      await phone.shot('merge-done')
+      await page.getByRole('button', { name: '知道了' }).click()
+
+      await page.getByRole('button', { name: '張小美（綁定自「媽媽」）' }).click()
+      await page.getByRole('button', { name: '復原合併' }).click()
+      const apart = page.getByRole('button', { name: '把「媽媽」分開' })
+      await apart.waitFor()
+      check(await bound() === 1, 'undone before it was confirmed')
+      await phone.shot('unbind')
+      asked = lose(phone, 'unbindMember')
+      await apart.click()
+      await page.getByText('不確定有沒有完成').waitFor()
+      await quiet(1_500)
+      check(asked.times === 1 && await bound() === 0, `asked ${asked.times} times`)
+      check(await page.getByText('復原好了').count() === 0, 'said to be done')
+      phone.onSite = null
+      await apart.click()
+      await page.getByText('這位已經復原過了').waitFor()
+      await phone.swift('left', {})
+      await page.getByRole('button', { name: '媽媽（臨時成員）' }).waitFor()
+      check(await merges() === 1 && phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  async 'a member without the right: no name, no deleting, no merging, no link of one member'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '別人的帳本'
+    await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+    await signIn(phone)
+    await openPart(phone, name, '設定', '帳本設定')
+    await page.getByRole('button', { name: '＋ 開啟外幣記帳' }).waitFor()
+    for (const label of ['刪除帳本', '設定管理者', '儲存名稱和日期']) check(await page.getByRole('button', { name: label }).count() === 0, label)
+    await phone.shot('trip-settings-member')
+    await phone.swift('left', {})
+    await page.getByRole('link', { name: '3 人含 1 位臨時成員' }).click()
+    await page.getByRole('button', { name: '合併重複成員' }).click()
+    await page.getByText('請帳本建立者（張小美）或管理者處理').waitFor()
+    await page.getByRole('button', { name: '知道了' }).click()
+    check(await page.getByRole('button', { name: '設定管理者' }).count() === 0, '設定管理者')
+    await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
+    await page.getByLabel('名字').waitFor()
+    check(await page.getByRole('button', { name: /專屬綁定連結|自己的帳號加入了/ }).count() === 0, 'a link of one member')
   },
   async 'without a connection from the start: words and a way on, no white page'(browser) {
     const phone = await iphone(browser)

@@ -2,9 +2,11 @@ import { fetchForeignRates } from '@/lib/actions/trips'
 import { loadTripPhotos, photoSrc } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
 import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
+import { getRequestSiteUrl } from '@/lib/site-url'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import type { ActivityRow } from '@/components/trips/ActivityTimeline'
+import type { Binding } from '@/components/trips/BoundMember'
 import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { peekOutcome, type JoinCandidate } from '@/lib/utils/join'
@@ -12,7 +14,7 @@ import type { Versions } from '@/lib/utils/setting'
 import { goneIds } from '@/lib/utils/member-merge'
 import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
 import { buildSettlementView, type LedgerRecord, type SettlementView } from '@/lib/utils/settlement-view'
-import type { ForeignCurrency, Trip } from '@/types/database'
+import type { ApprovalStatus, ExpenseKind, ForeignCurrency, Trip } from '@/types/database'
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
@@ -42,6 +44,31 @@ export type AppSettings = { me: string } & ({ deleted: true } | {
   /** There is a Google photo and it is not the one in use */
   offerGoogle: boolean
 })
+/** The screen 成員. What somebody may do is decided by the database; this only says what to offer. */
+export type AppMembers = {
+  me: string
+  trip: { id: string; name: string; created_by: string }
+  inviteUrl: string
+  /** The creator or a manager */
+  canManage: boolean
+  /** `setting_versions`: of the name of an offline member. `manager_versions`: for the creator, who picks the managers. */
+  members: (Member & { is_manager: boolean; setting_versions?: Versions; manager_versions?: Versions })[]
+  /** Who still has a repayment to confirm, and who took over an offline member: for those who can manage */
+  pendingReceivers: string[]
+  bindings: Binding[]
+  photos: Record<string, string>
+}
+/** The screen 帳本設定 */
+export type AppTripSettings = {
+  me: string
+  trip: AppTrip
+  versions: Versions
+  isCreator: boolean
+  /** While the currency itself can still be chosen; null = only the rate */
+  rates: Record<ForeignCurrency, number | null> | null
+  /** Everyone who can be a manager; only for the creator */
+  accounts: { id: string; name: string; photo?: string; manager: boolean; versions?: Versions }[]
+}
 export type AppLedger = {
   me: string
   trip: AppTrip
@@ -112,14 +139,89 @@ export async function loadAppActivity(tripId: string): Promise<AppActivity | nul
 /** The rates come from another website; the form does not wait for it for long. */
 const RATES_LIMIT_MS = 3_000
 
-export async function loadAppNewTrip(): Promise<AppNewTrip> {
-  const user = await getAuthUser()
-  if (!user) throw new Error('Nobody is signed in')
+async function ratesInTime(): Promise<AppNewTrip['rates']> {
   const none = Object.fromEntries(FOREIGN_CURRENCIES.map(c => [c, null])) as AppNewTrip['rates']
   let timer: ReturnType<typeof setTimeout> | undefined
   const rates = await Promise.race([fetchForeignRates(), new Promise<AppNewTrip['rates']>(late => { timer = setTimeout(() => late(none), RATES_LIMIT_MS) })])
   clearTimeout(timer)
-  return { me: user.id, rates }
+  return rates
+}
+
+export async function loadAppNewTrip(): Promise<AppNewTrip> {
+  const user = await getAuthUser()
+  if (!user) throw new Error('Nobody is signed in')
+  return { me: user.id, rates: await ratesInTime() }
+}
+
+type ManagedMember = { user_id: string; is_manager: boolean; setting_versions: Versions | null; profiles: (Member & { setting_versions: Versions | null }) | null }
+type ManagedExpense = { id: string; kind: ExpenseKind; expense_splits: { user_id: string; approval_status: ApprovalStatus }[] }
+
+/** What both screens about a ledger itself start from; null for everybody who is not in it. */
+async function readManaged<T extends { created_by: string }>(supabase: Awaited<ReturnType<typeof createClient>>, tripId: string, me: string, trip: string) {
+  const [ledger, photos] = await Promise.all([
+    readLedger<T, ManagedMember, ManagedExpense>(supabase, tripId, {
+      trip,
+      members: `user_id, is_manager, setting_versions, profiles(${PERSON}, offline_trip_id, deleted_at, setting_versions)`,
+      expenses: 'id, kind, expense_splits(user_id, approval_status)',
+    }),
+    loadTripPhotos(supabase, tripId),
+  ])
+  // Row security hides the ledger from everybody else already.
+  if (!ledger?.members.some(m => m.user_id === me)) return null
+  const isCreator = ledger.trip.created_by === me
+  const members: AppMembers['members'] = ledger.members.flatMap(({ is_manager, setting_versions: managerVersions, profiles }) => {
+    if (!profiles) return []
+    const { setting_versions: nameVersions, ...person } = profiles
+    return [{
+      ...person,
+      is_manager: is_manager === true && !person.deleted_at,
+      // Nobody else can save them
+      ...(person.offline_trip_id && nameVersions && { setting_versions: nameVersions }),
+      ...(isCreator && managerVersions && { manager_versions: managerVersions }),
+    }]
+  })
+  return { trip: ledger.trip, expenses: ledger.expenses, members, photos, isCreator }
+}
+
+/** null: there is none, or the caller is not in it. The invite link is only in here, never with the amounts. */
+export async function loadAppMembers(tripId: string): Promise<AppMembers | null> {
+  if (!UUID.test(tripId)) return null
+  const [supabase, user, siteUrl] = await Promise.all([createClient(), getAuthUser(), getRequestSiteUrl()])
+  if (!user) throw new Error('Nobody is signed in')
+  const ledger = await readManaged<Pick<Trip, 'id' | 'name' | 'created_by' | 'invite_token'>>(supabase, tripId, user.id, 'id, name, created_by, invite_token')
+  if (!ledger) return null
+  const { trip: { invite_token: token, id, name, created_by }, expenses, members, photos, isCreator } = ledger
+  if (!token) throw new Error('Got no invite link')
+  const canManage = isCreator || members.some(m => m.id === user.id && m.is_manager)
+  let bindings: Binding[] = []
+  if (canManage) {
+    const { data, error } = await supabase.rpc('trip_member_bindings', { p_trip_id: tripId })
+    // Without them somebody who took over an offline member would look like one who did not.
+    if (error) throw error
+    bindings = (data as Binding[]).map(({ user_id, offline_name, merged, can_undo }) => ({ user_id, offline_name, merged, can_undo }))
+  }
+  return {
+    me: user.id, trip: { id, name, created_by }, inviteUrl: `${siteUrl}/join/${token}`, canManage, members, bindings, photos,
+    pendingReceivers: !canManage ? [] : [...new Set(expenses.filter(e => e.kind === 'settlement')
+      .flatMap(e => e.expense_splits.filter(s => s.approval_status === 'pending').map(s => s.user_id)))],
+  }
+}
+
+/** null: there is none, or the caller is not in it. Without versions nothing could be saved, so that is an error and no form. */
+export async function loadAppTripSettings(tripId: string): Promise<AppTripSettings | null> {
+  if (!UUID.test(tripId)) return null
+  const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
+  if (!user) throw new Error('Nobody is signed in')
+  const ledger = await readManaged<AppTrip & { setting_versions: Versions | null }>(supabase, tripId, user.id, `${TRIP}, setting_versions`)
+  if (!ledger) return null
+  const { trip: { setting_versions: versions, ...trip }, expenses, members, photos, isCreator } = ledger
+  if (typeof versions !== 'object' || !versions) throw new Error('Got no versions of the ledger')
+  return {
+    me: user.id, trip, versions, isCreator,
+    rates: trip.foreign_currency === null || expenses.length === 0 ? await ratesInTime() : null,
+    accounts: !isCreator ? [] : members.filter(m => m.id !== trip.created_by && !m.offline_trip_id && !m.deleted_at)
+      .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager, versions: m.manager_versions })),
+  }
 }
 
 /** null: the link is not one. */

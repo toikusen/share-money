@@ -8,7 +8,12 @@ const windowOnTop = () => [...document.querySelectorAll(OPEN_WINDOW)].at(-1)
 const closeButton = (dialog: Element) =>
   [...dialog.querySelectorAll<HTMLButtonElement>(dialog.tagName === 'DIALOG' ? 'button' : ':scope > :first-child button')].find(button => /^(取消|關閉)$/.test(button.textContent ?? ''))
 
-const heading = (dialog: Element) => document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent ?? ''
+/** Empty when the sheet shows it itself: those are long and would be cut off. Without an aside like 臨時成員. */
+function heading(dialog: Element): string {
+  const title = document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')
+  if (!title || (dialog.tagName === 'DIALOG' && dialog.hasAttribute('data-own-title'))) return ''
+  return [...title.childNodes].filter(node => !(node instanceof Element && node.hasAttribute('data-aside'))).map(node => node.textContent).join('')
+}
 
 /** The window on top, as text, so that React only hears about real changes. */
 function topWindow(): string {
