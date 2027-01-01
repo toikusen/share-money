@@ -1,6 +1,6 @@
 # The iPhone app
 
-A Capacitor app with its own bundle that reuses the components of the website. How it works and what happens when something fails: [docs/design/SHARE-IOS-2C-app.md](../docs/design/SHARE-IOS-2C-app.md). What is kept for looking at without a connection, and when it goes: [docs/design/SHARE-IOS-3D-3-offline.md](../docs/design/SHARE-IOS-3D-3-offline.md).
+A Capacitor app with its own bundle that reuses the components of the website. How it works and what happens when something fails: [docs/design/SHARE-IOS-2C-app.md](../docs/design/SHARE-IOS-2C-app.md). What is kept for looking at without a connection, and when it goes: [docs/design/SHARE-IOS-3D-3-offline.md](../docs/design/SHARE-IOS-3D-3-offline.md). Going back to where a page was left, pulling down and the vibration: [docs/design/SHARE-IOS-3D-4-feel.md](../docs/design/SHARE-IOS-3D-4-feel.md).
 
 ```
 npm ci                      # in the folder above, then here too

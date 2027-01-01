@@ -190,6 +190,15 @@ const KEPT = /現在連不上。這是 \d+\/\d+ \d\d:\d\d 的資料，只能看�
 /** As UIRefreshControl does it: it turns until it is told */
 const pull = phone => { check(phone.bar.pull, 'cannot be pulled'); phone.turning = true; return phone.swift('pulled', {}) }
 const stops = phone => until('it stops turning', () => !phone.turning, 22_000)
+/** Waits a moment first: one too many may come late. */
+async function felt(phone, times) { await quiet(500); const n = phone.calls.filter(name => name === 'vibrate').length; check(n === times, `vibrated ${n} times, not ${times}`) }
+/** On the page 結算. Without an amount it is all that is owed. */
+async function repay(phone, amount) {
+  await phone.page.getByRole('button', { name: '記錄我已付款' }).first().click()
+  const form = phone.page.getByRole('dialog')
+  if (amount) await form.getByLabel('金額', { exact: true }).fill(amount)
+  await form.getByRole('button', { name: '記錄我已付款' }).click()
+}
 const scrolled = phone => phone.page.evaluate(() => Math.round(window.scrollY))
 /** Scrolls down and answers with where that is */
 async function scroll(phone, y = 200) { await phone.page.evaluate(to => window.scrollTo(0, to), y); const at = await scrolled(phone); check(at > 40, `only ${at} to scroll`); return at }
@@ -1923,7 +1932,7 @@ const TESTS = {
     check(await scrolled(phone) === list, `the list is at ${await scrolled(phone)}, not ${list}`)
   },
   async 'pulled down: read once, what was typed stays, and it stops turning without an answer too'(browser) {
-    const phone = await iphone(browser), { page } = phone, name = '下拉'
+    const phone = await iphone(browser), { page } = phone, name = '往下拉'
     const { id } = await managed(name)
     await until('the bar', () => phone.bar.title !== undefined)
     check(!phone.bar.pull, 'can be pulled while signing in')
@@ -1975,6 +1984,98 @@ const TESTS = {
     phone.onSite = null
     await pull(phone); await stops(phone)
     await page.getByRole('button', { name: '記一筆' }).waitFor()
+  },
+  async 'vibrates once for an expense and once for a repayment, and for nothing else'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '會震動'
+    // I owe 300.
+    await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+    await signIn(phone)
+    await openLedger(phone, name)
+    await fill(phone, '記一次'); await send(phone)
+    await listed(phone, '記一次')
+    await felt(phone, 1)
+    await page.getByRole('button', { name: /記一次/ }).first().click()
+    await page.getByRole('button', { name: '編輯費用' }).click()
+    await page.getByLabel('費用名稱').fill('改一次')
+    await page.getByRole('button', { name: '儲存變更' }).click()
+    await listed(phone, '改一次')
+    await page.getByRole('button', { name: /改一次/ }).first().click()
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: '刪除費用' }).click()
+    await until('it is deleted', async () => await rows('改一次') === 0)
+    await page.getByRole('button', { name: /改一次/ }).waitFor({ state: 'detached' })
+    await felt(phone, 1)
+    await page.locator('[data-settlement]').click()
+    await repay(phone, '50')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await felt(phone, 2)
+    await phone.swift('left', {})
+    await listed(phone, '火鍋')
+    // The iPhone cannot, and nobody is told: it is recorded all the same.
+    phone.mayVibrate = false
+    await fill(phone, '不震也記到'); await send(phone)
+    await listed(phone, '不震也記到')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await felt(phone, 3)
+    check(await rows('不震也記到') === 1 && phone.errors.length === 0, phone.errors.join() || 'rows')
+  },
+  async 'vibrates only once it is certain: not without an answer, not when the app asks by itself, once when sent again'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '沒回答的震動'
+    await managed(name)
+    await signIn(phone)
+    await openLedger(phone, name)
+    // Sent again by hand
+    lose(phone, 'createExpense')
+    await fill(phone, '重送一次'); await send(phone)
+    await page.getByText(UNSURE).waitFor()
+    await felt(phone, 0)
+    phone.onSite = null
+    await send(phone)
+    await listed(phone, '重送一次')
+    await felt(phone, 1)
+    check(await rows('重送一次') === 1, 'rows')
+    // Asked about with the button
+    lose(phone, 'createExpense')
+    await fill(phone, '按了才知道'); await send(phone)
+    await page.getByText(UNSURE).waitFor()
+    phone.onSite = null
+    await page.getByRole('button', { name: '重新載入' }).click()
+    await listed(phone, '按了才知道')
+    await felt(phone, 2)
+    // Asked about by the app
+    lose(phone, 'createExpense')
+    await fill(phone, '自己查到'); await send(phone)
+    await page.getByText(UNSURE).waitFor()
+    await phone.kill()
+    phone.onSite = null
+    await phone.open()
+    await openLedger(phone, name)
+    await until('it is known', () => phone.page.evaluate(() => !Object.keys(localStorage).some(key => key.startsWith('sent:'))))
+    await felt(phone, 2)
+  },
+  async 'a repayment that left nothing to pay, without an answer: asked about when the ledger is opened, and there without a connection again'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '付清沒回答'
+    const { id } = await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+    await keptLedger(phone, name)
+    await page.locator('[data-settlement]').click()
+    lose(phone, 'createSettlement')
+    await repay(phone)
+    await page.getByText(UNSURE).waitFor()
+    await phone.kill()
+    const asked = { times: 0, sent: 0 }
+    phone.onSite = async ({ request }) => { if (isWrite(request, 'wasRecorded')) asked.times++; if (isWrite(request, 'createSettlement')) asked.sent++; return false }
+    await phone.open()
+    await openLedger(phone, name)
+    await until('it is known', () => phone.page.evaluate(() => !Object.keys(localStorage).some(key => key.startsWith('sent:'))))
+    // Read again, as it is whenever the app comes back or another page of it is opened
+    await phone.page.locator('[data-settlement]').click()
+    await until('the settlement', () => phone.bar.title === '結算')
+    await until('it is kept', () => phone.files.has(id))
+    check(asked.times === 1 && asked.sent === 0, JSON.stringify(asked))
+    check(await one(`SELECT count(*) FROM expenses WHERE trip_id = '${id}' AND kind = 'settlement';`) === 1, 'more than one repayment')
+    await openOffline(phone)
+    await openLedger(phone, name)
+    await phone.page.getByText(KEPT).waitFor()
   },
 }
 
