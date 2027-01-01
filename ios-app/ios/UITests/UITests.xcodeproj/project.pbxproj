@@ -1,0 +1,50 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+		AA0000000000000000000001 /* UITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000002 /* UITests.swift */; };
+		AA0000000000000000000002 /* UITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests.swift; sourceTree = "<group>"; };
+		AA0000000000000000000003 /* UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000004 = {isa = PBXGroup; children = (AA0000000000000000000002 /* UITests.swift */, AA0000000000000000000003 /* UITests.xctest */, ); sourceTree = "<group>"; };
+		AA0000000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AA0000000000000000000001 /* UITests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		AA0000000000000000000006 /* UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000008;
+			buildPhases = (AA0000000000000000000005 /* Sources */, );
+			buildRules = ();
+			dependencies = ();
+			name = UITests;
+			productName = UITests;
+			productReference = AA0000000000000000000003 /* UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		AA0000000000000000000007 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = AA000000000000000000000A;
+			compatibilityVersion = "Xcode 15.0";
+			mainGroup = AA0000000000000000000004;
+			targets = (AA0000000000000000000006 /* UITests */, );
+		};
+		AA0000000000000000000008 = {isa = XCConfigurationList; buildConfigurations = (AA0000000000000000000009 /* Debug */, ); defaultConfigurationName = Debug; };
+		AA0000000000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tuyucheng.sharemoney.uitests;
+				PRODUCT_NAME = UITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		AA000000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (AA000000000000000000000B /* Debug */, ); defaultConfigurationName = Debug; };
+		AA000000000000000000000B /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { }; name = Debug; };
+	};
+	rootObject = AA0000000000000000000007 /* Project object */;
+}

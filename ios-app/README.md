@@ -14,6 +14,21 @@ npm run test:release        # nothing of the trial in the release; also takes th
 npx vitest run ios-app      # in the folder above
 ```
 
+## On a simulator
+
+`ios/UITests` is an Xcode project of its own, so that nothing of it gets into the app. It presses its way through the trial app: the native bar, swiping back, the keyboard, the share sheet, and what happens without an answer.
+
+```
+TRIAL_HOST=localhost npm run build:trial
+D=$(mktemp -d); S="generic/platform=iOS Simulator"
+xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug -derivedDataPath $D -destination "$S" CODE_SIGN_IDENTITY=-
+xcodebuild build-for-testing -project ios/UITests/UITests.xcodeproj -scheme UITests -derivedDataPath $D -destination "$S"
+xcrun simctl boot <udid>; xcrun simctl install <udid> $D/Build/Products/Debug-iphonesimulator/App.app
+node ios/UITests/run.mjs <udid> $D [existing folder for pictures]     # LOOK=dark ONLY=testRecord
+```
+
+`run.mjs` starts a fresh trial server, so do not run it next to `npm run trial` or the browser tests. `simctl` opens no window.
+
 ## Without the Capacitor CLI
 
 Version 9 of the CLI wants a newer Node than the website uses. The native project is its official Swift Package template, edited by hand. What `cap sync` would do is done here:

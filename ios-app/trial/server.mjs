@@ -223,8 +223,8 @@ async function answers(address, from, why) {
   throw new Error(`${address} does not answer\n${why()}`)
 }
 
-/** `host`: the name the website is given for itself and for Auth. */
-export async function start({ host, fresh = false, seconds = 3600 }) {
+/** `host`: the name the website is given for itself and for Auth. `port`: another one than the app asks, for something in between. */
+export async function start({ host, port = SITE_PORT, fresh = false, seconds = 3600 }) {
   if (fresh) for (const name of ['db', 'secrets.json']) rmSync(path.join(HOME, name), { recursive: true, force: true })
   mkdirSync(HOME, { recursive: true })
   const kept = path.join(HOME, 'secrets.json')
@@ -238,10 +238,10 @@ export async function start({ host, fresh = false, seconds = 3600 }) {
   await once(auth, 'listening')
   ends.push(() => { auth.close(); auth.closeAllConnections() })
   const site = `http://${host}:${SITE_PORT}`
-  const next = child(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-p', String(SITE_PORT)], { cwd: ROOT, env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://${host}:${AUTH_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'trial', NEXT_PUBLIC_SITE_URL: site, SUPABASE_SERVICE_ROLE_KEY: serviceKey(secret), NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' } })
+  const next = child(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-p', String(port)], { cwd: ROOT, env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://${host}:${AUTH_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'trial', NEXT_PUBLIC_SITE_URL: site, SUPABASE_SERVICE_ROLE_KEY: serviceKey(secret), NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' } })
   let said = ''
   for (const stream of [next.stdout, next.stderr]) stream.on('data', part => { said = (said + part).slice(-4000) })
-  await answers(`http://127.0.0.1:${SITE_PORT}/version`, next, () => said)
+  await answers(`http://127.0.0.1:${port}/version`, next, () => said)
   return { site, secret, password, settings, said: () => said }
 }
 
