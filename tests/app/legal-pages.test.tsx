@@ -26,3 +26,23 @@ describe('what the privacy page and the terms say about signing in with Apple', 
     expect(terms).toContain('iPhone App 也可以用 Apple 帳號登入')
   })
 })
+
+describe('what the privacy page says about the phone', () => {
+  it('has the numbers of the app: how many ledgers are kept, and for how long', () => {
+    const keeping = readFileSync('ios-app/src/keeping.ts', 'utf8')
+    const most = /MOST_LEDGERS = (\d+)/.exec(keeping)?.[1], days = /KEPT_FOR_MS = (\d+) \* 24 \* 60 \* 60_000/.exec(keeping)?.[1]
+    expect(most && days).toBeTruthy()
+    expect(privacy).toContain(`最近打開的 ${most} 本帳本`)
+    expect(privacy).toContain(`最多看 ${days} 天`)
+    expect(privacy).toContain(`最多還可能看到 ${days} 天`)
+  })
+  it('has the number of the database: how long the quoted text of a report stays', () => {
+    const days = /closed_at < now\(\) - interval '(\d+) days'/.exec(readFileSync('supabase/migrations/0039_user_content.sql', 'utf8'))?.[1]
+    expect(days).toBeTruthy()
+    expect(privacy).toContain(`檢舉處理完滿 ${days} 天後`)
+  })
+  it('names what is kept for notices, and that it goes with the account', () => {
+    expect(privacy).toContain('Apple 給這支手機的推播代碼、App 版本和儲存時間')
+    expect(privacy).toContain('推播訂閱、手機識別碼和你的封鎖名單會被永久刪除')
+  })
+})

@@ -53,13 +53,16 @@ export default function PrivacyPage() {
             <strong className="text-ink">推播訂閱資訊</strong>：若你開啟通知，我們會儲存瀏覽器產生的推播訂閱端點，用於傳送費用相關通知。
           </li>
           <li>
+            <strong className="text-ink">手機識別碼（只在 iPhone App）</strong>：你在 iPhone 允許通知後，我們會儲存 Apple 給這支手機的推播代碼、App 版本和儲存時間，只用來傳送通知。這不是廣告識別碼。通知經過 Apple 傳送，手機上的通知不會寫出名字、金額或你們輸入的內容。登出或刪除帳號時會刪除；登出時手機沒有連上網路的話，會等連上後再刪。
+          </li>
+          <li>
             <strong className="text-ink">收款帳戶（選填）</strong>：你可以在設定中儲存銀行代碼、帳號與戶名，僅用於在結算時向與你同帳本的成員顯示收款方式，方便對方轉帳給你。此資料只有同帳本成員可見，可隨時在設定中刪除；刪除帳號時也會一併永久刪除。我們不會蒐集網路銀行帳號密碼、OTP 或金融卡資訊。
           </li>
           <li>
-            <strong className="text-ink">檢舉</strong>：有人檢舉時，我們會記下是誰檢舉、檢舉了哪一項，以及那一項當時的文字（名稱、標題或備註），不含金額和收款帳戶。檢舉後，那一項會對檢舉的人收起來，所以我們也會記下現在還有沒有收起。
+            <strong className="text-ink">檢舉</strong>：有人檢舉時，我們會記下是誰檢舉、檢舉了哪一項，以及那一項當時的文字（名稱、標題或備註），不含金額和收款帳戶。檢舉成員時，還會記下對方當時用的是哪一種頭像和照片編號，不會另存照片。檢舉後，那一項會對檢舉的人收起來，所以我們也會記下現在還有沒有收起。
           </li>
           <li>
-            <strong className="text-ink">封鎖</strong>：你封鎖別人時，我們會記下你封鎖了誰、什麼時候封鎖，不會告訴對方。解除封鎖或刪除你的帳號時，這筆紀錄就會刪除。
+            <strong className="text-ink">封鎖</strong>：你封鎖別人時，我們會記下你封鎖了誰、什麼時候封鎖，並同時送出一筆檢舉，不會告訴對方。解除封鎖或刪除你的帳號時，這筆紀錄就會刪除。
           </li>
         </ul>
         <p>
@@ -72,6 +75,7 @@ export default function PrivacyPage() {
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
           <li>提供分帳功能：向同一帳本的成員顯示你的名稱、頭像與費用紀錄。</li>
           <li>傳送通知：在有新費用或分帳變動時推播提醒（可隨時在設定中關閉）。</li>
+          <li>iPhone App 的通知可以在 iPhone 的「設定」關閉。</li>
           <li>防止不當內容：名稱、費用名稱和備註存檔前會自動比對不當字詞。有人檢舉時，我們會查看被檢舉的內容，並在{REPORTS_WITHIN}處理；不會告訴對方是誰檢舉的。</li>
           <li>收起你不想看的內容：你封鎖的人和檢舉過的內容會對你收起來。只要還有收起的，你收到的通知就不會顯示名字和內容。可以到「設定」改回來。</li>
           <li>我們不會將你的資料出售或提供給第三方作行銷用途。</li>
@@ -81,6 +85,28 @@ export default function PrivacyPage() {
       <Section title="資料儲存與委託處理">
         <p>
           資料儲存於 Supabase（資料庫與登入驗證）並透過 Cloudflare 提供服務。登入由 Google 或 Apple 驗證（Apple 登入只在 iPhone App），我們不會取得或儲存你的 Google 或 Apple 密碼。
+          iPhone App 另外有信箱和密碼登入，只給已經有這種帳號的人用，由 Supabase 驗證。
+        </p>
+        <p>
+          iPhone App 的 Google 登入使用 Google 提供的元件。Google 說明這個元件會處理姓名、電子郵件、電話號碼、大概位置、裝置識別碼和使用情形等資料。
+          我們只會從中拿到登入所需的電子郵件、姓名和頭像，其他資料由 Google 依{' '}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Google 隱私權政策</a>處理。
+        </p>
+      </Section>
+
+      <Section title="存在 iPhone 上的資料" id="on-the-phone">
+        <p>為了讓你沒有網路時也看得到上次的帳，iPhone App 會在手機上存一份：</p>
+        <ul className="list-disc pl-5 flex flex-col gap-1.5">
+          <li>帳本清單，和最近打開的 10 本帳本（包含成員名稱、費用、備註和結算）。</li>
+          <li>從上次連線讀取算起，最多看 7 天。超過就不再顯示，之後連上網路讀取帳本時會清掉。</li>
+          <li>登出、登入失效或換人登入時，全部清掉。你在 App 記帳或改帳時，會先清掉受影響的帳本，再重新讀取。</li>
+          <li>手機有設密碼的話，鎖住時讀不到這些檔案。它們也不會放進 iPhone 的備份。</li>
+        </ul>
+        <p>
+          手機一直沒有連上網路時，我們沒辦法清掉上面的資料。所以你在別的裝置刪除帳號，或被移出帳本後，那支手機最多還可能看到 7 天。
+        </p>
+        <p>
+          登入資料存在 iPhone 的鑰匙圈，登出時會刪除。還沒處理完的邀請連結，和送出後沒有收到回應的內容，也會暫時留在 App 裡。
         </p>
       </Section>
 
@@ -128,9 +154,9 @@ export default function PrivacyPage() {
         </p>
         <p>刪除帳號時：</p>
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
-          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶與推播訂閱會被永久刪除。</li>
+          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶、推播訂閱、手機識別碼和你的封鎖名單會被永久刪除。</li>
           <li>
-            你在共同帳本中的費用與分帳紀錄屬於帳本成員共有，會以匿名形式（顯示為「已刪除使用者」）保留，讓其他成員仍能正確結算；這些紀錄不再包含任何可識別你的資訊。
+            你在共同帳本中的費用與分帳紀錄屬於帳本成員共有，會以匿名形式（顯示為「已刪除使用者」）保留，讓其他成員仍能正確結算；這些紀錄不再連到你的名字或登入帳號；你或其他成員自己寫在費用名稱和備註裡的文字會照原樣留著。
           </li>
         </ul>
         <p>
