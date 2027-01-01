@@ -20,8 +20,8 @@ function cutOff(title: string): boolean {
   return pen.measureText(title).width > window.innerWidth - 2 * 72
 }
 
-/** One ledger: what I owe, all expenses, and 記一筆. Amounts come from the server as they are. */
-export function Ledger({ data }: { data: AppLedger }) {
+/** One ledger: what I owe, all expenses, and 記一筆. Amounts come from the server as they are. `readOnly`: without everything that sends something or needs the server. */
+export function Ledger({ data, readOnly = false }: { data: AppLedger; readOnly?: boolean }) {
   const { me, trip, members, expenses, rateMissing, settlement } = data
   const currency = trip.foreign_currency as ForeignCurrency | null
   const personOf = personIn(data)
@@ -48,11 +48,11 @@ export function Ledger({ data }: { data: AppLedger }) {
         </span>
       </Link>
       {rateMissing && <RateWarning />}
-      <nav aria-label="這本帳本" className="flex flex-wrap justify-between gap-x-4 border-b border-edge py-1">
+      {!readOnly && <nav aria-label="這本帳本" className="flex flex-wrap justify-between gap-x-4 border-b border-edge py-1">
         {[['members', `${members.length} 人${guests > 0 ? `含 ${guests} 位臨時成員` : ''}`], ['activity', '操作紀錄'], ['settings', '設定']].map(([page, name]) => (
           <Link key={page} href={`/trips/${trip.id}/${page}`} className="inline-flex min-h-11 min-w-11 items-center font-semibold text-accent-deep">{name}</Link>
         ))}
-      </nav>
+      </nav>}
 
       <ExpenseList
         tripId={trip.id}
@@ -63,8 +63,9 @@ export function Ledger({ data }: { data: AppLedger }) {
         foreignCurrency={trip.foreign_currency}
         startDate={trip.start_date}
         endDate={trip.end_date}
+        readOnly={readOnly}
       />
-      <AddExpenseModal tripId={trip.id} members={members} currentUserId={me} foreignCurrency={trip.foreign_currency} />
+      {!readOnly && <AddExpenseModal tripId={trip.id} members={members} currentUserId={me} foreignCurrency={trip.foreign_currency} />}
     </main>
   )
 }

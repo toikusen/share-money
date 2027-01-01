@@ -19,10 +19,12 @@ type Props = {
   rateMissing: boolean
   /** Bank accounts by user id. The iPhone app neither gets nor mentions them */
   accountOf?: Map<string, RecipientAccount>
+  /** Only to look at: nothing can be recorded or confirmed, and this is said next to what I have to pay */
+  readOnly?: string
 }
 
 /** Everything about the settlement of one ledger. The same on the website and in the iPhone app. */
-export function BalanceBody({ trip, view, meId, everyone, personOf, rateMissing, accountOf }: Props) {
+export function BalanceBody({ trip, view, meId, everyone, personOf, rateMissing, accountOf, readOnly }: Props) {
   // 純 TWD 帳本沒有匯率;用 1 數學上等價(金額本來就是 TWD)
   const exchangeRate = usableRate(trip.exchange_rate)
   const estimate = (amountTWD: number) =>
@@ -53,6 +55,9 @@ export function BalanceBody({ trip, view, meId, everyone, personOf, rateMissing,
     )
   }
 
+  const readOnlyNote = (row: SettlementRow) =>
+    row.from === meId && row.remainingTWD > 0 ? <p className="text-[1.0625rem] font-semibold text-amber-800 text-pretty">{readOnly}</p> : null
+
   const iAmAskedToPay = view.mine.some(r => r.from === meId && canRecord(r))
   const waitFirst = waitingFor(view, meId).length > 0
 
@@ -60,9 +65,10 @@ export function BalanceBody({ trip, view, meId, everyone, personOf, rateMissing,
     <>
       {rateMissing && <RateWarning />}
 
-      <SettlementResult view={view} meId={meId} everyone={everyone} personOf={personOf} estimate={estimate} action={recordButton} />
+      <SettlementResult view={view} meId={meId} everyone={everyone} personOf={personOf} estimate={estimate}
+        action={readOnly ? readOnlyNote : recordButton} confirm={readOnly ? <></> : undefined} />
 
-      {iAmAskedToPay && !waitFirst && (
+      {iAmAskedToPay && !waitFirst && !readOnly && (
         <p className="pt-3.5 text-center text-base text-ink-2 text-pretty">請先自行付款，這裡只做記錄。</p>
       )}
 

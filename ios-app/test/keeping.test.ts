@@ -89,11 +89,22 @@ describe('it is shown only when all of it is true', () => {
     ['somebody else is signed in, and nobody was told yet', () => { state = { phase: 'signedIn', user: 'other' } }],
     ['they signed out, which is not through yet', () => { login = null }],
     ['the login ended', () => be('expired', 'me')],
+    ['something was sent that changes it', app => { void app.begins('createSettlement', [{ tripId: A }]) }],
     ['the epoch changed', app => { void app.begins('blockMember', []) }],
     ['it got too old', () => { clock += 8 * DAY }],
   ])('still when the file has been read: %s', async (_, happens) => {
     const app = await filled()
     whileReading = () => { whileReading = null; happens(app) }
+    expect(await app.open(at(A))).toBeNull()
+  })
+  it('it had begun to go before it was asked for', async () => {
+    const app = await filled()
+    void app.begins('createSettlement', [{ tripId: A }])
+    expect(await app.open(at(A))).toBeNull()
+  })
+  it.each([A, 'trips'])('its mark is the one that the server said last, also while the app is open: %s', async name => {
+    const app = await filled()
+    change(name, { mark: 'm0' })
     expect(await app.open(at(A))).toBeNull()
   })
   it('the epoch is that in the Keychain', async () => {
@@ -241,6 +252,16 @@ describe('an answer with another mark', () => {
     expect([...disk.values()].join()).not.toContain('"mark":"m1"')
     expect(await app.open(at(A))).toBeNull()
   })
+  it('that comes late, when nothing was there before either of them', async () => {
+    const app = start(), early = app.asks()
+    await get(app, '/trips', list([A, B], { hiddenMark: 'm2' }))
+    await app.answered(at(A), ledger(A), early)
+    expect(disk.size).toBe(0)
+  })
+  it('there is none, and nothing was there before', async () => {
+    await get(start(), at(A), ledger(A, { hiddenMark: undefined }))
+    expect(disk.size).toBe(0)
+  })
   it('there is none, as from an older website: nothing is kept or shown', async () => {
     const app = await filled()
     await get(app, at(A), ledger(A, { hiddenMark: undefined }))
@@ -262,6 +283,8 @@ describe('an answer that comes late', () => {
     const app = await filled(), before = app.asks()
     const ends = await app.begins(name, [{ tripId: A }])
     const during = app.asks()
+    await app.answered(at(A), ledger(A), during)
+    expect(disk.has(A)).toBe(false)
     await app.answered(at(A), ledger(A), before)
     ends({ success: true })
     await app.answered(at(A), ledger(A), during)

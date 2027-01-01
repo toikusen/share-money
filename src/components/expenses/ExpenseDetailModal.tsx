@@ -39,9 +39,11 @@ type Props = {
   onEdit: (() => void) | null
   canDelete: boolean
   onClose: () => void
+  /** Only to look at, whatever else is given */
+  readOnly?: boolean
 }
 
-export function ExpenseDetailModal({ tripId, expense, members, currentUserId, timeZone, status, onEdit, canDelete, onClose }: Props) {
+export function ExpenseDetailModal({ tripId, expense, members, currentUserId, timeZone, status, onEdit, canDelete, onClose, readOnly = false }: Props) {
   const memberMap = Object.fromEntries(members.map(m => [m.id, m.id === currentUserId ? '你' : m.display_name]))
   const isSettlement = expense.kind === 'settlement'
   const receiverId = expense.expense_splits[0]?.user_id
@@ -167,13 +169,13 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
           </div>
         )}
 
-        {expense.hidden && <OriginalText kind="expense" tripId={tripId} targetId={expense.id} about={title} />}
+        {expense.hidden && !readOnly && <OriginalText kind="expense" tripId={tripId} targetId={expense.id} about={title} />}
 
-        {expense.created_by !== currentUserId && <ReportButton kind="expense" tripId={tripId} targetId={expense.id} label={isSettlement ? '檢舉這筆還款' : '檢舉這筆費用'} />}
+        {expense.created_by !== currentUserId && !readOnly && <ReportButton kind="expense" tripId={tripId} targetId={expense.id} label={isSettlement ? '檢舉這筆還款' : '檢舉這筆費用'} />}
 
         <TroubleNote trouble={trouble} onChange={setTrouble} />
 
-        {(onEdit || canDelete) && (
+        {(onEdit || canDelete) && !readOnly && (
           <div className="flex flex-wrap gap-2 border-t border-edge pt-4">
             {canDelete && (
               <button type="button" onClick={remove} disabled={isDeleting}

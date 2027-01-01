@@ -49,6 +49,8 @@ const isRecorded = (name: string, reply: object | null) =>
 
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const idIn = (value: unknown): string | null => (typeof value === 'string' && ID.test(value.toLowerCase()) ? value.toLowerCase() : null)
+/** Whether this page can be there without a connection */
+export const isKept = (path: string): boolean => fileOf(dataOf(path)) !== null
 /** The file for what comes from `source` (routes.ts); null = never kept */
 const fileOf = (source: string): string | null => (source === '/trips' ? LIST : idIn(/^\/trips\/([^/]+)$/.exec(source)?.[1]))
 const idsIn = (list: Record<string, unknown>) => new Set((list.trips as { id: string }[]).map(trip => trip.id))
@@ -182,8 +184,8 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
     /** Another number as soon as something had to go: what was found before does not count any more. */
     changes: () => round,
 
-    /** Right before the server is asked. Never while a write is on its way: nobody knows whether the answer has it. */
-    asks: (): Ticket => ({ order: ++orders, round: sending === 0 ? round : -1, user: me(), at: now() }),
+    /** Right before the server is asked. While a write is on its way nobody knows whether the answer has it: its end makes this one worthless. */
+    asks: (): Ticket => ({ order: ++orders, round, user: me(), at: now() }),
 
     /** What the server answered to whoever is signed in. `result` is whole and theirs. */
     async answered(source: string, result: Record<string, unknown>, ticket: Ticket): Promise<void> {
@@ -243,6 +245,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
     async open(path: string): Promise<Found> {
       const name = fileOf(dataOf(path))
       if (!name) return null
+      const mine = round
       const known = await survey()
       if (known !== 'known') return known === 'locked' ? 'locked' : null
       let list: string | undefined, file: string | undefined
@@ -250,7 +253,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
         list = await files.read(LIST)
         file = name === LIST ? list : await files.read(name)
       } catch { return me() ? 'locked' : null }
-      if (!surveyed || removing > 0 || doubt.get()) return null
+      if (mine !== round) return null
       const [trips, one] = [counted(list), counted(file)]
       if (!trips || !one || trips.mark !== mark || one.mark !== mark || !readPage('/trips', trips.result)) return null
       if (name !== LIST && !idsIn(trips.result).has(name)) return null

@@ -143,7 +143,7 @@ describe('what is kept for without a connection', () => {
   })
   const offlineAgain = async () => { app.open(); return Promise.all(['/trips', `/trips/${A}`, `/trips/${A}/balance`, `/trips/${B}`].map(async path => (await keeping.open(path)) !== null)) }
   it.each<[string, () => Response | Promise<Response>]>([
-    ['no answer in time', () => Promise.reject(new DOMException('Given up', 'AbortError'))], ['a broken answer', () => new Response('<html>', { status: 502 })],
+    ['no answer in time', () => Promise.reject(new DOMException('Given up', 'AbortError'))], ['a broken answer', () => answer({ success: true }, 502)],
     ['half an answer', () => new Response('{"result":')], ['the server cannot tell', () => answer({ error: 'x', unsure: true })],
   ])('sent, then %s: what the server says right after may be from before, and is not there without a connection', async (_, reply) => {
     await go(`/trips/${A}`)

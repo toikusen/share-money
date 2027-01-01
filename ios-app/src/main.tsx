@@ -16,7 +16,10 @@ import { Ledger } from './Ledger'
 import { createLinks } from './links'
 import { native } from './native'
 import { Members } from './Members'
+import { Message } from './Message'
 import { NewTrip } from './NewTrip'
+import { Offline } from './Offline'
+import { offline } from './offline'
 import { Review } from './Review'
 import { isInApp } from './routes'
 import { Settings } from './Settings'
@@ -30,17 +33,6 @@ import { Trips } from './Trips'
 import { TripSettingsPage } from './TripSettingsPage'
 import { createVisits } from './visits'
 import './app.css'
-
-const big = 'mx-auto mt-4 flex min-h-12 items-center rounded-xl bg-accent px-6 text-base font-semibold text-white disabled:opacity-50'
-
-function Message({ children, action, label = '再試一次' }: { children: React.ReactNode; action?: () => void; label?: string }) {
-  return (
-    <main className="px-6 pt-[30vh] text-center text-[1.0625rem] text-ink-2 text-pretty">
-      <p role="status">{children}</p>
-      {action && <button type="button" onClick={action} className={big}>{label}</button>}
-    </main>
-  )
-}
 
 const atBottom = 'fixed inset-x-0 bottom-0 z-40 flex flex-col gap-2 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]'
 /** Takes up room of its own below everything else in the window, so that its last button can always be seen above it. */
@@ -67,9 +59,11 @@ const OfferBox = ({ text }: { text: string }) => (
 /** 「已經記到了，但畫面還沒更新」 on the page; forms have their own (StaleNoteInForm). And what is offered to be opened. */
 function Notice() {
   const data = useDataState()
-  useSavedUnseen()
+  const saved = useSavedUnseen()
+  // What was kept says itself how old it is. That something was recorded is still news there.
+  const kept = useSyncExternalStore(offline.subscribe, offline.isOpen)
   const offer = useSyncExternalStore(visits.subscribe, visits.getState), onTop = useWindowOnTop()
-  const offered = offer && !onTop, stale = data !== 'fresh'
+  const offered = offer && !onTop, stale = data !== 'fresh' && (saved || !kept)
   return (
     <>
       <div data-app-update={stale || offered ? true : undefined} role="status">
@@ -93,7 +87,7 @@ function Pages({ path }: { path: string }) {
 
   useEffect(() => { window.scrollTo(0, 0); void pageRefresh.request(showLatest) }, [path])
 
-  if (!page) return data === 'fresh' ? <Message>載入中…</Message> : <Message action={() => void pageRefresh.retry()}>現在連不上，還沒有載入。</Message>
+  if (!page) return data === 'fresh' ? <Message>載入中…</Message> : <Offline path={path} />
   const token = path.split('/')[2], me = session.getState().user
   if ('gone' in page && /^\/(join|claim)\//.test(path)) return me && wasClaimed(me, token) ? <ClaimAgain user={me} token={token} /> : <LinkGone text={page.gone} />
   if ('gone' in page) return <Message action={() => router.replace('/trips')} label="回到帳本清單">{page.gone}</Message>
@@ -120,13 +114,17 @@ function titleOf(path: string): string {
   if (path.endsWith('/members')) return '成員'
   if (path.endsWith('/settings')) return '帳本設定'
   const page = pageAt(path)
-  return page && 'ledger' in page ? page.ledger.trip.name : ''
+  return page && 'ledger' in page ? page.ledger.trip.name : page ? '' : offline.title()
+}
+function watchTitle(changed: () => void) {
+  const stops = [subscribePages(changed), offline.subscribe(changed)]
+  return () => stops.forEach(stop => stop())
 }
 
 function App() {
   const { phase, user } = useSyncExternalStore(session.subscribe, session.getState)
   const path = usePathname()
-  const title = useSyncExternalStore(subscribePages, () => titleOf(path))
+  const title = useSyncExternalStore(watchTitle, () => titleOf(path))
   /** Whoever was signed in last: an ended login keeps their page and what they typed */
   const inside = phase === 'signedIn' || phase === 'expired'
   const goBack = useCallback(() => leave(path), [path])
