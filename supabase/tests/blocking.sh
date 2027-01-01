@@ -42,6 +42,7 @@ by 3 "SELECT send_report(id(40), 'member', $T, id(2))" >/dev/null
 schema >"$OUT/before"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up1"
 is "applied twice" "$(cmp "$OUT/up" "$OUT/up1" && echo same)" same
 is "reported before there was hiding: kept, and hides nothing" "$(sql -c "SELECT count(*) FROM reports WHERE reporter_id = id(3)") $(reported 3) $(fixed 3)" "1 0 0"
+is "one that is written from now on hides, also without its request" "$(sql -c "SELECT column_default FROM information_schema.columns WHERE table_name = 'reports' AND column_name = 'hides'")" true
 
 # ---------- blocking ----------
 first="$(spend 1 '早餐')"; theirs="$(spend 2 '難聽的標題')"; spend 3 '午餐' >/dev/null
@@ -134,11 +135,13 @@ kid="$(by 3 "SELECT add_offline_member($T, '難聽甲')")"
 by 1 "SELECT send_report(id(71), 'member', $T, '$kid')" >/dev/null
 is "reported: its id, and the name it had then" "$(N offline) $(N names)" "[\"$kid\"] [\"難聽甲\"]"
 by 3 "SELECT rename_offline_member('$kid', '難聽乙')" >/dev/null
+by 1 "SELECT send_report(id(74), 'member', $T, '$kid')" >/dev/null
+by 3 "SELECT rename_offline_member('$kid', '難聽丙')" >/dev/null
 is "merged into somebody who is not hidden" "$(merge "$kid" 5)" false
-is "the entries have the id of the account now: that is in it, and the name it was taken over with" "$(hid "$kid" '難聽甲') $(by 1 "SELECT jsonb_array_length(known_texts($T, '{}')->'offline')") $(by 1 "SELECT (known_texts($T, '{}')->'names') ?& ARRAY['難聽甲', '難聽乙']") $(by 1 "SELECT my_hidden()->'members' ? id(5)::text")" "t 2 t f"
+is "the entries have the id of the account now: that is in it, and the names it was reported and taken over with" "$(hid "$kid" '難聽甲') $(by 1 "SELECT jsonb_array_length(known_texts($T, '{}')->'offline')") $(by 1 "SELECT (known_texts($T, '{}')->'names') ?& ARRAY['難聽甲', '難聽乙', '難聽丙']") $(by 1 "SELECT my_hidden()->'members' ? id(5)::text")" "t 2 t f"
 is "the others get none of it" "$(by 3 "SELECT known_texts($T, '{}') - 'titles'")" '{"names": [], "offline": []}'
 by 1 "SELECT unbind_member($T, id(5))" >/dev/null
-is "undone: the binding is gone, the name it had is still known" "$(hid "$kid" '難聽甲') $(N offline) $(by 1 "SELECT (known_texts($T, '{}')->'names') ? '難聽乙'")" "t [\"$kid\"] t"
+is "undone: the binding is gone, the name it had is still known" "$(hid "$kid" '難聽甲') $(N offline) $(by 1 "SELECT (known_texts($T, '{}')->'names') ? '難聽丙'")" "t [\"$kid\"] t"
 sql -c "DELETE FROM report_snapshots"
 is "what the reports quoted is deleted: the name in the report itself" "$(by 1 "SELECT (known_texts($T, '{}')->'names') ? '難聽甲'")" t
 by 1 "SELECT remove_offline_member('$kid')" >/dev/null
@@ -148,6 +151,8 @@ is "no longer hidden" "$(N offline) $(N names)" "[] []"
 new="$(by 3 "SELECT add_offline_member($T, '阿明')")"; by 3 "SELECT rename_offline_member('$new', '小明')" >/dev/null; merge "$new" 5 >/dev/null
 block 1 5 72 >/dev/null
 is "blocked: what they took over, also by the name from before that" "$(hid "$new" '阿明') $(N names)" 't ["小明"]'
+by 1 "SELECT show_reported()" >/dev/null
+is "blocked, and the report with it taken back: the same" "$(hid "$new" '阿明') $(N names)" 't ["小明"]'
 unblock 1 5
 by 1 "SELECT send_report(id(73), 'member', $T, id(5))" >/dev/null
 is "only reported: the same" "$(hid "$new" '阿明') $(N names)" 't ["小明"]'
