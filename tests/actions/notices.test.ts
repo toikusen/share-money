@@ -10,6 +10,7 @@ const world = vi.hoisted(() => ({
   rpc: vi.fn(),
   push: vi.fn(),
   after: vi.fn(),
+  hides: vi.fn(),
   /** Who paid the repayment that is answered */
   answered: 'mei',
 }))
@@ -21,6 +22,7 @@ vi.mock('@/lib/site-url', () => ({ getRequestSiteUrl: vi.fn() }))
 vi.mock('@block65/webcrypto-web-push', () => ({ buildPushPayload: async (message: unknown) => ({ method: 'POST', body: JSON.stringify(message) }) }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
+    rpc: (name: string, args: unknown) => ({ abortSignal: async () => world.hides(name, args) }),
     from: () => ({
       select: () => ({ in: (_: string, ids: string[]) => ({ order: async () => ({ data: ids.map(id => ({ id, user_id: id, endpoint: `https://push.test/${id}`, p256dh: 'p', auth: 'a' })), error: null }) }) }),
       delete: () => ({ in: async () => ({}) }),
@@ -88,6 +90,7 @@ beforeEach(() => {
   world.jobs = []
   world.answered = 'mei'
   world.rpc.mockReset()
+  world.hides.mockReset().mockResolvedValue({ data: [], error: null })
   world.after.mockReset().mockImplementation(job => { world.jobs.push(job) })
   world.push.mockReset().mockImplementation(async () => new Response(null, { status: 201 }))
   world.members = { data: (Object.keys(NAMES) as (keyof typeof NAMES)[]).map(member), error: null }
@@ -262,6 +265,31 @@ it('still tells who recorded a repayment that it was refused', async () => {
   expect(await rejectSettlementAction('s1', 't1')).toEqual({ success: true })
   await settle()
   expect(sent()).toEqual([expect.objectContaining({ to: 'mei', title: '還款被拒絕' })])
+})
+
+describe('who hides anything', () => {
+  const before = record('mei', { hua: 100, mei: 200, ming: 200 })
+  const after = record('mei', { hua: 100, mei: 250, ming: 250 })
+  const inFull = '小華 改了「拉麵」：總額從 NT$500 改成 NT$600，你的分攤從 NT$200 改成 NT$250'
+  const fixed = '和你有關的一筆費用改過了，打開看看改了什麼。'
+  it('gets the fixed text; the others read every word as before', async () => {
+    world.hides.mockResolvedValue({ data: ['mei'], error: null })
+    await change(before, after)
+    expect(world.hides).toHaveBeenCalledExactlyOnceWith('who_hides', { p_user_ids: ['mei', 'ming'] })
+    expect(sent().map(({ to, title, body, url }) => [to, title, body, url]).sort()).toEqual([
+      ['mei', '費用有更動', fixed, '/trips/t1'], ['ming', '費用有更動', inFull, '/trips/t1'],
+    ])
+  })
+  it.each<[string, () => unknown]>([
+    ['an error', () => ({ data: null, error: { code: 'PGRST202' } })],
+    ['no list', () => ({ data: null, error: null })],
+    ['a list of something else', () => ({ data: [{ who_hides: 'mei' }], error: null })],
+    ['no answer', () => { throw new TypeError('fetch failed') }],
+  ])('cannot be told, %s: everybody gets the fixed text', async (_, answer) => {
+    world.hides.mockImplementation(async () => answer())
+    await change(before, after)
+    expect(told()).toEqual({ mei: fixed, ming: fixed })
+  })
 })
 
 describe('saving does not depend on telling', () => {

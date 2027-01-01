@@ -1,4 +1,6 @@
+import { loadHidden } from '@/lib/hidden'
 import type { createClient } from '@/lib/supabase/server'
+import { ledgerSeen, type Hidden } from '@/lib/utils/hide'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
@@ -36,11 +38,17 @@ const upTo = (count: number) => Array.from({ length: count }, (_, i) => i)
  * query, which sees one moment: nobody can add or remove a row between two
  * pages. See docs/design/SHARE-LIMIT-1-whole-ledgers.md.
  *
- * `columns`: of each member with user_id; of each expense with id and expense_splits.
+ * Texts and photos that the caller does not want to see are replaced in here, so
+ * every screen and answer made from it has them replaced (src/lib/utils/hide.ts).
+ *
+ * `columns`: of each member with user_id; of each expense with id and expense_splits,
+ * and with created_by when a title or a note is asked for. Of the ledger with id and
+ * created_by when its name is. `hidden`: for a caller that says with which list it was done.
  */
 export async function readLedger<Trip, MemberRow, ExpenseRow>(
-  supabase: SupabaseClient, tripId: string, columns: { trip: string; members: string; expenses: string },
+  supabase: SupabaseClient, tripId: string, columns: { trip: string; members: string; expenses: string }, hidden?: Hidden,
 ): Promise<{ trip: Trip; members: MemberRow[]; expenses: ExpenseRow[] } | null> {
+  hidden ??= await loadHidden()
   const pages: Record<Name, Pages> = { members: { count: 1, size: null }, expenses: { count: 1, size: null } }
   // Counting the shares of every expense takes as long as reading them
   let countShares = true
@@ -63,7 +71,7 @@ export async function readLedger<Trip, MemberRow, ExpenseRow>(
     if (whole && sharesWhole) {
       const trip = Object.fromEntries(Object.entries(data).filter(([key]) => !/^(members|expenses)_/.test(key)))
       expenses.forEach(e => { delete e.split_count })
-      return { trip: trip as Trip, members: parts('members').flat() as MemberRow[], expenses: expenses as ExpenseRow[] }
+      return ledgerSeen(hidden, { trip: trip as Trip, members: parts('members').flat() as MemberRow[], expenses: expenses as ExpenseRow[] })
     }
     if (whole && countShares) throw new Error('Got only some of the shares of an expense')
 

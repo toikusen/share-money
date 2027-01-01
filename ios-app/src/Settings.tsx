@@ -1,47 +1,44 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { AvatarEditor } from '@/components/avatar/AvatarEditor'
+import { HiddenThings } from '@/components/blocks/Blocking'
 import { DeleteAccountButton } from '@/components/settings/DeleteAccountButton'
 import { DisplayNameForm } from '@/components/settings/DisplayNameForm'
 import type { AppSettings } from '@/lib/app-ledger'
+import { waitingText } from '@/lib/utils/reports'
 import { write } from '@/lib/write'
-import { device, session } from './boot'
+import { device, permission, session } from './boot'
 import { deletion, forgetWhatWasTyped } from './deletion'
 import { invite } from './invite'
-import { native, type Permission } from './native'
+import { native } from './native'
 import { isUnnamed } from './people'
 import { appleState, forgetApple } from './sign-in'
 import { SignInMethods } from './SignInMethods'
+import { SiteLinks } from './SiteLinks'
 
 const buttonClass = 'min-h-12 w-full rounded-xl text-base font-semibold text-accent-deep disabled:opacity-50'
 
 function usePermission() {
-  const notices = useSyncExternalStore(device.subscribe, device.getState)
-  const [permission, setPermission] = useState<Permission | null>(null)
-  useEffect(() => { native.noticePermission().then(({ state }) => setPermission(state), () => {}) }, [notices])
-
-  async function allow() {
-    const { state } = await native.askForNotices()
-    setPermission(state)
-    const login = session.id()
-    if (state === 'granted' && login) void device.start(login)
-  }
-  return { notices, permission, allow }
+  useEffect(() => { void permission.check() }, [])
+  return useSyncExternalStore(permission.subscribe, permission.getState)
 }
+const allow = () => void permission.ask()
 
 /** On the list as long as nobody was asked: in the settings alone hardly anybody would find it. */
 export function AskForNotices() {
-  const { permission, allow } = usePermission()
-  return permission === 'prompt' && <button type="button" onClick={allow} className={`mb-4 bg-white shadow-card ${buttonClass}`}>開啟通知</button>
+  return usePermission() === 'prompt' && <button type="button" onClick={allow} className={`mb-4 bg-white shadow-card ${buttonClass}`}>開啟通知</button>
 }
 
 /** Not in the trial: it is not allowed to get notices, so they could never be switched on. */
 function Notices() {
-  const { notices, permission, allow } = usePermission()
+  const allowed = usePermission()
+  const notices = useSyncExternalStore(device.subscribe, device.getState)
   return (
     <Part title="通知">
-      {permission === 'prompt' && <button type="button" onClick={allow} className={`bg-fill ${buttonClass}`}>開啟通知</button>}
-      {permission === 'denied' && <p className="text-base text-ink-2 text-pretty">通知已關閉，可以到 iPhone 的「設定」打開。</p>}
-      {permission === 'granted' && (
+      {allowed === 'prompt' && <button type="button" onClick={allow} className={`bg-fill ${buttonClass}`}>開啟通知</button>}
+      {allowed === 'denied' && <>
+        <p className="mb-4 text-base text-ink-2 text-pretty">通知已關閉，可以到 iPhone 的「設定」打開。</p>
+        <button type="button" onClick={() => void native.openSettings().catch(() => {})} className={`bg-fill ${buttonClass}`}>打開 iPhone 設定</button>
+      </>}
+      {allowed === 'granted' && (
         <p role="status" className="text-base text-ink-2 text-pretty">
           {notices === 'on' ? '通知已開啟' : notices === 'refused' ? '這支手機的通知沒有設定好，請登出後重新登入。' : '通知還沒有設定好，會自動再試。'}
         </p>
@@ -93,6 +90,7 @@ export function Settings({ data }: { data: AppSettings }) {
         <DeleteAccountButton send={deleteAccount} onDone={left => deleted(mine, left)} />
       </Part>
       {signOut}
+      <SiteLinks pages={['contact']} />
     </main>
   )
   return (
@@ -103,15 +101,16 @@ export function Settings({ data }: { data: AppSettings }) {
           <DisplayNameForm userId={data.me} initialName={data.name} versions={data.versions} />
         </>}
       </Part>
-      <Part title="大頭貼"><AvatarEditor id={data.me} name={data.name} photo={data.photo} offerGoogle={data.offerGoogle} /></Part>
       {!__TRIAL__ && <Notices />}
+      <Part title="已封鎖的人"><HiddenThings hiding={data.hiding} /></Part>
+      {data.reports !== undefined && <Part title="檢舉"><p className="text-base">{waitingText(data.reports)}</p></Part>}
       <Part title="登入帳號">
         <p className="mb-4 text-base wrap-anywhere">{data.email}</p>
         <SignInMethods />
         {signOut}
       </Part>
       <Part title="刪除帳號"><DeleteAccountButton send={deleteAccount} onDone={left => deleted(mine, left)} /></Part>
-      <p className="text-center text-base"><a href={`${__SITE__}/privacy`} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent-deep underline underline-offset-2">隱私政策</a></p>
+      <SiteLinks pages={['contact', 'terms', 'privacy']} />
     </main>
   )
 }

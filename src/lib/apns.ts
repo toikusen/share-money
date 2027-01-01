@@ -7,8 +7,8 @@ type Environment = AppDevice['environment']
 type Key = { keyId: string; teamId: string; privateKey: string }
 type Settings = { topic: string; keys: Partial<Record<Environment, Key>> }
 
-/** For the lookup and for the provider token, each. The website's notices do not wait for them. */
-const DATABASE_TIMEOUT_MS = 5_000
+/** For each lookup and for the provider token. The website's notices do not wait for those about phones. */
+export const DATABASE_TIMEOUT_MS = 5_000
 
 const setting = (name: string) => process.env[name]?.trim() ?? ''
 

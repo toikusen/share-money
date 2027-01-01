@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { JsonLd } from '@/components/JsonLd'
-import { SITE_AUTHOR, SITE_NAME } from '@/lib/site'
+import { CONTACT_EMAIL, REPORTS_WITHIN, SITE_AUTHOR, SITE_NAME } from '@/lib/site'
 import { CANONICAL_SITE_URL } from '@/lib/site-url'
 
 export const metadata: Metadata = {
@@ -10,9 +10,8 @@ export const metadata: Metadata = {
   alternates: { canonical: '/contact' },
 }
 
-const CONTACT_EMAIL = SITE_AUTHOR.email
-
 const TOPICS = [
+  ['檢舉不當內容', '在帳本裡直接按「檢舉」最快。不能登入，或名稱、備註被誤擋時，也可以寫信來，附上帳本名稱和是哪一項。'],
   ['問題回報', '算出來的金額不對、頁面打不開、通知沒收到。附上帳本名稱與大概發生的時間會快很多。'],
   ['功能建議', '想要的分攤方式、想支援的幣別、覺得哪一步很卡。實際遇到的情境比抽象的需求更有幫助。'],
   ['帳號與資料刪除', '登入後在「設定 → 危險區域 → 刪除帳號」可自行刪除。如果無法登入，來信也能代為處理。'],
@@ -41,7 +40,7 @@ export default function ContactPage() {
       <h1 className="text-xl font-bold text-ink mb-2">聯絡我們</h1>
       <p className="text-sm text-ink-3 leading-relaxed mb-8">
         ShareMoney 由個人開發與維護，沒有客服團隊，但每一封信都會看。
-        平日通常一到兩個工作天內回覆。
+        檢舉不當內容會在{REPORTS_WITHIN}處理；其他來信，平日通常一到兩個工作天內回覆。
       </p>
 
       <div className="bg-white rounded-2xl shadow-card p-6 mb-10">

@@ -14,12 +14,13 @@ const FAILED = '沒有登入成功，請稍後再試一次。'
 const OFFLINE = '現在沒有網路，連上後再試一次。'
 const LIMIT_MS = 15_000
 
-/** Resolves to what went wrong, or null. `apple`: Apple's id for the person. */
-export async function signInWith(path: string, body: object, apple?: string): Promise<string | null> {
+/** Resolves to what went wrong, or null. `apple`: Apple's id for the person. `refused`: called when Auth has said no, so that it is certain that nobody was signed in. */
+export async function signInWith(path: string, body: object, apple?: string, refused?: () => Promise<unknown>): Promise<string | null> {
   if (navigator.onLine === false) return OFFLINE
   try {
     const response = await askAuth(path, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(LIMIT_MS) })
-    if (!response.ok) return response.status === 400 ? '登入資料不正確，請再試一次。' : FAILED
+    if (response.status === 400) { await refused?.(); return '登入資料不正確，請再試一次。' }
+    if (!response.ok) return FAILED
     await session.begin(await response.json(), apple)
     return null
   } catch {
@@ -56,20 +57,28 @@ type Unsaved = { of: string | null; apple: string; code: string; name: string }
 /** The newest one, with the others in `earlier`: several people may use this phone */
 const UNSAVED = 'apple-unsaved'
 
-async function readUnsaved(): Promise<Unsaved[]> {
+/** null: the Keychain cannot be read now, which is not the same as nothing in it. */
+async function readUnsaved(): Promise<Unsaved[] | null> {
+  let value: string | undefined
+  try { ({ value } = await native.read({ key: UNSAVED })) } catch { return null }
+  if (!value) return []
   try {
-    const { value } = await native.read({ key: UNSAVED })
-    if (!value) return []
     const { earlier = [], ...newest } = JSON.parse(value)
     return [newest, ...earlier]
   } catch { return [] }
 }
 
 let turn: Promise<unknown> = Promise.resolve()
-/** One change after the other. Resolves to what there is now, also when the Keychain did not take it. */
+/** Changes from while the Keychain could not be read. Writing then would wipe what is in there for others. */
+let late: ((list: Unsaved[]) => Unsaved[])[] = []
+/** One change after the other. Resolves to what there is now, as far as it is known, also when the Keychain did not take it. */
 function change(how: (list: Unsaved[]) => Unsaved[]): Promise<Unsaved[]> {
   const done = turn.then(async () => {
-    const before = await readUnsaved(), after = how(before)
+    const before = await readUnsaved()
+    late.push(how)
+    const after = late.reduce((list, change) => change(list), before ?? [])
+    if (!before) { console.error('What is kept for Apple cannot be read now'); return after }
+    late = []
     if (JSON.stringify(after) === JSON.stringify(before)) return after
     const [newest, ...earlier] = after
     await (newest ? native.write({ key: UNSAVED, value: JSON.stringify({ ...newest, ...(earlier.length && { earlier }) }) }) : native.erase({ key: UNSAVED }))
@@ -155,9 +164,9 @@ export async function signInWithProvider(provider: Provider): Promise<string | n
   const proof = await prove(provider)
   if (proof === 'cancelled') return null
   if (proof === 'failed') return FAILED
-  if (provider === 'apple') await remember(proof, null)
+  const unsaved = provider === 'apple' ? await remember(proof, null) : null
   // Once signed in, main.tsx has the rest sent (finishApple)
-  const trouble = await signInWith('/token?grant_type=id_token', proof.body, proof.user)
+  const trouble = await signInWith('/token?grant_type=id_token', proof.body, proof.user, async () => { if (unsaved) await forgetTry(unsaved) })
   if (trouble) set({ naming: false })
   return trouble
 }

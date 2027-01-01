@@ -68,6 +68,7 @@ class ShellViewController: UIViewController {
     private func show(_ bar: ShellPlugin.Bar) {
         navigationItem.title = bar.title
         edge.isEnabled = bar.swipe
+        page.letPull(bar.pull)
         guard !bar.left.isEmpty else { navigationItem.leftBarButtonItem = nil; return }
         let press = UIAction { [weak self] _ in self?.page.shell.notifyListeners("left", data: [:]) }
         let button = UIBarButtonItem(title: bar.arrow ? nil : bar.left, primaryAction: press)
@@ -83,6 +84,8 @@ class ShellViewController: UIViewController {
 
 class PageViewController: CAPBridgeViewController {
     let shell = ShellPlugin()
+    private let puller = UIRefreshControl()
+    private var mayPull = false
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(shell)
@@ -92,5 +95,26 @@ class PageViewController: CAPBridgeViewController {
         webView.scrollView.backgroundColor = .surface
         webView.scrollView.bounces = true
         webView.scrollView.keyboardDismissMode = .interactive
+        // Also a page that is shorter than the screen
+        webView.scrollView.alwaysBounceVertical = true
+        puller.addAction(UIAction { [weak self] _ in self?.shell.notifyListeners("pulled", data: [:]) }, for: .valueChanged)
+        shell.endPull = { [weak self] in self?.puller.endRefreshing() }
+    }
+
+    /// Without the control nothing can be pulled: under a window, while nobody is signed in, and after the
+    /// page was loaded again, which never says that it is done with what was pulled before.
+    func letPull(_ may: Bool) {
+        mayPull = may
+        guard let scroll = webView?.scrollView else { return }
+        if may {
+            if scroll.refreshControl == nil { scroll.refreshControl = puller }
+            return
+        }
+        // Taken away while it still turns, it could leave its room above the page. Always later: told twice in a
+        // row, it does not say any more that it turns. What is pulled meanwhile ends at once (mayPull).
+        puller.endRefreshing()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if self?.mayPull == false { scroll.refreshControl = nil }
+        }
     }
 }

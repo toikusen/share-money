@@ -25,6 +25,8 @@ const LOCAL = /^http:\/\/(localhost|[\w-]+\.local|10(\.\d+){3}|172\.(1[6-9]|2\d|
 export default function config({ mode }: { mode: string }): UserConfig {
   if (mode !== 'trial' && mode !== 'release') throw new Error('Build with --mode trial or --mode release')
   const trial = mode === 'trial'
+  // For test/browser.mjs: what the trial leaves out, as the released app has it, and still nothing but this Mac.
+  const whole = trial && process.env.TRIAL_WHOLE === '1'
   const { site, auth, key } = trial ? onThisMac() : released()
   // A trial must never reach real ledgers, and the released app nothing but them.
   for (const address of [site, auth]) {
@@ -35,9 +37,9 @@ export default function config({ mode }: { mode: string }): UserConfig {
 
   return {
     root: here('.'),
-    build: { outDir: here(`dist/${mode}`), emptyOutDir: true, target: 'safari16' },
+    build: { outDir: here(`dist/${mode}${whole ? '-whole' : ''}`), emptyOutDir: true, target: 'safari16' },
     define: {
-      __TRIAL__: String(trial),
+      __TRIAL__: String(trial && !whole),
       __SITE__: JSON.stringify(site),
       __AUTH__: JSON.stringify(auth),
       __KEY__: JSON.stringify(key),
@@ -52,6 +54,7 @@ export default function config({ mode }: { mode: string }): UserConfig {
         { find: '@/components/balance/RecipientAccountNote', replacement: here('src/stand-ins/recipient-account-note.ts') },
         { find: '@/lib/app-update', replacement: here('src/stand-ins/app-update.ts') },
         { find: '@/lib/push-client', replacement: here('src/stand-ins/push-client.ts') },
+        { find: '@/lib/recorded', replacement: here('src/stand-ins/recorded.ts') },
         { find: '@/lib/words', replacement: here('src/stand-ins/words.ts') },
         { find: '@/lib/site-fetch', replacement: here('src/stand-ins/site-fetch.ts') },
         { find: /^@app\//, replacement: here('src/') },

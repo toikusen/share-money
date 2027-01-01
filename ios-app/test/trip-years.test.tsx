@@ -45,7 +45,7 @@ const words = (markup: string) => markup.replace(/<svg.*?<\/svg>/g, '').replace(
 const website = async (trips: unknown[]) => { db.trips = trips; return renderToStaticMarkup(await TripsPage()) }
 const app = async (trips: unknown[]) => renderToStaticMarkup(<Trips data={{ me: 'me', trips } as AppTrips} />)
 const websiteLedger = async (one: unknown) => { db.trips = one; return renderToStaticMarkup(await TripPage({ params: Promise.resolve({ id: 't' }) })) }
-const appLedger = async (one: unknown) => renderToStaticMarkup(<Ledger data={{ me: 'me', trip: one, members: [], expenses: [], photos: {}, rateMissing: false, settlement: null } as unknown as AppLedger} />)
+const appLedger = async (one: unknown) => renderToStaticMarkup(<Ledger data={{ me: 'me', trip: one, members: [], expenses: [], rateMissing: false, settlement: null } as unknown as AppLedger} />)
 
 beforeEach(() => { seq = 0 })
 

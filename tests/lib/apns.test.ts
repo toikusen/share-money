@@ -7,7 +7,8 @@ const { db, build } = vi.hoisted(() => ({ db: { rpc: vi.fn(), subs: vi.fn(), rem
 vi.mock('@block65/webcrypto-web-push', () => ({ buildPushPayload: build }))
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
-    rpc: (name: string, args: object) => ({ abortSignal: (signal: AbortSignal) => db.rpc(name, args, signal) }),
+    // Who hides anything: tests/actions/notices.test.ts
+    rpc: (name: string, args: object) => ({ abortSignal: async (signal: AbortSignal) => name === 'who_hides' ? { data: [], error: null } : db.rpc(name, args, signal) }),
     from: (table: string) => ({ select: () => ({ in: () => ({ order: db.subs }) }), delete: () => ({ in: (_: string, ids: string[]) => db.remove(table, ids) }) }),
   }),
 }))
@@ -272,16 +273,16 @@ describe('browsers and phones together', () => {
   const run = async (users: string[], ms = 30_000) => { const done = send(...users); await vi.advanceTimersByTimeAsync(ms); return done }
   const count = (kind: string) => log.filter(entry => entry.startsWith(kind)).length
 
-  it('no more than 35 in total and 6 at a time; nobody loses their newest browser, everybody has a turn before a second one', async () => {
+  it('no more than 34 in total and 6 at a time; nobody loses their newest browser, everybody has a turn before a second one', async () => {
     const people = many(20, n => String.fromCharCode(97 + n))
     db.subs.mockResolvedValue({ data: people.flatMap(user => many(3, n => browser(user, n))), error: null })
     phones = people.slice(0, 10).flatMap(user => many(2, n => phone(user, n)))
     onWeb = async () => { await new Promise(r => setTimeout(r, 100)); return new Response(null, { status: 201 }) }
     toApple = async () => { await new Promise(r => setTimeout(r, 100)); return new Response(null, { status: 200 }) }
     await run(people)
-    expect([log.length, most]).toEqual([35, 6])
+    expect([log.length, most]).toEqual([34, 6])
     expect([log.filter(entry => /^web \w\/0$/.test(entry)).length, log.filter(entry => entry.endsWith('-p0')).length]).toEqual([20, 10])
-    expect(vi.mocked(console.warn).mock.calls).toEqual([['Push notices given up', { outOfTime: 0, overLimit: 80 - 35 }]])
+    expect(vi.mocked(console.warn).mock.calls).toEqual([['Push notices given up', { outOfTime: 0, overLimit: 80 - 34 }]])
   })
   it('browsers that never answer do not keep a phone waiting', async () => {
     db.subs.mockResolvedValue({ data: many(30, n => browser('a', n)), error: null })

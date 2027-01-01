@@ -1,5 +1,5 @@
 import type { VersionCheck } from '@/lib/app-update'
-import { session } from '@app/boot'
+import { keeping, session } from '@app/boot'
 import { deletion } from '@app/deletion'
 import { dataOf, readPage, type Page } from '@app/routes'
 import { currentPath } from './next-navigation'
@@ -29,16 +29,18 @@ let underWay = 0
 
 async function load(path: string): Promise<VersionCheck> {
   const source = dataOf(path), mine = round, before = writes, me = session.getState().user
+  const ticket = keeping.asks()
   const askedAfterDeleting = deletion.get() === 'sent'
   try {
     const response = await siteFetch(`/api/app${source}`, { cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS) })
     const result = (await response.json())?.result
     if (mine !== round || !result) return 'unknown'
     let page: Page | null = null
-    if (response.status === 404 && typeof result.error === 'string') page = { gone: result.error }
+    if (response.status === 404 && typeof result.error === 'string') { page = { gone: result.error }; void keeping.gone(source, ticket) }
     // Whose data it is comes with it: never show one person's to another.
     else if (response.ok && me && result.me === me) page = readPage(path, result)
     if (!page) return 'unknown'
+    if (!('gone' in page)) void keeping.answered(source, result, ticket).then(() => { if (keeping.needsList()) return readList() })
     // Asked for after the deletion was sent, nothing was under way since, and the account is there
     if (askedAfterDeleting && before === writes && underWay === 0 && 'settings' in page && !page.settings.deleted) deletion.set(null)
     // Nobody will ask again for a page that was left, so it may not come back without what was saved.
@@ -48,6 +50,23 @@ async function load(path: string): Promise<VersionCheck> {
   } catch {
     return 'unknown'
   }
+}
+
+let listing = false
+/** The list of ledgers, only for what is kept: it says whose ledgers are still mine, and whether something was hidden elsewhere. */
+async function readList(): Promise<void> {
+  if (listing) return
+  listing = true
+  const ticket = keeping.asks(), me = session.getState().user
+  try {
+    const response = await siteFetch('/api/app/trips', { cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS) })
+    const result = (await response.json())?.result
+    if (response.ok && me && result?.me === me && readPage('/trips', result)) await keeping.answered('/trips', result, ticket)
+  } catch { /* asked again the next time the app comes back */ } finally { listing = false }
+}
+/** After every login, and whenever the app comes back: also when a notice leads right into one ledger. The list itself is asked for anyway. */
+export async function checkKept(): Promise<void> {
+  if (await keeping.any() && currentPath() !== '/trips') await readList()
 }
 
 /**

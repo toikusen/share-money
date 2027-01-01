@@ -15,6 +15,7 @@ vi.mock('@/lib/site-url', () => ({ getRequestSiteUrl: async () => 'https://examp
 vi.mock('@/components/trips/TripMembers', () => ({ TripMembers: () => null }))
 vi.mock('@/components/expenses/AddExpenseModal', () => ({ AddExpenseModal: () => null }))
 vi.mock('@/lib/avatars', () => ({ loadTripPhotos: async () => ({}) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: db.me }),
   createClient: async () => ({

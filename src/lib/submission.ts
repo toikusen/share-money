@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { NO_CONNECTION, useShowDone } from '@/lib/use-write'
+import { recorded } from '@/lib/recorded'
 import { sendingForm } from '@/lib/unsent'
 import { stillHere } from '@/lib/still-here'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
@@ -90,6 +91,7 @@ export function useSubmission<Values>(
     if (isTrouble(reply)) notSent()
     if (!isTrouble(reply)) {
       settle()
+      recorded(storageKey, id.current)
       if (!leave) await showDone(onDone)
       else if (here()) leave(reply)
       else await showDone(() => {})
@@ -120,7 +122,11 @@ export function useSubmission<Values>(
     if (!reply.recorded) return { error: NOT_YET, unsure: true }
     const { mixed } = kept.current
     settle()
-    if (!mixed && !edited) { await showDone(onDone); return null }
+    if (!mixed && !edited) {
+      recorded(storageKey, id.current)
+      await showDone(onDone)
+      return null
+    }
     await showDone(() => {}, 'notSaved')
     return { error: mixed ? RECORDED_ONE : RECORDED_BEFORE_EDIT }
   }
@@ -128,13 +134,14 @@ export function useSubmission<Values>(
   return { restored, submit, refresh, busy: busy || showing, trouble, setTrouble, startOver }
 }
 
-/** Drops what an earlier form left behind once it turns out to be recorded. */
+/** Drops what an earlier form left behind once it turns out to be recorded. Only asks, and sends nothing again. */
+export async function forgetRecorded(storageKey: string): Promise<void> {
+  const kept = readKept(storageKey)
+  if (!kept) return
+  const reply = await write('wasRecorded', kept.id)
+  if ('recorded' in reply && reply.recorded) forget(storageKey, kept)
+}
+
 export function useForgetRecorded(storageKey: string) {
-  useEffect(() => {
-    const kept = readKept(storageKey)
-    if (!kept) return
-    void write('wasRecorded', kept.id).then(reply => {
-      if ('recorded' in reply && reply.recorded) forget(storageKey, kept)
-    })
-  }, [storageKey])
+  useEffect(() => { void forgetRecorded(storageKey) }, [storageKey])
 }

@@ -47,3 +47,35 @@ describe('what the privacy page says about notices on the iPhone', () => {
     expect(privacy).toMatch(/推播訂閱[、與]裝置代碼[^。]*會被永久刪除/)
   })
 })
+
+describe('what the privacy page says about the phone', () => {
+  it('has the numbers of the app: how many ledgers are kept, and for how long', () => {
+    const keeping = readFileSync('ios-app/src/keeping.ts', 'utf8')
+    const most = /MOST_LEDGERS = (\d+)/.exec(keeping)?.[1], days = /KEPT_FOR_MS = (\d+) \* 24 \* 60 \* 60_000/.exec(keeping)?.[1]
+    expect(most && days).toBeTruthy()
+    expect(privacy).toContain(`最近打開的 ${most} 本帳本`)
+    expect(privacy).toContain(`最多看 ${days} 天`)
+    expect(privacy).toContain(`最多還可能看到 ${days} 天`)
+  })
+  it('has the number of the database: how long the quoted text of a report stays', () => {
+    const days = /closed_at < now\(\) - interval '(\d+) days'/.exec(readFileSync('supabase/migrations/0039_user_content.sql', 'utf8'))?.[1]
+    expect(days).toBeTruthy()
+    expect(privacy).toContain(`檢舉處理完滿 ${days} 天後`)
+  })
+})
+
+describe('what the two pages say together, whichever branch each part came from', () => {
+  it('the privacy page still has reports, blocking, Apple and the device token, each once', () => {
+    const html = renderToStaticMarkup(<PrivacyPage />)
+    for (const part of ['推播訂閱資訊', '帳號資訊（Apple，只在 iPhone App）', 'Apple 的授權憑證', '檢舉', '封鎖']) {
+      expect(html.split(`>${part}</strong>：`), part).toHaveLength(2)
+    }
+    expect(privacy).toContain('推播訂閱、裝置代碼和你的封鎖名單會被永久刪除')
+    expect(privacy).not.toContain('手機識別碼')
+  })
+  it('the terms still have Apple, and what happens to unwanted content', () => {
+    expect(terms).toContain('iPhone App 也可以用 Apple 帳號登入')
+    expect(terms).toContain('不容忍不當的內容，也不容忍騷擾他人的使用者')
+    expect(terms).toContain('請按那一項的「檢舉」')
+  })
+})

@@ -7,7 +7,9 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { claimErrorMessage, offlineMemberErrorMessage } from '@/lib/utils/offline-member'
 import { getRequestSiteUrl } from '@/lib/site-url'
+import { loadHidden } from '@/lib/hidden'
 import { readLedger } from '@/lib/ledger'
+import { HIDDEN_NAME, HIDDEN_TITLE, hidesAnything, isStandIn, nameSeen, type Hidden } from '@/lib/utils/hide'
 import { inBackground } from '@/lib/background'
 import { sendPushToUsers } from '@/lib/push'
 import { memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
@@ -103,13 +105,21 @@ export async function addOfflineMemberAction(tripId: string, name: string) {
   return { success: true }
 }
 
+/** The name of an offline member as an answer may say it. What is hidden cannot be read: not at all. */
+async function nameShown(id: string): Promise<(name: string) => string> {
+  const hidden = await loadHidden().catch(err => { console.error('Failed to load what is hidden', err) })
+  return name => (hidden ? nameSeen(hidden, id, name) : HIDDEN_NAME)
+}
+
 export async function renameOfflineMemberAction(stamp: Stamp, tripId: string, offlineId: string, name: string): Promise<SettingReply | ReturnType<typeof writeError>> {
   if (!isStamp(stamp)) return { error: OLD_PAGE }
+  if (isStandIn(name)) return { error: '這是收起名字後的代稱，不是原本的名字。沒有儲存，請填真正的名字。' }
   const supabase = await createClient()
+  const shown = await nameShown(offlineId)
   const { data, error } = await supabase.rpc('save_profile_name', { ...stampParams(stamp), p_user_id: offlineId, p_name: name })
   if (error) return writeError(error, offlineMemberErrorMessage(error.message, name.trim()))
   revalidatePath(`/trips/${tripId}`)
-  return settingReply<{ name: string }>(data, '名字', ({ current }) => `現在是「${current.name}」。${howToGoOn('儲存名字', '請按「取消」')}`)
+  return settingReply<{ name: string }>(data, '名字', ({ current }) => `現在是「${shown(current.name)}」。${howToGoOn('儲存名字', '請按「取消」')}`)
 }
 
 export async function removeOfflineMemberAction(tripId: string, offlineId: string, name: string) {
@@ -184,7 +194,7 @@ export async function claimOfflineMemberAction(token: string) {
 const LEDGER = {
   trip: 'id, exchange_rate',
   members: 'user_id',
-  expenses: 'id, title, amount, currency, paid_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)',
+  expenses: 'id, title, created_by, amount, currency, paid_by, paid_at, created_at, kind, expense_splits(expense_id, user_id, amount, approval_status)',
 }
 
 /** How often to start over when somebody changes the ledger while it is being read */
@@ -218,7 +228,10 @@ export async function previewMemberMergeAction(
       if (after.preview?.version === preview.version) {
         const exchangeRate = ledger.trip.exchange_rate
         const amounts = mergeAmounts({ records: ledger.expenses, memberIds: ledger.members.map(m => m.user_id), exchangeRate, offlineId, userId, preview })
-        return { preview: { ...preview, amounts, exchangeRate } }
+        // The titles of the ledger: in those, what the caller does not want to see is replaced already
+        const titles = new Map(ledger.expenses.map(e => [e.id, e.title]))
+        const expenses = preview.expenses.map(e => ({ ...e, title: titles.get(e.expense_id) ?? HIDDEN_TITLE }))
+        return { preview: { ...preview, expenses, amounts, exchangeRate } }
       }
       before = after
     }
@@ -273,7 +286,7 @@ export async function mergeOfflineMemberAction(
   // already_done = double click or retry: everyone was told the first time.
   if (!result.already_done) inBackground(startedAt => notifyByCaller(startedAt, supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId)))
   revalidateLedger(tripId)
-  return { offlineName: result.offline_name }
+  return { offlineName: (await nameShown(offlineId))(result.offline_name) }
 }
 
 /**
@@ -282,13 +295,31 @@ export async function mergeOfflineMemberAction(
  */
 export async function unbindMemberAction(tripId: string, userId: string): Promise<{ result: UndoResult } | MergeError> {
   const supabase = await createClient()
+  let hidden: Hidden
+  try { hidden = await loadHidden() } catch (error) {
+    return reportMergeError('Failed to load what is hidden', error as { message: string; code?: string }, false)
+  }
   const { data, error } = await supabase.rpc('unbind_member', { p_trip_id: tripId, p_user_id: userId })
   const result = data as UndoResult | null
+  // It carries the old name of an offline member, and not who took that one over
+  if (error?.message.startsWith('UNDO_LATER_MERGE_FIRST:') && hidesAnything(hidden)) return mergeError({ message: `UNDO_LATER_MERGE_FIRST:${HIDDEN_NAME}` }, true)
   if (error || !result) return reportMergeError('Failed to unbind a member', error, true)
 
   if (result.merged) inBackground(startedAt => notifyByCaller(startedAt, supabase, tripId, userId, name => memberUndonePayload(name, tripId)))
   revalidateLedger(tripId)
-  return { result }
+  return { result: result.merged ? { ...result, changed: await titlesSeen(supabase, hidden, result.changed) } : result }
+}
+
+/** Titles of expenses in an answer. It is done by now, so those that cannot be looked up are replaced and nothing fails. */
+async function titlesSeen<E extends { expense_id: string; title: string }>(supabase: SupabaseClient, hidden: Hidden, changed: E[]): Promise<E[]> {
+  if (changed.length === 0 || !hidesAnything(hidden)) return changed
+  const { data, error } = await supabase.from('expenses').select('id, created_by').in('id', changed.map(c => c.expense_id))
+  if (error) console.error('Failed to load whose expenses these are', error)
+  const authors = new Map((data ?? []).map(e => [e.id as string, e.created_by as string]))
+  return changed.map(c => {
+    const author = authors.get(c.expense_id)
+    return author && !hidden.blocked.has(author) && !hidden.reported.expenses.has(c.expense_id) ? c : { ...c, title: HIDDEN_TITLE }
+  })
 }
 
 /** Trip creator only (RPC enforces). */

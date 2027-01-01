@@ -21,9 +21,11 @@ export type NoticeLedger = { name: string; foreign_currency: Currency | null; ex
 const ALL_DONE = '沒有未付或待確認的款項了'
 const NOTHING_TO_PAY = '沒有未付的款項了'
 
+const REPORT_BODY = '打開設定看看還有幾件沒處理。'
+
 /**
- * What the iPhone app shows instead of the website's text: no amounts and nothing
- * that people typed, names included (App Store 4.5.4). By title, which is a fixed text.
+ * What the iPhone app shows instead of the website's text, and the website to whoever
+ * hides anything: no amounts and nothing that people typed, names included (App Store 4.5.4). By title, which is a fixed text.
  */
 const APP_BODIES = new Map([
   ['你被加進一筆帳', '有一筆新的費用和你有關，已計入結算。'],
@@ -37,6 +39,7 @@ const APP_BODIES = new Map([
   ['成員已綁定', '有成員接手了臨時成員的帳，打開看看是不是本人。'],
   ['成員帳目已合併', '有成員的帳目合併了，你要付或要收的金額可能有變。'],
   ['成員合併已復原', '合併過的成員已經分開，你要付或要收的金額可能有變。'],
+  ['有新的檢舉', REPORT_BODY],
 ])
 
 export function appMessage({ title, body: text, url }: NotificationPayload): NotificationPayload {
@@ -86,6 +89,9 @@ export function memberBoundPayload(userName: string, offlineName: string, merged
     url: `/trips/${tripId}`,
   }
 }
+
+/** To whoever handles reports: nothing about who, where or what. */
+export const reportReceivedPayload = (): NotificationPayload => ({ title: '有新的檢舉', body: REPORT_BODY, url: '/settings' })
 
 /** To the other members: the creator or a manager undid a merge. */
 export function memberUndonePayload(userName: string, tripId: string): NotificationPayload {

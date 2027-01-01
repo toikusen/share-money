@@ -11,7 +11,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import http from 'node:http'
-import { ledgerRow } from '../fake-ledger.mjs'
+import { ledgerRow, newHiding } from '../fake-ledger.mjs'
 import { endWithMe } from './leave-nothing.mjs'
 
 const APP_PORT = Number(process.env.APP_PORT ?? 3277)
@@ -42,6 +42,7 @@ const api = http.createServer(async (req, res) => {
   if (pathname === '/auth/v1/user') return who ? reply({ id: who, aud: 'authenticated', email: `${who}@example.com` }) : reply({ code: 403, error_code: 'bad_jwt', msg: 'x' }, 403)
   if (!pathname.startsWith('/rest/')) return reply({}, 404)
   if (pathname.endsWith('/rpc/create_expense_once')) { writes.push(who); return reply('created') }
+  if (pathname.endsWith('/rpc/my_hidden')) return reply(newHiding().call('rpc/my_hidden'))
   if (!pathname.endsWith('/trips')) return reply([])
   const trip = { id: TRIP, name: who, type: 'other', created_by: who, created_at: '2026-01-01', start_date: null, end_date: null, foreign_currency: null, exchange_rate: null }
   const row = searchParams.has('id')

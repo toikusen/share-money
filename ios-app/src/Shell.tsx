@@ -27,20 +27,24 @@ function watchWindows(changed: () => void) {
   return () => observer.disconnect()
 }
 
+/** The window that covers the page now: what has to be seen and pressed belongs inside it. */
+export const useWindowOnTop = () => useSyncExternalStore(watchWindows, windowOnTop)
+
 /**
  * The native bar at the top. The website's windows are pages here: their title
  * goes into the bar, and its left button presses their own 取消, or Escape.
+ * `pull`: the page may be pulled down, as long as no window covers it.
  */
-export function Shell({ title, back }: { title: string; back: (() => void) | null }) {
+export function Shell({ title, back, pull }: { title: string; back: (() => void) | null; pull: boolean }) {
   const open = useSyncExternalStore(watchWindows, topWindow)
 
   useEffect(() => {
     const [windowTitle, close] = open ? JSON.parse(open) as string[] : []
     const bar: Bar = open
-      ? { title: windowTitle, left: close, arrow: false, swipe: false }
-      : { title, left: back ? '帳本' : '', arrow: true, swipe: !!back }
+      ? { title: windowTitle, left: close, arrow: false, swipe: false, pull: false }
+      : { title, left: back ? '帳本' : '', arrow: true, swipe: !!back, pull }
     void native.setBar(bar)
-  }, [open, title, back])
+  }, [open, title, back, pull])
 
   useEffect(() => {
     const listening = native.addListener('left', () => {

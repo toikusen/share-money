@@ -31,7 +31,7 @@ describe('a link that worked after its page was left', () => {
   ])('%s', (_, text, left) => {
     const heard: string[] = []
     const stop = invite.onUsed(used => { heard.push(used) })
-    invite.keep(text)
+    invite.keep(text, 'hua')
     invite.used(path('a'))
     expect(invite.get()).toBe(left)
     stop()

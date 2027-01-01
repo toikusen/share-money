@@ -1,6 +1,6 @@
 import { buildPushPayload } from '@block65/webcrypto-web-push'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { readOutbox } from '@/lib/apns'
+import { DATABASE_TIMEOUT_MS, readOutbox } from '@/lib/apns'
 import { askApple } from '@/lib/apns-request'
 import { appMessage, type Notice, type NotificationPayload } from '@/lib/notify'
 
@@ -20,10 +20,11 @@ const DEVICE_TIMEOUT_MS = 10_000
 const LAST_START_MS = 15_000
 /**
  * Browsers and phones together. A Worker on the free plan may make 50 connections
- * per request, the database included. Saving, the lookups, the provider token and
- * forgetting dead devices take about 10.
+ * per request, the database included. 7 of them are made here: 3 lookups, 2 provider
+ * tokens, 2 to forget dead devices. Before that at most 9, for a merge: who asks (2),
+ * what they hide (2), the ledger (up to 3 times), the merge, the members. Most take 2 to 5.
  */
-const MAX_DEVICES = 35
+const MAX_DEVICES = 34
 
 /** The same notice for several people, see sendNotices. */
 export function sendPushToUsers(userIds: string[], payload: NotificationPayload, startedAt: number): Promise<void> {
@@ -37,19 +38,39 @@ type Device = { user_id: string; send: () => Promise<void> }
 type Devices = { list: Device[]; forget: () => Promise<void> }
 const NO_DEVICES: Devices = { list: [], forget: async () => {} }
 
+/**
+ * Whose notices must not show names or what people typed: who blocked somebody, or
+ * still hides something they reported (who_hides, 0040). Everybody when that cannot be told.
+ */
+async function whoHides(admin: Admin, userIds: string[]): Promise<Set<string>> {
+  try {
+    const { data, error } = await admin.rpc('who_hides', { p_user_ids: userIds }).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
+    if (error || !Array.isArray(data) || !data.every(id => typeof id === 'string')) throw new Error(error?.code || 'odd answer')
+    return new Set(data)
+  } catch (err) {
+    console.error('Cannot tell who hides anything, so everybody gets the fixed text', err instanceof Error ? err.message : 'unknown')
+    return new Set(userIds)
+  }
+}
+
 async function browsers(admin: Admin, payloads: Payloads): Promise<Devices> {
-  const { data: subs, error } = await admin
-    .from('push_subscriptions')
-    .select('id, user_id, endpoint, p256dh, auth')
-    .in('user_id', [...payloads.keys()])
-    .order('created_at', { ascending: false })
+  const userIds = [...payloads.keys()]
+  const [{ data: subs, error }, hiding] = await Promise.all([
+    admin
+      .from('push_subscriptions')
+      .select('id, user_id, endpoint, p256dh, auth')
+      .in('user_id', userIds)
+      .order('created_at', { ascending: false }),
+    whoHides(admin, userIds),
+  ])
   if (error || !subs?.length) return NO_DEVICES
 
   const gone: string[] = []
   const send = async (sub: typeof subs[number]) => {
     try {
       // data accepts Jsonifiable — pass the object directly (not JSON.stringify)
-      const message = { data: payloads.get(sub.user_id)!, options: { ttl: TTL } }
+      const payload = payloads.get(sub.user_id)!
+      const message = { data: hiding.has(sub.user_id) ? appMessage(payload) : payload, options: { ttl: TTL } }
       // PushSubscription requires expirationTime per the library's type definition
       const subscription = {
         endpoint: sub.endpoint,
@@ -101,6 +122,7 @@ async function phones(admin: Admin, payloads: Payloads): Promise<Devices> {
  * Best-effort fan-out, one notice per person, to their browsers and the phones
  * with the app (see docs/design/SHARE-IOS-2B-app-push.md). Reads both via service
  * role, sends each, and prunes those that the push service reports as gone.
+ * Phones always get the fixed text, browsers of whoever hides anything as well.
  * NEVER throws. What does not fit in the time (`startedAt`: when the background
  * work began) or the connections is given up and counted in the log.
  */

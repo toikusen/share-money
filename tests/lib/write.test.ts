@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GIVE_UP_AFTER_MS, mayInterrupt, write } from '@/lib/write'
+import { GIVE_UP_AFTER_MS, isWriting, mayInterrupt, write } from '@/lib/write'
 import { isRefusal } from '@/lib/utils/rpc-outcome'
 
 const send = vi.fn()
@@ -99,6 +99,13 @@ describe('mayInterrupt', () => {
     await expect(write('deleteExpense', BigInt(1) as unknown as string, 't1', 1)).rejects.toThrow()
     send.mockResolvedValueOnce(reply({ result: { success: true } })); await remove()
     expect(mayInterrupt()).toBe(false)
+  })
+
+  it('is true for what the app sends by itself as well, which is nothing somebody pressed', async () => {
+    const answer = answerLater(), saving = write('saveAppleGrant', 'code', null)
+    expect([mayInterrupt(), isWriting()]).toEqual([true, false])
+    answer(reply({ result: { kept: true } })); await saving
+    expect([mayInterrupt(), isWriting()]).toEqual([false, false])
   })
 
   it('leaves out what only reads', async () => {

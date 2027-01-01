@@ -1,4 +1,6 @@
+import { loadHidden } from '@/lib/hidden'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
+import { nameSeen, tripSeen } from '@/lib/utils/hide'
 import { isSelfRepayment } from '@/lib/utils/member-merge'
 import type { Currency } from '@/types/database'
 
@@ -23,7 +25,7 @@ type Row = {
     paid_at: string
     trip_id: string
     paid_by: string
-    trip: { name: string } | null
+    trip: { name: string; created_by: string } | null
     payer: { display_name: string } | null
   } | null
 }
@@ -42,6 +44,7 @@ export async function getPendingSettlements(): Promise<PendingSettlement[]> {
   // answer comes with how many there were to give. Going on after the last id,
   // not after so many rows: what is confirmed meanwhile moves none out of sight.
   const rows: Row[] = []
+  const hidden = await loadHidden()
   for (;;) {
     const query = supabase
       .from('expense_splits')
@@ -49,7 +52,7 @@ export async function getPendingSettlements(): Promise<PendingSettlement[]> {
         expense_id,
         settlement:expenses!inner(
           id, amount, currency, paid_at, trip_id, paid_by,
-          trip:trips!inner(name),
+          trip:trips!inner(name, created_by),
           payer:profiles!paid_by(display_name)
         )
       `, { count: 'exact' })
@@ -71,11 +74,11 @@ export async function getPendingSettlements(): Promise<PendingSettlement[]> {
     .flatMap(({ settlement: s }) => s ? [{
       id: s.id,
       tripId: s.trip_id,
-      tripName: s.trip?.name ?? '帳本',
+      tripName: s.trip ? tripSeen(hidden, { id: s.trip_id, ...s.trip }).name : '帳本',
       amount: s.amount,
       currency: s.currency,
       paidAt: s.paid_at,
-      payerName: s.payer?.display_name ?? '未知',
+      payerName: nameSeen(hidden, s.paid_by, s.payer?.display_name ?? '未知'),
       self: isSelfRepayment(s.paid_by, user.id),
     }] : [])
     .sort((a, b) => b.paidAt.localeCompare(a.paidAt))

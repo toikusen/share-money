@@ -1,15 +1,18 @@
-import { createClient } from '@/lib/supabase/server'
+import { createClient, getAuthUser } from '@/lib/supabase/server'
+import { hideActivity, loadHidden } from '@/lib/hidden'
+import { nameSeen, tripSeen } from '@/lib/utils/hide'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { ActivityTimeline, type ActivityRow } from '@/components/trips/ActivityTimeline'
 
 export default async function ActivityPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const supabase = await createClient()
+  const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
 
-  const [{ data: trip, error: tripError }, { data: memberships, error: membershipsError }, { data: logs, error: logsError }] =
+  const [hidden, { data: trip, error: tripError }, { data: memberships, error: membershipsError }, { data: logs, error: logsError }] =
     await Promise.all([
-      supabase.from('trips').select('id, name').eq('id', id).single(),
+      loadHidden(),
+      supabase.from('trips').select('id, name, created_by').eq('id', id).single(),
       supabase.from('trip_members').select('user_id, profiles(id, display_name)').eq('trip_id', id),
       supabase
         .from('activity_logs')
@@ -33,7 +36,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
   const profileMap = new Map(
     memberships?.map(m => {
       const profile = m.profiles as unknown as { id: string; display_name: string }
-      return [profile.id, profile.display_name]
+      return [profile.id, nameSeen(hidden, profile.id, profile.display_name)]
     }) ?? []
   )
   const nameOf = (userId: string) => profileMap.get(userId) ?? '未知成員'
@@ -43,7 +46,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
     throw new Error('無法載入活動紀錄')
   }
 
-  const rows = (logs ?? []) as unknown as ActivityRow[]
+  const rows = await hideActivity(id, (logs ?? []) as unknown as ActivityRow[])
 
   return (
     <main className="max-w-lg mx-auto px-5 py-7">
@@ -60,10 +63,10 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
         <h1 className="text-base font-bold text-ink">操作紀錄</h1>
       </div>
       <p className="text-xs text-ink-4 mb-6 ml-[26px]">
-        {trip.name} · 最近 {rows.length} 筆異動
+        {tripSeen(hidden, trip).name} · 最近 {rows.length} 筆異動
       </p>
 
-      <ActivityTimeline rows={rows} nameOf={nameOf} />
+      <ActivityTimeline rows={rows} tripId={id} me={user?.id ?? ''} nameOf={nameOf} />
     </main>
   )
 }

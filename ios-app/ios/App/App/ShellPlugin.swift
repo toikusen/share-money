@@ -11,8 +11,9 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     let identifier = "ShellPlugin"
     let jsName = "Shell"
     let pluginMethods: [CAPPluginMethod] = [
-        "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices",
-        "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share"
+        "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices", "openSettings",
+        "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share",
+        "keptNames", "readKept", "writeKept", "eraseKept", "pullDone", "vibrate"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     struct Bar {
@@ -20,8 +21,10 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         let left: String
         let arrow: Bool
         let swipe: Bool
+        let pull: Bool
     }
     var show: ((Bar) -> Void)?
+    var endPull: (() -> Void)?
 
     override func load() {
         bridge?.notificationRouter.pushNotificationHandler = self
@@ -29,13 +32,32 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         center.addObserver(self, selector: #selector(registered), name: .capacitorDidRegisterForRemoteNotifications, object: nil)
         center.addObserver(self, selector: #selector(notRegistered), name: .capacitorDidFailToRegisterForRemoteNotifications, object: nil)
         center.addObserver(self, selector: #selector(appleRevoked), name: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil)
+        Self.loaded = self
+        tellLink()
     }
 
     @objc func setBar(_ call: CAPPluginCall) {
         let bar = Bar(title: call.getString("title") ?? "", left: call.getString("left") ?? "",
-                      arrow: call.getBool("arrow") ?? false, swipe: call.getBool("swipe") ?? false)
+                      arrow: call.getBool("arrow") ?? false, swipe: call.getBool("swipe") ?? false,
+                      pull: call.getBool("pull") ?? false)
         DispatchQueue.main.async {
             self.show?(bar)
+            call.resolve()
+        }
+    }
+
+    /// The page was read again after it was pulled down, or could not be.
+    @objc func pullDone(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.endPull?()
+            call.resolve()
+        }
+    }
+
+    /// What somebody sent is recorded.
+    @objc func vibrate(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             call.resolve()
         }
     }
@@ -102,6 +124,68 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         status == errSecSuccess || status == errSecItemNotFound ? call.resolve() : call.reject("Keychain \(status)")
     }
 
+    // MARK: - Kept for without a connection
+
+    /// The list of ledgers and the last ones that were opened, as the page writes them (src/keeping.ts).
+    private static let keptFolder = URL.applicationSupportDirectory.appending(path: "Kept", directoryHint: .isDirectory)
+
+    /// Only what a ledger is called by, or the list: nothing else ever becomes part of a path.
+    private func keptFile(_ call: CAPPluginCall) -> URL? {
+        guard let name = call.getString("name"),
+              name == "trips" || name.range(of: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z", options: .regularExpression) != nil else { return nil }
+        return Self.keptFolder.appending(path: name + ".json", directoryHint: .notDirectory)
+    }
+
+    private func isMissing(_ error: Error) -> Bool {
+        [CocoaError.Code.fileReadNoSuchFile, .fileNoSuchFile].contains((error as? CocoaError)?.code)
+    }
+
+    @objc func keptNames(_ call: CAPPluginCall) {
+        do {
+            let files = try FileManager.default.contentsOfDirectory(at: Self.keptFolder, includingPropertiesForKeys: nil)
+            call.resolve(["names": files.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent }])
+        } catch {
+            isMissing(error) ? call.resolve(["names": [String]()]) : call.reject("locked")
+        }
+    }
+
+    /// While the phone is locked these files cannot be read. That is never answered as if there was none.
+    @objc func readKept(_ call: CAPPluginCall) {
+        guard let file = keptFile(call) else { return call.reject("no such name") }
+        do {
+            call.resolve(["value": String(decoding: try Data(contentsOf: file), as: UTF8.self)])
+        } catch {
+            isMissing(error) ? call.resolve([:]) : call.reject("locked")
+        }
+    }
+
+    @objc func writeKept(_ call: CAPPluginCall) {
+        guard let file = keptFile(call), let data = call.getString("value")?.data(using: .utf8) else { return call.reject("nothing to write") }
+        do {
+            try FileManager.default.createDirectory(at: Self.keptFolder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+            // On the folder: a file that is replaced may lose it. Before anything is in there.
+            var folder = Self.keptFolder, never = URLResourceValues()
+            never.isExcludedFromBackup = true
+            try folder.setResourceValues(never)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            call.resolve()
+        } catch {
+            call.reject("not written")
+        }
+    }
+
+    /// One file, or without a name all of them.
+    @objc func eraseKept(_ call: CAPPluginCall) {
+        let one = call.getString("name") != nil
+        guard let gone = one ? keptFile(call) : Self.keptFolder else { return call.reject("no such name") }
+        do {
+            try FileManager.default.removeItem(at: gone)
+            call.resolve()
+        } catch {
+            isMissing(error) ? call.resolve() : call.reject("not erased")
+        }
+    }
+
     // MARK: - Notices
 
     private var waiting: [CAPPluginCall] = []
@@ -143,6 +227,14 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     @objc func askForNotices(_ call: CAPPluginCall) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
             call.resolve(["state": granted ? "granted" : "denied"])
+        }
+    }
+
+    /// The page with the notices of this app. Somebody who refused once is never asked again by iOS.
+    @objc func openSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return call.reject("cannot open") }
+            UIApplication.shared.open(url) { $0 ? call.resolve() : call.reject("cannot open") }
         }
     }
 
@@ -188,6 +280,25 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         let url = notification.request.content.userInfo["url"] as? String ?? ""
         // Kept until the page listens: a tap may have started the app.
         notifyListeners("notice", data: ["url": url, "opened": opened], retainUntilConsumed: true)
+    }
+
+    // MARK: - Links
+
+    private static weak var loaded: ShellPlugin?
+    /// The last link that was opened, until there is a plugin to tell: it may have started the app.
+    private static var link: URL?
+
+    /// What is a link to an invite the page decides (src/links.ts). Never write one to the log: whoever has it can join.
+    static func open(_ url: URL) {
+        link = url
+        loaded?.tellLink()
+    }
+
+    private func tellLink() {
+        guard let url = Self.link else { return }
+        Self.link = nil
+        // Kept until the page listens, like a notice.
+        notifyListeners("link", data: ["url": url.absoluteString], retainUntilConsumed: true)
     }
 
     // MARK: - Google

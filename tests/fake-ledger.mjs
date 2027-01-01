@@ -54,11 +54,70 @@ export function ledgerQuery(ledger, answer = asked => ({ data: ledger.trip ? led
 }
 
 /**
+ * What one person reported and whom they blocked, with the functions of 0039 and 0040 that the
+ * website calls. Whatever it is asked to hide, it is asked for by `me`; refusals are not in here
+ * (supabase/tests/blocking.sh). `answer(table)` as in restAnswer, for the texts.
+ */
+export function newHiding(me = 'me') {
+  /** id → since when */
+  const blocked = new Map()
+  /** `${kind} ${id}` of what is still hidden */
+  const reported = new Set()
+  const ids = kind => [...reported].filter(key => key.startsWith(`${kind} `)).map(key => key.slice(kind.length + 1))
+  const count = () => reported.size - ids('member').filter(id => blocked.has(id)).length
+  const report = (kind, id) => {
+    const known = reported.has(`${kind} ${id}`)
+    reported.add(`${kind} ${id}`)
+    return { status: known ? 'already' : 'received', tell: false }
+  }
+  const functions = {
+    my_hidden: () => ({
+      blocked: [...blocked].map(([id, since]) => ({ id, since })),
+      members: ids('member'), expenses: ids('expense'), trips: ids('trip'), entries: ids('activity'), reported: count(),
+    }),
+    who_hides: a => a.p_user_ids.filter(id => id === me && (blocked.size > 0 || reported.size > 0)),
+    send_report: a => report(a.p_kind, a.p_target_id),
+    reports_waiting: () => ({ waiting: 0, oldest: null }),
+    block_member: a => {
+      if (blocked.has(a.p_user_id)) return { status: 'already' }
+      blocked.set(a.p_user_id, new Date().toISOString())
+      return report('member', a.p_user_id)
+    },
+    unblock_member: a => { blocked.delete(a.p_user_id); reported.delete(`member ${a.p_user_id}`); return null },
+    show_member: a => { if (!blocked.has(a.p_user_id)) reported.delete(`member ${a.p_user_id}`); return null },
+    show_reported: () => { reported.clear(); return null },
+    blocked_in_link: (_, answer) => answer('trip_members').some(row => blocked.has(row.user_id)),
+    // Nobody in here took over an offline member, so there are no names from before. An account
+    // that was reported is in `offline` as well: no entry has it as one.
+    known_texts: (a, answer) => ({
+      titles: a.p_titles.filter(title => answer('expenses').some(row => row.title === title && (row.created_by === me || !(blocked.has(row.created_by) || reported.has(`expense ${row.id}`))))),
+      offline: ids('member'),
+      names: [],
+    }),
+    original_text: ({ p_kind: kind, p_target_id: id }, answer) => {
+      if (kind === 'member') {
+        const row = answer('trip_members').find(m => m.user_id === id)
+        return row ? { name: row.profiles.display_name } : null
+      }
+      if (kind === 'trip') return { name: [answer('trips')].flat()[0].name }
+      const row = kind === 'expense' && answer('expenses').find(e => e.id === id)
+      return row ? { title: row.title, ...(row.note && { note: row.note }) } : null
+    },
+  }
+  return {
+    has: table => table.startsWith('rpc/') && Object.hasOwn(functions, table.slice(4)),
+    call: (table, args, answer) => functions[table.slice(4)](args, answer),
+  }
+}
+
+/**
  * For the stand-in databases of the browser tests: `answer(table)` gives whole
  * tables; a query for a ledger gets them in one row, any other what it always got.
+ * Without `hiding` nothing is hidden. With it, `args` is what the function was called with.
  */
-export function restAnswer({ pathname, searchParams }, answer) {
+export function restAnswer({ pathname, searchParams }, answer, hiding = newHiding(), args = {}) {
   const table = pathname.replace('/rest/v1/', '')
+  if (hiding.has(table)) return hiding.call(table, { p_user_ids: [], p_titles: [], ...args }, answer)
   const result = answer(table)
   if (table !== 'trips' || !searchParams.get('select')?.includes('expenses_count:')) return result
   const [trip] = [result].flat()

@@ -54,7 +54,7 @@ export async function sql(statement, values = {}) {
 const as = (who, statement) => `SELECT set_config('request.jwt.claims', '{"sub":"${who.id}"}', false);\n${statement}\n`
 
 /** With what somebody signs in, next to the password everybody has here */
-const IDENTITIES = `SET client_min_messages = warning; CREATE TABLE IF NOT EXISTS trial.identities (provider text, sub text, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, PRIMARY KEY (provider, sub));`
+const IDENTITIES = `SET client_min_messages = warning; CREATE TABLE IF NOT EXISTS trial.identities (provider text, sub text, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, PRIMARY KEY (provider, sub)); ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS raw_app_meta_data jsonb;`
 
 async function database() {
   const dir = path.join(HOME, 'db'), fresh = !existsSync(dir)
@@ -160,10 +160,21 @@ function gateway({ secret, password, settings }) {
       if (claims?.role !== 'service_role') return refused(res, 403, 'not_admin')
       return await sql(`DELETE FROM auth.users WHERE id = :'leaving' RETURNING 1;`, { leaving }) ? answer(res, {}) : refused(res, 404, 'user_not_found')
     }
-    if (url.pathname !== '/auth/v1/token') return refused(res, 404, 'not_found')
     let text = ''
     for await (const part of req) text += part
     const body = JSON.parse(text || '{}')
+    // For scripts/review-accounts.mjs: looking, making one, another password. Here everybody has the same.
+    const managed = /^\/auth\/v1\/admin\/users(?:\/([0-9a-f-]{36}))?$/.exec(url.pathname)
+    if (managed && ['GET', 'POST', 'PUT'].includes(req.method)) {
+      if (claims?.role !== 'service_role') return refused(res, 403, 'not_admin')
+      if (req.method === 'GET') return answer(res, { users: Number(url.searchParams.get('page')) > 1 ? [] : JSON.parse(await sql(`SELECT coalesce(json_agg(json_build_object('id', id, 'email', email, 'app_metadata', raw_app_meta_data)), '[]') FROM auth.users;`)) })
+      if (body.password !== password) return refused(res, 422, 'weak_password')
+      if (managed[1]) return answer(res, { id: managed[1] })
+      const id = randomUUID()
+      await sql(`INSERT INTO auth.users (id, email, raw_user_meta_data, raw_app_meta_data) VALUES (:'id', :'email', :'user', :'app');`, { id, email: body.email, user: JSON.stringify(body.user_metadata ?? {}), app: JSON.stringify(body.app_metadata ?? {}) })
+      return answer(res, { id })
+    }
+    if (url.pathname !== '/auth/v1/token') return refused(res, 404, 'not_found')
     if (url.searchParams.get('grant_type') === 'password') {
       const person = await sql(`SELECT id FROM auth.users WHERE email = :'email';`, { email: String(body.email) })
       return person && body.password === password ? answer(res, await openSession(person, { secret, seconds: settings.seconds })) : refused(res, 400, 'invalid_credentials')
@@ -223,13 +234,14 @@ async function answers(address, from, why) {
   throw new Error(`${address} does not answer\n${why()}`)
 }
 
-/** `host`: the name the website is given for itself and for Auth. */
-export async function start({ host, fresh = false, seconds = 3600 }) {
+/** `host`: the name the website is given for itself and for Auth. `port`: another one than the app asks, for something in between. */
+export async function start({ host, port = SITE_PORT, fresh = false, seconds = 3600 }) {
   if (fresh) for (const name of ['db', 'secrets.json']) rmSync(path.join(HOME, name), { recursive: true, force: true })
   mkdirSync(HOME, { recursive: true })
   const kept = path.join(HOME, 'secrets.json')
   if (!existsSync(kept)) writeFileSync(kept, JSON.stringify({ secret: randomBytes(32).toString('hex'), password: randomBytes(4).toString('hex') }), { mode: 0o600 })
   const { secret, password } = JSON.parse(readFileSync(kept, 'utf8'))
+  writeFileSync(path.join(HOME, 'service-key'), serviceKey(secret), { mode: 0o600 })
   const settings = { seconds }
   await database()
   await postgrest(secret)
@@ -238,10 +250,10 @@ export async function start({ host, fresh = false, seconds = 3600 }) {
   await once(auth, 'listening')
   ends.push(() => { auth.close(); auth.closeAllConnections() })
   const site = `http://${host}:${SITE_PORT}`
-  const next = child(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-p', String(SITE_PORT)], { cwd: ROOT, env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://${host}:${AUTH_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'trial', NEXT_PUBLIC_SITE_URL: site, SUPABASE_SERVICE_ROLE_KEY: serviceKey(secret), NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' } })
+  const next = child(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-p', String(port)], { cwd: ROOT, env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://${host}:${AUTH_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'trial', NEXT_PUBLIC_SITE_URL: site, SUPABASE_SERVICE_ROLE_KEY: serviceKey(secret), NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' } })
   let said = ''
   for (const stream of [next.stdout, next.stderr]) stream.on('data', part => { said = (said + part).slice(-4000) })
-  await answers(`http://127.0.0.1:${SITE_PORT}/version`, next, () => said)
+  await answers(`http://127.0.0.1:${port}/version`, next, () => said)
   return { site, secret, password, settings, said: () => said }
 }
 

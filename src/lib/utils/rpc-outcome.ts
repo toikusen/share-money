@@ -1,6 +1,15 @@
 import { accessError, type AccessError } from '@/lib/utils/access'
 
-type DbError = { message: string; code?: string }
+type DbError = { message: string; code?: string; details?: string | null }
+
+/** The fields that the database refuses words in (0039) */
+const TEXT_FIELDS: Record<string, string> = { name: '「名稱」', ledger: '「帳本名稱」', title: '「費用名稱」', note: '「備註」' }
+
+/** What to say when the filter refused a text, or null when it was something else. */
+function refusedText({ details }: DbError): string | null {
+  const field = /^TEXT_REFUSED:(\w+)$/.exec(details ?? '')?.[1]
+  return field ? `${TEXT_FIELDS[field] ?? '文字'}裡有不適合的文字，這次沒有存。請換個寫法；如果是誤擋，請從「聯絡我們」告訴我們。` : null
+}
 
 /**
  * Whether an error came from the database itself, so that the write was rolled
@@ -15,7 +24,7 @@ export function isRefusal({ code = '' }: { code?: string }): boolean {
 export function writeError(error: DbError, text: string): { error: string; unsure?: true } | AccessError {
   const access = accessError(error)
   if (access) return access
-  if (isRefusal(error)) return { error: text }
+  if (isRefusal(error)) return { error: refusedText(error) ?? text }
   console.error('Unknown outcome of a write', error.code, error.message)
   return { error: UNSURE, unsure: true }
 }

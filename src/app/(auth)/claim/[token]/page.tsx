@@ -1,6 +1,8 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { claimOfflineMemberAction } from '@/lib/actions/members'
+import { BlockedInside } from '@/components/blocks/Blocking'
+import { blockedInLink } from '@/lib/hidden'
 import { SafeForm } from '@/components/SafeForm'
 import { createClient } from '@/lib/supabase/server'
 import { claimErrorMessage } from '@/lib/utils/offline-member'
@@ -22,6 +24,8 @@ export default async function ClaimPage({
 
   const { data } = await supabase.rpc('peek_member_claim', { p_token: token })
   const peek = (data as Peek[] | null)?.[0]
+  // null = cannot be told, and then nobody goes on as if there was nobody
+  const blocked = !!peek && await blockedInLink(token).catch((error: unknown) => { console.error('Failed to ask who is in there', error); return null })
 
   async function claim() {
     'use server'
@@ -40,6 +44,12 @@ export default async function ClaimPage({
             <Link href="/trips" className="text-accent text-sm font-semibold hover:text-accent-deep transition-colors">
               返回我的帳本
             </Link>
+          </>
+        ) : blocked === null ? (
+          <>
+            <h1 className="text-xl font-bold text-ink">暫時讀不到帳本</h1>
+            <p className="text-sm text-ink-2">請稍等一下再試一次，你還沒有加入。</p>
+            <Link href={`/claim/${encodeURIComponent(token)}`} className="text-accent text-sm font-semibold">再試一次</Link>
           </>
         ) : peek.current_name ? (
           // Already a member: only the trip creator merges (0030), the RPC refuses.
@@ -61,6 +71,7 @@ export default async function ClaimPage({
             {errorCode && (
               <p role="alert" className="w-full text-sm text-owe bg-owe/5 rounded-lg px-3 py-2">{claimErrorMessage(errorCode)}</p>
             )}
+            {blocked && <BlockedInside />}
             <SafeForm action={claim} className="w-full">
               <button
                 type="submit"

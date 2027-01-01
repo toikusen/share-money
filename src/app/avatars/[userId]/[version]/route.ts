@@ -11,10 +11,10 @@ const noImage = (status: 404 | 503) =>
  * An uploaded photo, for its owner and people who share a trip with them (the
  * RPC decides). Signed out, not yours to see, replaced and never existed all
  * get the same 404. The browser keeps a copy but asks here every time, and only
- * hears "unchanged" (304) after the same check.
+ * hears "unchanged" (304) after the same check. The iPhone app shows no photos and gets none.
  */
 export async function GET(request: Request, context: { params: Promise<{ userId: string; version: string }> }) {
-  return isFromApp(request) ? answerApp(request, () => photoFor(request, context)) : photoFor(request, context)
+  return isFromApp(request) ? answerApp(request, async () => noImage(404)) : photoFor(request, context)
 }
 
 export const OPTIONS = preflight('GET', 'authorization')

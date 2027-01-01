@@ -11,7 +11,7 @@
 - **登入只有一個地方管**（`session.ts`）：存 Keychain（只限這台手機、解鎖過才讀得到），要 token 的都問它，同時要換新時共用同一次。等 token 的時候登入換了人，那個請求拿到的是「要登入」，不會拿到新的人的 token。
 - **還沒通知伺服器的登出是一份清單**，也在 Keychain。同時間只通知一輪，途中加進來的接著處理；每一筆各自成功才拿掉。清單上有的登入一律當成已登出，就算 Keychain 裡還刪不掉。
 - **推播歸屬**（`device.ts`）：要先向 Apple 註冊才拿得到識別碼，拿到才能告訴伺服器，所以伺服器回答之前手機已經註冊了。伺服器拒絕或沒有回答時取消註冊；同一次登入再存一次失敗時才保留原本的。**剩下的空檔**：前一個人的登出還沒通知到伺服器時，從註冊到伺服器回答的這段時間（每次重試也有一次），給前一個人的通知還是可能送到；App 沒開或在背景時 iOS 會直接顯示。App 自己不處理這些通知。
-- **點通知**（`taps.ts`）：App 關著時點通知，點擊會比登入資料早到，先留著；登入讀好、而且伺服器確認過這支手機屬於這次登入才打開。「確認過」包括上次開 App 時確認的，所以離線也能打開。被拒絕、沒開通知權限、登出、換人、使用者已經去了別的畫面，就丟掉。
+- **點通知**（`taps.ts`）：App 關著時點通知，點擊會比登入資料早到，先留著；登入讀好、而且伺服器確認過這支手機屬於這次登入才打開。「確認過」包括上次開 App 時確認的，所以離線也能打開。被拒絕、沒開通知權限、登出、換人、使用者已經去了別的畫面、或等了超過 15 秒，就丟掉。正在填東西或有視窗開著時不跳走，下方出現「打開」（見 [3D 第一段](SHARE-IOS-3D-1-notices.md)）。
 - **原生部分是一個自己的外掛**（`ShellPlugin.swift`）：導覽列、Keychain、推播、Google 登入。網站的彈出視窗在 App 裡是整頁，標題和「取消」搬到原生導覽列。從左緣滑回上一頁也是自己接的：WebKit 內建的手勢遇到只差 `#` 的網址，會把頁面滑走卻不返回（iOS 27.0 模擬器實測）。
 - **帳本清單按年份分段，和網站是同一個元件**（`TripList`、`TripDates`，規則在 `src/lib/utils/trip-dates.ts`）。帳本名稱長到原生導覽列放不下時，帳本頁最上面會再完整寫一次。
 - **試用版和正式版是兩份打包**：Debug 放 `dist/trial`、用 `Info-Trial.plist`（本機網路例外只在這裡）；Release 放 `dist/release`、用 `Info.plist`。位址不對就不打包：試用版只收 `localhost`、`.local` 和私人網段（10、172.16～172.31、192.168），正式版只收 https。試用版沒有推播權限，所以不顯示通知那一塊。
@@ -22,7 +22,7 @@
 
 | 狀況 | 處理 | 測試 |
 |---|---|---|
-| 一打開就沒有網路 | 說「現在連不上，還沒有載入」加「再試一次」，不是白畫面 | browser「without a connection from the start」 |
+| 一打開就沒有網路 | 有上次存的資料就顯示那份，只能看（[SHARE-IOS-3D-3-offline.md](SHARE-IOS-3D-3-offline.md)）；沒有就說「現在連不上，還沒有載入」加「再試一次」，不是白畫面 | browser「without a connection from the start」 |
 | 送出後沒有回答 | 沿用網站「不確定有沒有存到」；內容和編號留在手機，App 被關掉再打開也在，再送是同一筆 | browser「no answer, the app is ended, sent again」 |
 | 存到了，但查不回資料 | 說已經記到、畫面還沒更新，之後自己補查 | browser「saved, but the page cannot be loaded」 |
 | 存檔前發出的查詢比較晚回來 | 只用最新一次查詢的資料，舊的等它 | browser「data from before saving…」 |
@@ -31,7 +31,7 @@
 | 換新遇到 500、逾時、怪回應 | 不算登出；這次沒送出，照實說，可以再送 | session「that cannot…」一組、browser「no new token to be had」 |
 | 登入真的失效 | 留住畫面和打到一半的內容，蓋上登入頁；手機取消註冊推播；同一個人登回來繼續 | browser「the login ends while typing」、session「ends the login」 |
 | 幾個地方同時要換 token | 共用同一次換新 | session「renewed once for everybody」 |
-| 換新的途中登出 | 晚到的 token 不採用 | session「renewed after signing out」 |
+| 換新的途中登出 | 晚到的 token 不會變回登入，只用來結束那次登入 | session「renewed after signing out」、「signing out while the token is being renewed」 |
 | 等 token 的途中換了人 | 當成要登入，不送出；被拒後要再拿一次時也一樣 | session「of somebody who signed in meanwhile」、browser「a request of the one before」 |
 | 換新只收到標頭，內容一直沒來 | 內容也算進 10 秒；之後可以再換 | session「whose answer begins but never ends」 |
 | 登出時沒有網路 | 手機上一定登出；記著還沒通知伺服器，下一個人登入前先補 | session「without a connection signs out here」 |

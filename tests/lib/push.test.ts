@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest
 const { build, prune, subs } = vi.hoisted(() => ({ build: vi.fn(), prune: vi.fn(), subs: { list: [] as unknown[], wait: null as unknown } }))
 vi.mock('@block65/webcrypto-web-push', () => ({ buildPushPayload: build }))
 vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({ from: () => ({ select: () => ({ in: () => ({ order: async () => { await subs.wait; return { data: subs.list, error: null } } }) }), delete: () => ({ in: prune }) }) }),
+  createAdminClient: () => ({ rpc: () => ({ abortSignal: async () => ({ data: [], error: null }) }), from: () => ({ select: () => ({ in: () => ({ order: async () => { await subs.wait; return { data: subs.list, error: null } } }) }), delete: () => ({ in: prune }) }) }),
 }))
 import { sendPushToUsers } from '@/lib/push'
 
@@ -84,7 +84,7 @@ it('counts the time from the start of the background work, lookups included', as
   expect(warn.mock.calls).toEqual([['Push notices given up', { outOfTime: 24, overLimit: 0 }]])
 })
 
-it('stays below 50 connections, and reaches everybody on their newest device first', async () => {
+it('leaves 16 of 50 connections for the database, and reaches everybody on their newest device first', async () => {
   const people = Array.from({ length: 20 }, (_, i) => `u${i}`)
   // Newest first, the way they are asked for: u0 has 40 devices newer than anyone else's
   subs.list = [...people.flatMap(user => Array.from({ length: user === 'u0' ? 40 : 2 }, (_, i) => ({ id: `${user}-${i}`, user_id: user, endpoint: `https://push.test/${user}/${i}`, p256dh: 'p', auth: 'a' })))]
@@ -92,7 +92,7 @@ it('stays below 50 connections, and reaches everybody on their newest device fir
   await sendPushToUsers(people, payload, Date.now())
   const urls = push.mock.calls.map(([url]) => String(url))
   expect(urls.slice(0, 20).sort()).toEqual(people.map(user => `https://push.test/${user}/0`).sort())
-  expect(urls).toHaveLength(35)
+  expect(urls).toHaveLength(34)
   expect(prune).toHaveBeenCalledTimes(1)
-  expect(warn.mock.calls).toEqual([['Push notices given up', { outOfTime: 0, overLimit: 78 - 35 }]])
+  expect(warn.mock.calls).toEqual([['Push notices given up', { outOfTime: 0, overLimit: 78 - 34 }]])
 })

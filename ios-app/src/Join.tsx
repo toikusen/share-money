@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { BlockedInside } from '@/components/blocks/Blocking'
 import { TroubleNote } from '@/components/TroubleNote'
 import type { AppClaim, AppJoin } from '@/lib/app-ledger'
 import { forget, keep, readKept } from '@/lib/submission'
@@ -8,6 +9,7 @@ import { refreshInPlace } from '@/lib/utils/refresh'
 import { write, type Trouble } from '@/lib/write'
 import { session } from './boot'
 import { invite, inviteIn } from './invite'
+import { SiteLinks } from './SiteLinks'
 import { useRouter } from 'next/navigation'
 
 const mainButton = 'min-h-14 w-full rounded-xl bg-accent px-4 py-3 text-lg font-semibold text-white wrap-anywhere disabled:opacity-50'
@@ -21,23 +23,26 @@ function Card({ title, text, children }: { title: string; text?: string; childre
         {text && <p className="mt-2 text-[1.0625rem] leading-relaxed text-ink-2 text-pretty wrap-anywhere">{text}</p>}
       </div>
       {children}
+      <SiteLinks pages={['contact']} />
     </main>
   )
 }
 
-/** Only links of our own website; a tap on one in another app still opens the browser. */
+/** Only links of our own website. Also for those that open the browser when tapped, as in some other apps. */
 export function PasteInvite() {
   const router = useRouter()
   const [text, setText] = useState(invite.get)
   const [wrong, setWrong] = useState(false)
   useEffect(() => invite.onUsed(path => setText(now => inviteIn(now, __SITE__) === path ? '' : now)), [])
+  // One was tapped elsewhere while this is on the screen. What somebody is typing stays.
+  useEffect(() => invite.onKept((before, text) => setText(now => now === before ? text : now)), [])
 
   function open(event: React.FormEvent) {
     event.preventDefault()
     const path = inviteIn(text, __SITE__)
     setWrong(!path)
     if (!path) return
-    invite.keep(text)
+    invite.keep(text, session.getState().user)
     router.push(path)
   }
 
@@ -107,7 +112,7 @@ export function Join({ data, token }: { data: AppJoin; token: string }) {
       <button type="button" onClick={() => enter(joined)} className={mainButton}>打開帳本</button>
     </Card>
   )
-  const note = <TroubleNote trouble={trouble} onChange={setTrouble} />
+  const note = <>{data.blocked && <BlockedInside />}<TroubleNote trouble={trouble} onChange={setTrouble} /></>
   if (view.kind === 'confirm') {
     const { offline_id: id, member_name: name } = view.candidate
     return (
@@ -188,6 +193,7 @@ export function Claim({ data, token }: { data: AppClaim; token: string }) {
   )
   return (
     <Card title={`以「${member}」的身分加入`} text={`你會加入《${trip}》，沿用 ${data.expense_count} 筆帳目。帳本裡會改顯示你帳號的名字。`}>
+      {data.blocked && <BlockedInside />}
       <TroubleNote trouble={trouble} onChange={setTrouble} />
       <button type="button" disabled={busy} onClick={() => claim({ trip, member, since })} className={mainButton}>{busy ? '加入中…' : '確認'}</button>
     </Card>

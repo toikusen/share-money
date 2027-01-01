@@ -1,6 +1,6 @@
 # The iPhone app
 
-A Capacitor app with its own bundle that reuses the components of the website. How it works and what happens when something fails: [docs/design/SHARE-IOS-2C-app.md](../docs/design/SHARE-IOS-2C-app.md).
+A Capacitor app with its own bundle that reuses the components of the website. How it works and what happens when something fails: [docs/design/SHARE-IOS-2C-app.md](../docs/design/SHARE-IOS-2C-app.md). What is kept for looking at without a connection, and when it goes: [docs/design/SHARE-IOS-3D-3-offline.md](../docs/design/SHARE-IOS-3D-3-offline.md). Going back to where a page was left, pulling down and the vibration: [docs/design/SHARE-IOS-3D-4-feel.md](../docs/design/SHARE-IOS-3D-4-feel.md).
 
 ```
 npm ci                      # in the folder above, then here too
@@ -13,6 +13,21 @@ npm run test:browser        # WebKit without a window; needs Postgres 17
 npm run test:release        # nothing of the trial in the release; also takes the path of an App.app
 npx vitest run ios-app      # in the folder above
 ```
+
+## On a simulator
+
+`ios/UITests` is an Xcode project of its own, so that nothing of it gets into the app. It presses its way through the trial app: the native bar, swiping back, the keyboard, the share sheet, and what happens without an answer.
+
+```
+TRIAL_HOST=localhost npm run build:trial
+D=$(mktemp -d); S="generic/platform=iOS Simulator"
+xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug -derivedDataPath $D -destination "$S" CODE_SIGN_IDENTITY=-
+xcodebuild build-for-testing -project ios/UITests/UITests.xcodeproj -scheme UITests -derivedDataPath $D -destination "$S"
+xcrun simctl boot <udid>; xcrun simctl install <udid> $D/Build/Products/Debug-iphonesimulator/App.app
+node ios/UITests/run.mjs <udid> $D [existing folder for pictures]     # LOOK=dark ONLY=testRecord
+```
+
+`run.mjs` starts a fresh trial server, so do not run it next to `npm run trial` or the browser tests. `simctl` opens no window.
 
 ## Without the Capacitor CLI
 
@@ -30,6 +45,7 @@ Version 9 of the CLI wants a newer Node than the website uses. The native projec
 | Settings | `Info-Trial.plist`, allows plain http on the local network | `Info.plist`, https only |
 | Signing in | e-mail and password of the trial | Apple, Google, or an e-mail and password that exist already |
 | Notices | not offered: it is not signed for them | offered |
+| Invite links | open the browser; paste them | `https://sharemoney.cc/join/…` and `/claim/…` open the app, once the website has `APPLE_SIGNIN_TEAM_ID` |
 | Server | this Mac, never the real one; `TRIAL_HOST` takes `localhost`, a `.local` name or a private address | the addresses in `wrangler.toml` |
 
 ## Google

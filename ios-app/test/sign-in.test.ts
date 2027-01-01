@@ -117,6 +117,16 @@ describe('what Apple gave', () => {
     await signInWithProvider('apple'); await finishApple()
     expect(write).toHaveBeenCalledExactlyOnceWith('saveAppleGrant', 'none', null)
   })
+  it('Auth refuses the login: nothing came of it, so nothing is kept', async () => {
+    auth['/token'] = () => reply({ error_code: 'bad_id_token' }, 400)
+    await signInWithProvider('apple')
+    expect(unsaved()).toBeNull()
+  })
+  it.each<[string, () => Response | Promise<Response>]>([['no answer', () => Promise.reject(new TypeError('x'))], ['a 500', () => reply({}, 500)]])('%s to the login: kept, it may have counted', async (_, answer) => {
+    auth['/token'] = answer
+    await signInWithProvider('apple')
+    expect(unsaved().code).toBe('c1')
+  })
   it('linking Google in between: still sent, and still said', async () => {
     write.mockResolvedValue({ error: 'x', unsure: true })
     await signInWithProvider('apple'); await finishApple()
@@ -176,6 +186,31 @@ describe('several people on one phone', () => {
     await session.signOut()
     as('mei', 'apple-2', 'c3'); await signInWithProvider('apple'); await finishApple()
     expect([codes(), unsaved().apple, unsaved().earlier]).toEqual([['c3'], 'apple-1', undefined])
+  })
+  it('somebody else is here after the first of two: the second is not sent as theirs', async () => {
+    write.mockResolvedValue({ error: 'x', unsure: true })
+    as('mei', 'apple-3', 'c3'); await link('apple'); await finishApple()
+    write.mockReset().mockImplementation(async () => { await session.begin(login('hua')); return { success: true, kept: true, named: false } })
+    await finishApple()
+    expect([codes(), unsaved().apple, unsaved().earlier[0].apple]).toEqual([['c3'], 'apple-2', 'apple-1'])
+  })
+  it('the Keychain cannot be read: what is in there for others stays, and the new one joins it later', async () => {
+    const before = kept.get('apple-unsaved')
+    native.read.mockRejectedValue(new Error('Keychain -25308'))
+    write.mockResolvedValue({ error: 'x', unsure: true })
+    await session.signOut()
+    as('lin', 'apple-3', 'c3'); await signInWithProvider('apple'); await finishApple()
+    expect([kept.get('apple-unsaved'), codes(), appleState.get().unsaved]).toEqual([before, ['c3'], true])
+    native.read.mockImplementation(async ({ key }) => ({ value: kept.get(key) }))
+    await finishApple()
+    expect([unsaved(), ...unsaved().earlier].map(one => [one.of, one.code])).toEqual([['lin', 'c3'], ['mei', 'c2'], ['hua', 'c1']])
+  })
+  it('the Keychain cannot be read while an account goes: only theirs goes, once it can', async () => {
+    native.read.mockRejectedValueOnce(new Error('Keychain -25308'))
+    await forgetApple('mei')
+    expect(unsaved().apple).toBe('apple-2')
+    await session.signOut(); await forgetApple('nobody')
+    expect([unsaved().apple, unsaved().earlier]).toEqual(['apple-1', undefined])
   })
   it('as an earlier version kept it, and damaged: read, and nothing to send', async () => {
     kept.set('apple-unsaved', JSON.stringify({ of: 'mei', apple: 'apple-2', code: 'c9', name: '' })); await finishApple()

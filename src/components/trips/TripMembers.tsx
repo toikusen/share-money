@@ -9,16 +9,19 @@ import { useWrite } from '@/lib/use-write'
 import { isTrouble, write } from '@/lib/write'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
+import { AboutMember, HiddenName } from '@/components/blocks/AboutMember'
+import { ReportButton } from '@/components/reports/ReportButton'
 import { BoundMember, type Binding } from './BoundMember'
 import { ManagerSettings } from './ManagerSettings'
 import { MergeMember, type MergeCandidate } from './MergeMember'
 import { MemberSheet } from './MemberSheet'
 import { AskToMerge, PickOffline, whoCanMerge } from './MergeStart'
+import { HIDDEN_NAME, nameToEdit } from '@/lib/utils/hide'
 import { releaseBlock } from '@/lib/utils/member-merge'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
 import type { Versions } from '@/lib/utils/setting'
 
-type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean; setting_versions?: Versions; manager_versions?: Versions }
+type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean; setting_versions?: Versions; manager_versions?: Versions; hidden?: boolean; blocked?: boolean }
 
 type Props = {
   tripId: string
@@ -32,8 +35,8 @@ type Props = {
   pendingReceivers: string[]
   /** 建立者和管理者才拿得到(trip_member_bindings) */
   bindings: Binding[]
-  /** 成員 id → 照片網址;沒有照片的人不在裡面 */
-  photos: Record<string, string>
+  /** 成員 id → 照片網址;沒有照片的人不在裡面。App 不放照片,不會給 */
+  photos?: Record<string, string>
   /** The app: the list and what can be done are the page itself, and links go through the phone's share sheet. Answers whether it opened. */
   share?: (url: string) => Promise<boolean>
 }
@@ -56,12 +59,20 @@ type Dialog =
   | { kind: 'merge-ask' }
   | { kind: 'member'; member: Member }
   | { kind: 'bound'; member: Member; binding: Binding }
+  /** Anybody else with an account: there is only reporting */
+  | { kind: 'other'; member: Member }
   // `members` as they were on opening: the result still names someone who is gone after the refresh
   | { kind: 'merge'; member: Member; members: Member[]; candidates: MergeCandidate[] }
   | null
 
-/** 一列三個入口:成員名單(點臨時或綁定過的人看小卡)、「＋ 成員」選單、操作紀錄 */
-export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos, share }: Props) {
+/** Somebody in an open dialog, by the name that is shown by now: reporting hides it while the dialog stays open. */
+export function asSeenNow(members: Member[], opened: Member): Member {
+  const now = members.find(m => m.id === opened.id)
+  return now ? { ...opened, display_name: now.display_name, hidden: now.hidden, blocked: now.blocked } : opened
+}
+
+/** 一列三個入口:成員名單(點別人看小卡)、「＋ 成員」選單、操作紀錄 */
+export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos = {}, share }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -117,7 +128,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     setConfirmRemove(false)
     setClaim(null)
     setLooked(false)
-    setName(next?.kind === 'member' ? next.member.display_name : '')
+    setName(next?.kind === 'member' ? nameToEdit(next.member) : '')
     if (next?.kind === 'member') rename.current = newAttempt(next.member.setting_versions)
     setDialog(next)
   }
@@ -167,7 +178,8 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     }, false)
   }
 
-  const member = dialog?.kind === 'member' ? dialog.member : null
+  const member = dialog?.kind === 'member' ? asSeenNow(members, dialog.member) : null
+  const person = dialog?.kind === 'other' || dialog?.kind === 'bound' ? asSeenNow(members, dialog.member) : null
   const own = askedFrom === dialog ? trouble : null
   // Not while this very card waits for the answer
   const mustLook = !!member && lookFirst.includes(member.id) && !(isPending && askedFrom === dialog)
@@ -189,11 +201,11 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
         )
         return (
           <li key={m.id}>
-            {offline || binding ? (
+            {offline || binding || (m.id !== currentUserId && !m.deleted_at) ? (
               <button
                 type="button"
-                onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
-                aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
+                onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: offline ? 'member' : 'other', member: m })}
+                aria-label={offline ? `${m.display_name}（臨時成員）` : binding && `${m.display_name}（綁定自「${binding.offline_name}」）`}
                 className="flex w-full min-h-14 items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fill focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {row}
@@ -276,11 +288,17 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
         </MemberSheet>
       )}
 
+      {dialog?.kind === 'other' && (
+        <MemberSheet title={person!.display_name} step="other" onClose={() => setDialog(null)}>
+          <AboutMember tripId={tripId} member={person!} onDone={() => setDialog(null)} />
+        </MemberSheet>
+      )}
+
       {dialog?.kind === 'bound' && (
         <BoundMember
           tripId={tripId}
-          member={{ id: dialog.member.id, name: dialog.member.display_name }}
-          binding={dialog.binding}
+          member={{ id: person!.id, name: person!.display_name, hidden: person!.hidden, blocked: person!.blocked }}
+          binding={person!.hidden ? { ...dialog.binding, offline_name: HIDDEN_NAME } : dialog.binding}
           self={dialog.member.id === currentUserId}
           isCreator={isCreator}
           blocked={releaseBlock({
@@ -361,7 +379,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
               臨時成員不用帳號、不用登入，可以當付款人和分攤人。分攤給他的費用會直接計入結算，由記帳的人負責，紀錄頁會留下是誰記的。
             </p>
 
-            {member && canManage && (
+            {member && canManage && !share && (
               <AvatarEditor id={member.id} name={member.display_name} photo={photos[member.id] ?? null} guest />
             )}
 
@@ -374,7 +392,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
                 maxLength={20}
                 required
                 autoFocus
-                placeholder="例如：媽媽"
+                placeholder={member?.hidden ? '名字已收起，要改請填新的' : '例如：媽媽'}
                 className={inputClass}
               />
             </div>
@@ -406,6 +424,11 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
                 這位已經用自己的帳號加入了
               </button>
             )}
+
+            {member?.hidden && <HiddenName tripId={tripId} member={member} onDone={() => setDialog(null)} />}
+            {member && <ReportButton kind="member" tripId={tripId} targetId={member.id} label="檢舉這位成員的名字"
+              // Not what was typed meanwhile, only the name that is hidden now
+              onSent={() => setName(typed => (typed === member.display_name ? '' : typed))} />}
 
             {member && canManage && (
               <div className="border-t border-edge pt-4 flex flex-col gap-2">

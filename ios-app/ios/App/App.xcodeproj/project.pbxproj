@@ -16,6 +16,7 @@
 		9575E847302683C1004C1ED7 /* ShellViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* ShellViewController.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 		9575E84A302683D7004C1ED7 /* ShellPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E84B302683D7004C1ED7 /* ShellPlugin.swift */; };
+		9575E850302683D7004C1ED7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9575E84F302683D7004C1ED7 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,6 +32,7 @@
 		9575E84B302683D7004C1ED7 /* ShellPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellPlugin.swift; sourceTree = "<group>"; };
 		9575E84D302683D7004C1ED7 /* Info-Trial.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Trial.plist"; sourceTree = "<group>"; };
 		9575E84E302683D7004C1ED7 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		9575E84F302683D7004C1ED7 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -74,6 +76,7 @@
 				9575E84B302683D7004C1ED7 /* ShellPlugin.swift */,
 				504EC3131FED79650016851F /* Info.plist */,
 				9575E84D302683D7004C1ED7 /* Info-Trial.plist */,
+				9575E84F302683D7004C1ED7 /* PrivacyInfo.xcprivacy */,
 				9575E84E302683D7004C1ED7 /* App.entitlements */,
 			);
 			path = App;
@@ -147,6 +150,7 @@
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
+				9575E850302683D7004C1ED7 /* PrivacyInfo.xcprivacy in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

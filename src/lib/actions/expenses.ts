@@ -1,6 +1,8 @@
 // src/lib/actions/expenses.ts
 'use server'
 
+import { loadHidden } from '@/lib/hidden'
+import { nameSeen } from '@/lib/utils/hide'
 import { getCaller } from '@/lib/supabase/caller'
 import { accessError, type AccessError } from '@/lib/utils/access'
 import { createClient } from '@/lib/supabase/server'
@@ -104,7 +106,12 @@ async function payerAndShares(supabase: SupabaseClient, now: ExpenseNow, sent: S
   if (error) console.error('Failed to load who shares an expense', error)
   if (error || !members.some(m => m.user_id === me)) return ''
 
-  const nameOf = (id: string) => (id === me ? '你' : members.find(m => m.user_id === id)?.profiles?.display_name)
+  const hidden = await loadHidden().catch(err => { console.error('Failed to load what is hidden', err) })
+  if (!hidden) return ''
+  const nameOf = (id: string) => {
+    const name = members.find(m => m.user_id === id)?.profiles?.display_name
+    return id === me ? '你' : name && nameSeen(hidden, id, name)
+  }
   const differs = (s: SplitInput) => Number(sent.find(o => o.user_id === s.user_id)?.amount ?? 0) !== Number(s.amount)
   const shares = now.expense_splits.filter(s => s.amount > 0).sort((a, b) =>
     Number(b.user_id === me) - Number(a.user_id === me) || Number(differs(b)) - Number(differs(a)) || b.amount - a.amount)

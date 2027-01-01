@@ -43,6 +43,8 @@ type Props = {
   /** Both null: no chart and no groups, one list from new to old */
   startDate: string | null
   endDate: string | null
+  /** Only to look at: nothing can be changed, reported or asked for */
+  readOnly?: boolean
 }
 
 // Device time zone never changes within a session; nothing to subscribe to.
@@ -62,7 +64,7 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 /** 費用明細: total, daily chart, the expenses by day, and repayments in a list of their own. */
-export function ExpenseList({ tripId, expenses, members, currentUserId, exchangeRate, foreignCurrency, startDate, endDate }: Props) {
+export function ExpenseList({ tripId, expenses, members, currentUserId, exchangeRate, foreignCurrency, startDate, endDate, readOnly = false }: Props) {
   // The server renders in Asia/Taipei (undefined); in the browser days and
   // times follow the device, so they match what people typed.
   const timeZone = useSyncExternalStore(
@@ -293,7 +295,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
       )}
 
       {spending.length === 0
-        ? <p className="py-10 text-center text-base text-ink-2">還沒有費用，點「記一筆」開始</p>
+        ? <p className="py-10 text-center text-base text-ink-2">{readOnly ? '還沒有費用' : '還沒有費用，點「記一筆」開始'}</p>
         : visible.length === 0
           ? <p className="py-8 text-center text-base text-ink-2">沒有與你相關的費用</p>
           : hasDates
@@ -331,6 +333,7 @@ export function ExpenseList({ tripId, expenses, members, currentUserId, exchange
           onEdit={current.created_by === currentUserId && current.kind === 'expense' ? () => setDialog({ id: current.id, edit: current }) : null}
           canDelete={current.created_by === currentUserId && !settlementLocked(current)}
           onClose={closeDialog}
+          readOnly={readOnly}
         />
       )}
       {editing && (

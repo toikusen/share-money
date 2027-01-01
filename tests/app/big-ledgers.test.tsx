@@ -22,6 +22,7 @@ vi.mock('@/components/expenses/AddExpenseModal', () => ({ AddExpenseModal: () =>
 vi.mock('@/components/expenses/ExpenseList', () => ({ ExpenseList: (p: { expenses: { id: string }[] }) => { db.shown = p.expenses.map(e => e.id); return null } }))
 vi.mock('@/components/balance/RecordSettlementButton', () => ({ RecordSettlementButton: (p: { suggestedTWD: number }) => <i>{`[form ${p.suggestedTWD}]`}</i> }))
 vi.mock('@/lib/avatars', () => ({ loadTripPhotos: async () => ({}) }))
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: db.me }),
   createClient: async () => ({ from: (table: string) => (table === 'expense_splits' ? waitingForMe() : theLedger()), rpc: async () => ({ data: [], error: null }) }),

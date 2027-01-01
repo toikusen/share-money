@@ -1,6 +1,8 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { joinTripAction, joinTripAsAction } from '@/lib/actions/members'
+import { BlockedInside } from '@/components/blocks/Blocking'
+import { blockedInLink } from '@/lib/hidden'
 import { SafeForm } from '@/components/SafeForm'
 import { createClient } from '@/lib/supabase/server'
 import { joinView, peekOutcome, type JoinCandidate } from '@/lib/utils/join'
@@ -27,7 +29,9 @@ export default async function JoinPage({
 
   const joinPath = `/join/${encodeURIComponent(token)}`
   const { data, error: peekError } = await supabase.rpc('peek_trip_invite', { p_invite_token: token })
-  const outcome = peekOutcome(peekError)
+  const peeked = peekOutcome(peekError)
+  const blocked = peeked === 'ok' && await blockedInLink(token).catch((error: unknown) => { console.error('Failed to ask who is in there', error); return null })
+  const outcome = blocked === null ? 'failed' : peeked
   if (outcome === 'invalid') redirect('/join/invalid')
   if (outcome === 'failed') {
     console.error('Failed to load invite', peekError)
@@ -73,6 +77,7 @@ export default async function JoinPage({
         <h1 className="text-2xl font-bold text-ink leading-snug break-words max-w-full">你是「{name}」嗎？</h1>
         <p className="text-lg text-ink-2 leading-relaxed break-words max-w-full">加入後，「{name}」的帳會算在你身上。</p>
         <p className="text-[15px] text-ink-3 leading-relaxed">帳本會改成顯示你帳號的名字，也會通知其他成員。選錯了，可以請帳本建立者或管理者解除。</p>
+        {blocked && <BlockedInside />}
         <SafeForm action={joinAs} className="w-full">
           <button type="submit" className={`${primaryClass} break-words`}>對，我是「{name}」</button>
         </SafeForm>
@@ -86,6 +91,7 @@ export default async function JoinPage({
       <Card>
         <Heading title="你是裡面的哪一位？" text="帳本裡已經有人幫這些人記帳。請選你自己。" />
         <Notice text={view.notice} />
+        {blocked && <BlockedInside />}
         <ul className="w-full flex flex-col gap-2.5">
           {view.candidates.map(c => (
             <li key={c.offline_id}>
@@ -119,6 +125,7 @@ export default async function JoinPage({
         <p className="text-sm text-ink-3">點下方按鈕加入此帳本</p>
       </div>
       <Notice text={view.notice && `${view.notice}${view.canPick ? '' : '你可以用新成員的身分加入。'}`} />
+      {blocked && <BlockedInside />}
       <SafeForm action={join} className="w-full">
         <button
           type="submit"

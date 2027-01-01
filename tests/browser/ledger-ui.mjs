@@ -16,7 +16,7 @@ import { once } from 'node:events'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium, webkit } from 'playwright-core'
-import { countOf, restAnswer } from '../fake-ledger.mjs'
+import { countOf, newHiding, restAnswer } from '../fake-ledger.mjs'
 import { endWithMe } from './leave-nothing.mjs'
 
 const APP_PORT = Number(process.env.APP_PORT ?? 3277)
@@ -216,7 +216,7 @@ const api = http.createServer(async (req, res) => {
   if (!pathname.startsWith('/rest/') && !pathname.startsWith('/auth/')) { res.writeHead(404).end(); return }
   const { email } = JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url'))
   const result = pathname.startsWith('/auth/') ? { id: 'me', aud: 'authenticated', role: 'authenticated', email }
-    : restAnswer(url, table => answer(email.split('@')[0], table, raw ? JSON.parse(raw) : {}))
+    : restAnswer(url, table => answer(email.split('@')[0], table, raw ? JSON.parse(raw) : {}), trips.get(email.split('@')[0]).hiding, raw ? JSON.parse(raw) : {})
   res.writeHead(200, { 'content-type': 'application/json', ...countOf(result) }).end(JSON.stringify(result))
 })
 
@@ -248,7 +248,7 @@ const doubleText = () => {
 let opened = 0
 async function open(browser, ledger, { page: which = '', at, width = 390, text = 1, creator = 'me', init, timeZone = TIME_ZONE, change, now } = {}) {
   const tripId = `${ledger}-${++opened}`
-  trips.set(tripId, { people: ['me', 'mei', 'ming', 'fen'], creator, ...LEDGERS[ledger]() })
+  trips.set(tripId, { people: ['me', 'mei', 'ming', 'fen'], creator, hiding: newHiding(), ...LEDGERS[ledger]() })
   change?.(trips.get(tripId))
   const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true, timezoneId: timeZone, reducedMotion: 'reduce', serviceWorkers: 'block' })
   await context.addCookies([{ name: 'sb-localhost-auth-token', value: sessionCookie(tripId), domain: 'localhost', path: '/' }])
@@ -678,8 +678,71 @@ const TESTS = {
     const other = await open(browser, 'five', { creator: 'mei' })
     await other.page.getByRole('button', { name: '設定', exact: true }).click()
     const allowed = (await other.page.getByRole('dialog').getByRole('button').allInnerTexts()).join()
-    check(allowed === '關閉,更新匯率', allowed)
+    check(allowed === '關閉,更新匯率,檢舉這本帳本的名稱', allowed)
     await other.page.context().close()
+  },
+
+  async 'blocked, then reported: the name goes, no amount moves, and it all comes back'(browser) {
+    // 兩晚住宿 is written by 小美, whom I owe
+    const { page } = await open(browser, 'five', { change: trip => { trip.rows[2].created_by = 'mei' } })
+    const ledger = page.url(), dialog = page.getByRole('dialog')
+    const amounts = text => text.match(/(NT\$|¥) ?[\d,.]+/g).join()
+    const go = async url => { await page.goto(url); await page.waitForLoadState('networkidle'); return textOf(page) }
+    const openMei = async () => {
+      await page.getByRole('button', { name: /^4 人/ }).click()
+      await dialog.getByRole('button', { name: /張小美/ }).click()
+    }
+    // Only today is open at first, and 兩晚住宿 is of another day
+    const withItsDay = async () => {
+      await bar(page, -2).click()
+      await page.locator(`[data-group="${day(-2)}"] [data-expense]`).waitFor()
+      return textOf(page)
+    }
+    const goLedger = async () => { await go(ledger); return withItsDay() }
+    const before = await withItsDay()
+    check(before.includes('你要給張小美') && before.includes('兩晚住宿'), before)
+
+    await openMei()
+    await dialog.getByRole('button', { name: '封鎖這位成員' }).click()
+    check((await dialog.innerText()).includes('金額不會變'), 'says first what it does')
+    await shot(page, 'block-asking')
+    await dialog.getByRole('button', { name: '確定封鎖' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByText('已封鎖的成員 mei').first().waitFor()
+    await shot(page, 'blocked', true)
+    for (const seen of [await withItsDay(), await goLedger()]) {
+      check(!/張小美|兩晚住宿/.test(seen) && seen.includes('你要給已封鎖的成員 mei') && seen.includes('已收起的費用'), seen)
+      check(amounts(seen) === amounts(before), `amounts: ${amounts(seen)}, before ${amounts(before)}`)
+    }
+    await page.getByRole('button', { name: /已收起的費用/ }).click()
+    await dialog.getByRole('button', { name: /^看原文/ }).click()
+    await dialog.getByText('兩晚住宿').waitFor()
+    await shot(page, 'blocked-original')
+
+    const settings = await go(`${APP}/settings`)
+    check(settings.includes('已封鎖的成員 mei') && !settings.includes('張小美'), settings)
+    await shot(page, 'blocked-settings', true)
+    await page.getByRole('button', { name: /^解除封鎖/ }).click()
+    await page.getByText('沒有封鎖任何人。').waitFor()
+    const unblocked = await goLedger()
+    check(unblocked === before, `unblocked: ${unblocked}`)
+
+    await openMei()
+    await dialog.getByRole('button', { name: '檢舉這位成員' }).click()
+    await dialog.getByRole('button', { name: '送出檢舉' }).click()
+    await dialog.getByText('已收到檢舉').waitFor()
+    await dialog.getByRole('heading', { name: '已檢舉的成員 mei' }).waitFor()
+    await shot(page, 'reported')
+    // Of whom was only reported the name goes, not what they wrote
+    const reported = await goLedger()
+    check(!reported.includes('張小美') && reported.includes('你要給已檢舉的成員 mei') && reported.includes('兩晚住宿'), reported)
+    check(amounts(reported) === amounts(before), `amounts: ${amounts(reported)}`)
+    check((await go(`${APP}/settings`)).includes('檢舉後收起了 1 筆'), 'the settings say how many')
+    await page.getByRole('button', { name: '全部不再收起' }).click()
+    await page.getByRole('button', { name: '確定不再收起' }).click()
+    await page.getByText('檢舉後收起了').waitFor({ state: 'detached' })
+    const shown = await goLedger()
+    check(shown === before, `shown again: ${shown}`)
   },
 
   async '記一筆 stays clear of the last row, the notice and the dialogs'(browser) {

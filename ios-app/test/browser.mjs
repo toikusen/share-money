@@ -19,6 +19,8 @@ const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PAGE = 'http://localhost:3399'
 const { ONLY, SHOTS } = process.env
 const UNSURE = /不確定有沒有記到/
+/** Text at twice its size */
+const TEXT_200 = 'html{font-size:200%} .text-xs{font-size:24px!important} .text-\\[15px\\]{font-size:30px!important}'
 const check = (condition, message) => { if (!condition) throw new Error(message) }
 const rows = title => sql(`SELECT count(*) FROM expenses WHERE title = :'title';`, { title }).then(Number)
 async function until(what, test, ms = 8_000) {
@@ -26,13 +28,14 @@ async function until(what, test, ms = 8_000) {
   throw new Error(`never: ${what}`)
 }
 
-if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'trial', '--logLevel', 'error'], { cwd: APP, env: { ...process.env, TRIAL_HOST: 'localhost' }, stdio: 'inherit' })
+// The second has what the trial leaves out: the notices, and the sign-in of the released app.
+if (!process.env.SKIP_BUILD) for (const TRIAL_WHOLE of ['', '1']) execFileSync('npx', ['vite', 'build', '--mode', 'trial', '--logLevel', 'error'], { cwd: APP, env: { ...process.env, TRIAL_HOST: 'localhost', TRIAL_WHOLE }, stdio: 'inherit' })
 
 // ---------- The Swift half ----------
 
 /** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
 function bridge() {
-  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share']
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share', 'keptNames', 'readKept', 'writeKept', 'eraseKept', 'pullDone', 'vibrate']
   const then = {}
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
   window.fromSwift = (event, value) => then[event]?.(value)
@@ -43,34 +46,41 @@ function bridge() {
   }
 }
 
-/** One iPhone. Its Keychain and storage outlive the app, as they do there. */
-async function iphone(browser, { scheme = 'light' } = {}) {
+/** One iPhone. Its Keychain, files and storage outlive the app, as they do there. */
+async function iphone(browser, { scheme = 'light', app = 'trial' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
-  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, shared: [], mayShare: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
+  const phone = { keychain: new Map(), files: new Map(), filesLocked: false, bar: {}, permission: 'prompt', registered: false, tapped: null, linked: null, locked: false, shared: [], mayShare: true, mayVibrate: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
   // Its own: the server gives a phone to the login that came last.
   const token = randomBytes(32).toString('hex')
   const swift = {
     setBar: bar => { phone.bar = bar },
-    read: ({ key }) => phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {},
+    pullDone: () => { phone.turning = false },
+    vibrate: () => { if (!phone.mayVibrate) throw new Error('no') },
+    read: ({ key }) => { if (phone.locked) throw new Error('Keychain -25308'); return phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {} },
     write: ({ key, value }) => { phone.keychain.set(key, value) },
     erase: ({ key }) => { phone.keychain.delete(key) },
+    keptNames: () => ({ names: [...phone.files.keys()] }),
+    readKept: ({ name }) => { if (phone.locked || phone.filesLocked) throw new Error('NSCocoaErrorDomain 257'); return phone.files.has(name) ? { value: phone.files.get(name) } : {} },
+    writeKept: ({ name, value }) => { if (phone.locked || phone.filesLocked) throw new Error('NSCocoaErrorDomain 513'); phone.files.set(name, value) },
+    eraseKept: ({ name }) => { if (name) phone.files.delete(name); else phone.files.clear() },
     phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: phone.providers, apple: phone.providers }),
     signInWithApple: ({ nonce }) => { if (!phone.apple) throw Object.assign(new Error('closed'), { code: 'CANCELLED' }); return { idToken: idToken({ ...phone.apple, nonce }), code: 'c1', name: phone.apple.toApp ?? '', user: phone.apple.sub } },
     signInWithGoogle: ({ nonce }) => ({ idToken: idToken({ ...phone.google, nonce }) }),
     appleState: () => ({ state: phone.appleSays }),
     noticePermission: () => ({ state: phone.permission }),
     askForNotices: () => ({ state: (phone.permission = 'granted') }),
+    openSettings: () => {},
     registerForNotices: () => { phone.registered = true; return { token } },
     unregisterForNotices: () => { phone.registered = false },
     share: ({ url }) => { if (!phone.mayShare) throw new Error('cannot open'); phone.shared.push(url) },
-    // A tap that started the app is kept until the page listens, and handed over right then.
-    listening: ({ eventName }) => { if (eventName !== 'notice') return; const kept = phone.tapped; phone.tapped = null; return kept },
+    // A tap that started the app is kept until the page listens, and handed over right then. `tapped`: a notice, `linked`: a link.
+    listening: ({ eventName }) => { const what = { notice: 'tapped', link: 'linked' }[eventName]; if (!what) return; const kept = phone[what]; phone[what] = null; return kept },
   }
   await context.exposeFunction('toSwift', (method, options) => { phone.calls.push(method); try { return swift[method](options) ?? {} } catch (error) { if (error.code) return { failed: error.code }; throw error } })
   await context.addInitScript(bridge)
   await context.route(`${PAGE}/**`, route => {
     const file = new URL(route.request().url()).pathname
-    return route.fulfill({ path: path.join(APP, 'dist/trial', file === '/' ? 'index.html' : file) })
+    return route.fulfill({ path: path.join(APP, 'dist', app, file === '/' ? 'index.html' : file) })
   })
   // The page is not at capacitor://localhost here, so say that it is.
   const cors = { 'access-control-allow-origin': PAGE, 'access-control-allow-headers': 'authorization, x-write, apikey, content-type' }
@@ -165,6 +175,39 @@ async function openPart(phone, ledger, part, title) {
   await phone.page.getByRole('link', { name: part, exact: true }).click()
   await until(title, () => phone.bar.title === title && phone.bar.swipe)
   await phone.page.getByRole('main').getByRole('button').first().waitFor()
+}
+const cut = async ({ route }) => { await route.abort(); return true }
+/** iOS ends the app, and it is opened again without a connection. */
+async function openOffline(phone) { await phone.kill(); phone.onSite = cut; await phone.open() }
+/** Signed in, and this ledger and the list are kept */
+async function keptLedger(phone, name, who) {
+  await signIn(phone, who)
+  await openLedger(phone, name)
+  const id = await phone.page.evaluate(() => window.location.hash.split('/').at(-1))
+  await until('the ledger and the list are kept', () => phone.files.has(id) && phone.files.has('trips'))
+  return id
+}
+const KEPT = /現在連不上。這是 \d+\/\d+ \d\d:\d\d 的資料，只能看，不能記。/
+/** As UIRefreshControl does it: it turns until it is told */
+const pull = phone => { check(phone.bar.pull, 'cannot be pulled'); phone.turning = true; return phone.swift('pulled', {}) }
+const stops = phone => until('it stops turning', () => !phone.turning, 22_000)
+/** Waits a moment first: one too many may come late. */
+async function felt(phone, times) { await quiet(500); const n = phone.calls.filter(name => name === 'vibrate').length; check(n === times, `vibrated ${n} times, not ${times}`) }
+/** On the page 結算. Without an amount it is all that is owed. */
+async function repay(phone, amount) {
+  await phone.page.getByRole('button', { name: '記錄我已付款' }).first().click()
+  const form = phone.page.getByRole('dialog')
+  if (amount) await form.getByLabel('金額', { exact: true }).fill(amount)
+  await form.getByRole('button', { name: '記錄我已付款' }).click()
+}
+const scrolled = phone => phone.page.evaluate(() => Math.round(window.scrollY))
+/** Scrolls down and answers with where that is */
+async function scroll(phone, y = 200) { await phone.page.evaluate(to => window.scrollTo(0, to), y); const at = await scrolled(phone); check(at > 40, `only ${at} to scroll`); return at }
+/** Somebody with a list that is longer than the screen. Answers with them and the names of their ledgers. */
+async function withManyLedgers(name) {
+  const me = await somebody(name, '週五聚餐'), names = Array.from({ length: 14 }, (_, i) => `${name}${String(i).padStart(2, '0')}`)
+  for (const ledger of names) await managed(ledger, { owner: me, other: PEOPLE.mei })
+  return { me, names }
 }
 /** The server does it, and its answer is lost. Counts how often it was asked. */
 function lose(phone, name) {
@@ -440,6 +483,160 @@ const TESTS = {
     check(await at() === '#/trips', 'opened for somebody else')
     check(phone.errors.length === 0, phone.errors.join())
   },
+  async 'notices refused, then allowed in the settings of the iPhone: registered on coming back'(browser) {
+    const phone = await iphone(browser, { app: 'trial-whole' }), { page } = phone
+    phone.permission = 'denied'
+    await page.getByRole('button', { name: '用信箱登入' }).click()
+    await signIn(phone)
+    await openSettings(phone)
+    await page.getByText('通知已關閉').waitFor()
+    await phone.shot('notices-refused')
+    await page.getByRole('button', { name: '打開 iPhone 設定' }).click()
+    await until('the settings of the iPhone', () => phone.calls.includes('openSettings'))
+    check(!phone.registered, 'registered although it is not allowed')
+    phone.permission = 'granted'
+    await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await page.getByText('通知已開啟').waitFor()
+    await phone.belongs()
+    check(phone.registered, 'not registered')
+    phone.permission = 'denied'
+    await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await page.getByText('通知已關閉').waitFor()
+    check(phone.errors.length === 0, phone.errors.join())
+  },
+  async 'a notice never takes away what is being filled in: offered instead, and gone after signing out'(browser) {
+    await managed('改設定的')
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone
+      phone.permission = 'granted'
+      await signIn(phone)
+      await page.getByText('京都五天').waitFor()
+      await phone.belongs()
+      const idOf = name => sql(`SELECT id FROM trips WHERE name = :'name';`, { name })
+      const [target, other, mine] = await Promise.all(['室友日常', '京都五天', '改設定的'].map(idOf))
+      const at = () => page.evaluate(() => window.location.hash), go = path => page.evaluate(p => { window.location.hash = p }, path)
+      const tap = () => phone.swift('notice', { url: `/trips/${target}`, opened: true })
+      const offer = page.getByText('有一則通知'), accept = async () => {
+        await page.locator('div', { has: offer }).last().getByRole('button', { name: '打開', exact: true }).click()
+        await until('the ledger of the notice', async () => await at() === `#/trips/${target}`)
+        await page.getByRole('heading', { name: '費用明細' }).waitFor()
+        check(await offer.count() === 0, 'the offer stays')
+      }
+
+      // In a window: it has to be inside, or it can neither be seen nor pressed
+      await openLedger(phone, '京都五天')
+      await fill(phone, '打到一半')
+      await tap()
+      await page.getByRole('dialog').getByText('有一則通知').waitFor()
+      await phone.shot('offer-in-form')
+      // Scrolled to its end, the button that sends is above the offer
+      await page.getByRole('dialog').evaluate(form => { form.scrollTop = form.scrollHeight })
+      const [button, box] = await Promise.all([page.getByRole('button', { name: '新增費用' }), page.getByRole('dialog').getByRole('alert').filter({ has: offer })].map(part => part.boundingBox()))
+      await phone.shot('offer-at-end-of-form')
+      check(button.y + button.height <= box.y && box.y + box.height <= 746, `the offer covers the button: ${JSON.stringify([button, box])}`)
+      check(await at() === `#/trips/${other}` && await page.getByLabel('費用名稱').inputValue() === '打到一半', 'what was typed is gone')
+      check(phone.bar.title === '記一筆' && phone.bar.left === '取消', JSON.stringify(phone.bar))
+      await page.getByRole('button', { name: '不打開' }).click()
+      await offer.waitFor({ state: 'detached' })
+      await tap()
+      // Closed without opening it: it is still there, now on the page
+      await phone.swift('left', {})
+      await page.getByRole('dialog').waitFor({ state: 'detached' })
+      await offer.waitFor()
+      await phone.shot('offer-on-page')
+      await accept()
+
+      // The shortest window, on the smallest screen and with large text: the button that sends can still be reached
+      await page.setViewportSize({ width: 320, height: 600 })
+      const large = await page.addStyleTag({ content: TEXT_200 })
+      await go(`/trips/${other}/balance`)
+      await page.getByRole('button', { name: '記錄我已付款' }).click()
+      const repayment = page.getByRole('dialog')
+      await tap()
+      await repayment.getByText('有一則通知').waitFor()
+      await repayment.evaluate(form => { form.scrollTop = form.scrollHeight })
+      await phone.shot('offer-in-repayment')
+      const pay = repayment.getByRole('button', { name: '記錄我已付款' })
+      const [payBox, offerBox] = await Promise.all([pay, repayment.getByRole('alert').filter({ has: offer })].map(part => part.boundingBox()))
+      check(payBox.y >= 0 && payBox.y + payBox.height <= offerBox.y && offerBox.y + offerBox.height <= 600, `the offer covers the button of the repayment: ${JSON.stringify([payBox, offerBox])}`)
+      check(await pay.evaluate(button => { const { x, y, width, height } = button.getBoundingClientRect(); return button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) }), 'something lies over the button of the repayment')
+      await page.getByRole('button', { name: '不打開' }).click()
+      await phone.swift('left', {})
+      await repayment.waitFor({ state: 'detached' })
+      await large.evaluate(style => style.remove())
+      await page.setViewportSize({ width: 390, height: 746 })
+
+      // A window of the browser itself
+      await go(`/trips/${mine}/members`)
+      await page.getByRole('button', { name: '設定管理者' }).click()
+      await tap()
+      await page.locator('dialog[open]').getByText('有一則通知').waitFor()
+      await accept()
+
+      // On the page itself, also without the keyboard
+      for (const [path, label, value] of [['/trips/new', '名稱', '還沒建立'], [`/trips/${mine}/settings`, '名稱', '還沒儲存'], ['/settings', '顯示名稱', '還沒改']]) {
+        await go(path)
+        const field = page.getByRole('textbox', { name: label }).first()
+        await field.fill(value)
+        await field.blur()
+        await tap()
+        await offer.waitFor()
+        check(await at() === `#${path}` && await field.inputValue() === value, `${path}: what was typed is gone`)
+        await accept()
+      }
+
+      // Only looked at: nothing to lose
+      await go('/settings')
+      await page.getByRole('textbox', { name: '顯示名稱' }).waitFor()
+      await tap()
+      await until('opened at once', async () => await at() === `#/trips/${target}`)
+
+      await go('/settings')
+      await page.getByRole('textbox', { name: '顯示名稱' }).fill('甲')
+      await tap()
+      await offer.waitFor()
+      await page.getByRole('button', { name: '登出' }).click()
+      await page.getByLabel('信箱').waitFor()
+      check(await offer.count() === 0, 'offered after signing out')
+      await signIn(phone, PEOPLE.mei)
+      await page.getByText('京都五天').waitFor()
+      check(await offer.count() === 0, 'offered to somebody else')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  // One test each, so that each can be seen to fail
+  ...Object.fromEntries(['deleteAccount', 'joinTrip'].map(what => [`a notice while ${what} waits for its answer: only offered, and the outcome is seen`, async browser => {
+    const deleting = what === 'deleteAccount'
+    const phone = await iphone(browser), { page } = phone, held = hold(phone, what)
+    phone.permission = 'granted'
+    const target = await sql("SELECT id FROM trips WHERE name = '週五聚餐';")
+    await signIn(phone, deleting ? await somebody('小等', '週五聚餐') : PEOPLE.hua)
+    await page.getByText('週五聚餐').waitFor()
+    await phone.belongs()
+    if (deleting) {
+      await openSettings(phone)
+      await page.getByRole('button', { name: '刪除帳號' }).click()
+      await page.getByRole('button', { name: '確認永久刪除' }).click()
+    } else {
+      await paste(phone, (await invitedTo('等著加入', '小華舅')).join)
+      await page.getByRole('button', { name: '都不是，我是新成員' }).click()
+      await page.getByRole('button', { name: '確認加入' }).click()
+    }
+    await until('it is on its way', () => held.go)
+    const at = () => page.evaluate(() => window.location.hash), before = await at()
+    await phone.swift('notice', { url: `/trips/${target}`, opened: true })
+    await page.getByText('有一則通知').waitFor()
+    check(await at() === before, `moved to ${await at()}`)
+    await held.go()
+    if (deleting) {
+      await page.getByText('帳號已經刪除').waitFor()
+      check(await page.getByText('有一則通知').count() === 0, 'offered after the account was deleted')
+    } else {
+      await page.getByRole('heading', { name: '費用明細' }).waitFor()
+      check(await at() !== `#/trips/${target}`, 'not in the ledger that was joined')
+    }
+    check(phone.errors.length === 0, phone.errors.join())
+  }])),
   async 'ledgers by year: headings that stay, and the whole dates and name on the page'(browser) {
     const LONG = '和大學同學一起去北海道看雪泡溫泉的跨年自由行'
     const add = (name, start, end) => `SELECT create_trip_once(gen_random_uuid(), '${name}', NULL, ${start}, ${end}, NULL, 'travel');`
@@ -451,7 +648,7 @@ const TESTS = {
       await page.setViewportSize({ width, height: 600 })
       await signIn(phone, PEOPLE.mei)
       await page.getByText('墾丁').waitFor()
-      if (text === 2) await page.addStyleTag({ content: 'html{font-size:200%} .text-xs{font-size:24px!important} .text-\\[15px\\]{font-size:30px!important}' })
+      if (text === 2) await page.addStyleTag({ content: TEXT_200 })
       await phone.shot(`years-${size}`)
       const headings = await page.getByRole('heading', { level: 2 }).allInnerTexts()
       check(headings.at(-1) === '沒有日期' && ['2031 年', '2030 年'].every(h => headings.includes(h)), headings.join())
@@ -641,6 +838,120 @@ const TESTS = {
       check(phone.errors.length === 0, phone.errors.join())
     }
   },
+  async 'a tapped invite link: opens its page and joins nobody, and is only offered over a form'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `點開${scheme}`, { join, claim } = await invitedTo(name, '小華妹')
+      const at = () => page.evaluate(() => window.location.hash), pathOf = link => `#${new URL(link).pathname}`
+      const field = page.getByLabel('貼上邀請連結'), offer = page.getByText('有一條邀請連結')
+      let sent = 0
+      phone.onSite = async ({ request }) => { if (isWrite(request, 'joinTrip') || isWrite(request, 'claimMember')) sent++; return false }
+      await signIn(phone)
+      await page.getByText('京都五天').waitFor()
+      await phone.swift('link', { url: 'https://example.com/join/00000000-0000-4000-8000-000000000000' })
+      await phone.swift('link', { url: `${server.site}/join/invalid` })
+      await quiet(300)
+      check(await at() === '#/trips' && await field.inputValue() === '', `a link that is none: at ${await at()}`)
+
+      await phone.swift('link', { url: join })
+      await page.getByRole('button', { name: /小華妹/ }).waitFor()
+      check(await at() === pathOf(join), `at ${await at()}`)
+      // Once more: still there, with what was chosen
+      await page.getByRole('button', { name: /小華妹/ }).click()
+      await phone.swift('link', { url: join })
+      await quiet(500)
+      check(await page.getByRole('heading', { name: '你是「小華妹」嗎？' }).count() === 1, 'the same link again changed the page')
+      await phone.swift('left', {})
+      await field.waitFor()
+      check(await field.inputValue() === join, 'not in the field')
+      await phone.swift('link', { url: claim })
+      await page.getByRole('heading', { name: '以「小華妹」的身分加入' }).waitFor()
+      check(sent === 0 && !await isIn(name), 'joined without a button')
+
+      await phone.swift('left', {})
+      await openLedger(phone, '京都五天')
+      await fill(phone, '打到一半')
+      const before = await at()
+      await phone.swift('link', { url: join })
+      await page.getByRole('dialog').getByText('有一條邀請連結').waitFor()
+      await phone.shot('offer-invite')
+      check(await at() === before && await page.getByLabel('費用名稱').inputValue() === '打到一半', 'what was typed is gone')
+      await page.getByRole('dialog').getByRole('button', { name: '打開', exact: true }).click()
+      await page.getByRole('button', { name: /小華妹/ }).waitFor()
+      check(await at() === pathOf(join) && await offer.count() === 0 && sent === 0, 'not opened by the offer')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
+  async 'a tapped invite link waits for the login: signed out, closed and locked'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), name = `先點再登入${scheme}`, { join } = await invitedTo(name, '小華姨')
+      phone.permission = 'granted'
+      const waits = () => phone.page.getByText('登入後會打開邀請'), opened = () => phone.page.getByRole('button', { name: /小華姨/ }).waitFor()
+      await phone.page.getByLabel('信箱').waitFor()
+      check(await waits().count() === 0, 'says so without an invite')
+      await phone.swift('link', { url: join })
+      await waits().waitFor()
+      await phone.shot('sign-in-invited')
+      await signIn(phone)
+      await opened()
+      check(await phone.page.getByText('有一條邀請連結').count() === 0, 'only offered after signing in')
+      await phone.swift('left', {})
+      await phone.page.getByText('京都五天').waitFor()
+
+      // It starts the app
+      await phone.kill()
+      phone.linked = { url: join }
+      await phone.open()
+      await opened()
+
+      await phone.kill()
+      phone.linked = { url: join }
+      phone.locked = true
+      await phone.open()
+      await phone.page.getByText('請先把手機解鎖').waitFor()
+      phone.locked = false
+      await phone.page.getByRole('button', { name: '再試一次' }).click()
+      await opened()
+
+      // Waiting is over once the app is closed: then it is in the field
+      await phone.swift('left', {})
+      await signOut(phone)
+      await waits().waitFor({ state: 'detached' })
+      await phone.page.getByLabel('信箱').waitFor()
+      await phone.swift('link', { url: join })
+      await waits().waitFor()
+      await phone.kill()
+      await phone.open()
+      await signIn(phone)
+      await phone.page.getByText('京都五天').waitFor()
+      check(await phone.page.getByLabel('貼上邀請連結').inputValue() === join, 'not in the field')
+      check(!await isIn(name) && phone.errors.length === 0, `joined, or ${phone.errors.join()}`)
+    }
+  },
+  async 'an invite link of somebody whose login ended is not for the next person'(browser) {
+    const { claim } = await invitedTo('不給別人看', '小華公')
+    for (const how of ['tapped', 'open', 'closed']) {
+      const phone = await iphone(browser), at = () => phone.page.evaluate(() => window.location.hash)
+      await signIn(phone)
+      await phone.page.getByText('京都五天').waitFor()
+      const tap = async () => { await phone.swift('link', { url: claim }) }
+      if (how === 'open') { await tap(); await phone.page.getByRole('heading', { name: '以「小華公」的身分加入' }).waitFor() }
+      await sql(`DELETE FROM auth.sessions WHERE id = :'id';`, { id: phone.session() })
+      await phone.page.evaluate(() => { const real = Date.now; Date.now = () => real() + 4_000_000; window.dispatchEvent(new Event('focus')) })
+      await phone.page.getByText('登入已經失效', { exact: true }).waitFor()
+      if (how !== 'open') { await tap(); await phone.page.getByText('登入後會打開邀請').waitFor() }
+      if (how === 'closed') { await phone.kill(); await phone.open() }
+      let asked = 0
+      phone.onSite = async ({ url }) => { if (url.pathname.startsWith('/api/app/claim/')) asked++; return false }
+      await signIn(phone, PEOPLE.mei)
+      // The list of the one before has the same ledger, and lies under the sign-in page until then
+      await phone.page.getByLabel('信箱').waitFor({ state: 'detached' })
+      await phone.page.getByText('京都五天').waitFor()
+      await quiet(500)
+      check(await at() === '#/trips' && asked === 0 && await phone.page.getByText('小華公').count() === 0, `${how}: somebody else gets it, at ${await at()}`)
+      check(await phone.page.getByLabel('貼上邀請連結').inputValue() === '', `${how}: it is in the field`)
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
   async 'a link of one member, used without an answer: looks first before it says 失效'(browser) {
     for (const scheme of ['light', 'dark']) {
       const phone = await iphone(browser, { scheme }), name = `專屬${scheme}`, { claim } = await invitedTo(name, '小華弟')
@@ -685,7 +996,7 @@ const TESTS = {
     await quiet(500)
     check(phone.bar.title === '加入帳本', `opened ${phone.bar.title}`)
   },
-  async 'the settings: a name, a photo, and its window closes from the bar but not while saving'(browser) {
+  async 'the settings: a name, and no photo'(browser) {
     for (const scheme of ['light', 'dark']) {
       const phone = await iphone(browser, { scheme }), me = await somebody(`小安${scheme}`, '週五聚餐'), { page } = phone
       await signIn(phone, me)
@@ -705,34 +1016,7 @@ const TESTS = {
       await page.getByText('已更新').waitFor()
       check(await nameOf(me) === `安安${scheme}`, await nameOf(me))
 
-      const picture = { name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() }
-      await page.getByLabel('選擇照片').setInputFiles(picture)
-      await until('the window in the bar', () => phone.bar.title === '調整照片' && phone.bar.left === '取消' && !phone.bar.swipe)
-      await phone.shot('photo')
-      await phone.swift('left', {})
-      await page.locator('dialog').waitFor({ state: 'detached' })
-      await until('the page in the bar again', () => phone.bar.title === '設定')
-      await page.getByLabel('選擇照片').setInputFiles(picture)
-      const jpeg = Buffer.from((await page.locator('canvas').evaluate(canvas => canvas.toDataURL('image/jpeg', 0.85))).split(',')[1], 'base64')
-      /** Playwright leaves files out of what WebKit sends through a route, so the picture is put in here. */
-      const withPhoto = async (request, route, cors) => {
-        const body = new FormData()
-        for (const [name, value] of Object.entries({ $form: '1', $name: 'uploadAvatar', $args: '[null]' })) body.set(name, value)
-        body.set('image', new Blob([jpeg], { type: 'image/jpeg' }), 'avatar.jpg')
-        const { authorization } = request.headers()
-        const answer = await fetch(request.url(), { method: 'POST', body, headers: { authorization, 'x-write': '1', origin: 'capacitor://localhost' } })
-        await route.fulfill({ status: answer.status, headers: cors, json: await answer.json() })
-      }
-      let go = null
-      phone.onSite = async ({ request, route, cors }) => { if (!isWrite(request, 'uploadAvatar')) return false; go = () => withPhoto(request, route, cors); return true }
-      await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
-      await until('the photo is on its way', () => go)
-      await phone.swift('left', {})
-      await new Promise(done => setTimeout(done, 300))
-      check(await page.locator('dialog[open]').count() === 1 && phone.bar.title === '調整照片', 'left while saving')
-      await go()
-      await page.locator('dialog').waitFor({ state: 'detached', timeout: 10_000 })
-      await page.getByRole('button', { name: '換照片' }).waitFor()
+      check(await page.locator('main img, input[type=file]').count() === 0, 'a photo')
       check(phone.errors.length === 0, phone.errors.join())
     }
   },
@@ -1242,6 +1526,134 @@ const TESTS = {
     await page.getByLabel('名字').waitFor()
     check(await page.getByRole('dialog').getByRole('button', { name: /專屬綁定連結|自己的帳號加入了/ }).count() === 0, 'a link of one member')
   },
+  async 'blocked, then reported: the name goes, no amount moves, and it all comes back'(browser) {
+    await Promise.all(['light', 'dark'].map(async scheme => {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `要封鎖的${scheme}`, short = PEOPLE.mei.id.slice(0, 4)
+      const me = await somebody(`小封${scheme}`, '週五聚餐'), { id } = await managed(name, { owner: me, other: PEOPLE.mei })
+      await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.mei.id}"}', false);
+        SELECT create_expense_once(gen_random_uuid(), '${id}', '難聽的', 1000, 'TWD', '${PEOPLE.mei.id}', now(), '${JSON.stringify([{ user_id: me.id, amount: 1000 }])}', NULL);`)
+      const back = async title => { await phone.swift('left', {}); await until(title, () => phone.bar.title === title) }
+      /** The ledger as it is the moment it opens: nothing from before may be shown first */
+      const look = async () => { await openLedger(phone, name); return (await page.locator('main').innerText()).replace(/\s+/g, ' ') }
+      const amounts = text => text.match(/NT\$ ?[\d,.]+/g).join()
+      const openMei = async () => {
+        await openPart(phone, name, '3 人含 1 位臨時成員', '成員')
+        await page.getByRole('button', { name: /張小美/ }).click()
+      }
+      const dialog = page.getByRole('dialog')
+      await signIn(phone, me)
+      const before = await look()
+      check(before.includes('張小美') && before.includes('難聽的'), before)
+      await back('我的帳本')
+
+      await openMei()
+      await dialog.getByRole('button', { name: '封鎖這位成員' }).click()
+      check((await dialog.innerText()).includes('金額不會變'), 'says first what it does')
+      await phone.shot('block-asking')
+      await dialog.getByRole('button', { name: '確定封鎖' }).click()
+      await dialog.waitFor({ state: 'detached' })
+      await page.getByText(`已封鎖的成員 ${short}`).first().waitFor()
+      await back(name)
+      await back('我的帳本')
+      const blocked = await look()
+      check(!/張小美|難聽的/.test(blocked) && blocked.includes(`已封鎖的成員 ${short}`), blocked)
+      check(amounts(blocked) === amounts(before), `amounts: ${amounts(blocked)}, before ${amounts(before)}`)
+      await phone.shot('blocked')
+      await page.getByRole('button', { name: /已收起的費用/ }).click()
+      await dialog.getByRole('button', { name: /^看原文/ }).click()
+      await dialog.getByText('難聽的').waitFor()
+      await phone.shot('blocked-original')
+      await phone.swift('left', {})
+      await dialog.waitFor({ state: 'detached' })
+      await back('我的帳本')
+
+      await openSettings(phone)
+      await page.getByText(`已封鎖的成員 ${short}`).waitFor()
+      await phone.shot('blocked-settings')
+      await page.getByRole('button', { name: /^解除封鎖/ }).click()
+      await page.getByText('沒有封鎖任何人。').waitFor()
+      await back('我的帳本')
+      const unblocked = await look()
+      check(unblocked === before, `unblocked: ${unblocked}`)
+      await back('我的帳本')
+
+      await openMei()
+      await dialog.getByRole('button', { name: '檢舉這位成員' }).click()
+      await dialog.getByRole('button', { name: '送出檢舉' }).click()
+      await dialog.getByText('已收到檢舉').waitFor()
+      await phone.swift('left', {})
+      await dialog.waitFor({ state: 'detached' })
+      await back(name)
+      await back('我的帳本')
+      // Of whom was only reported the name goes, not what they wrote
+      const reported = await look()
+      check(!reported.includes('張小美') && reported.includes(`已檢舉的成員 ${short}`) && reported.includes('難聽的'), reported)
+      check(amounts(reported) === amounts(before), `amounts: ${amounts(reported)}`)
+      await back('我的帳本')
+      await openSettings(phone)
+      await page.getByText('檢舉後收起了 1 筆').waitFor()
+      await page.getByRole('button', { name: '全部不再收起' }).click()
+      await page.getByRole('button', { name: '確定不再收起' }).click()
+      await page.getByText('檢舉後收起了').waitFor({ state: 'detached' })
+      await back('我的帳本')
+      const shown = await look()
+      check(shown === before, `shown again: ${shown}`)
+      check(phone.errors.length === 0, phone.errors.join())
+    }))
+  },
+  async 'reports: an expense, a member, the ledger, an entry; without an answer and sent again it is one'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `要檢舉的${scheme}`
+      // Somebody of their own: what is reported is hidden from them in every ledger, also of the tests next to this one
+      const me = await somebody(`小檢${scheme}`, '週五聚餐'), { id, mom } = await managed(name, { owner: PEOPLE.mei, other: me })
+      const kept = () => sql(`SELECT coalesce(string_agg(r.kind || ' ' || (SELECT count(*) FROM report_snapshots s WHERE s.report_id = r.id), ', ' ORDER BY r.kind), '') FROM reports r WHERE r.trip_id = '${id}';`)
+      const report = async button => {
+        await button.click()
+        const asked = page.getByRole('group', { name: /檢舉/ })
+        check(/會對你收起來.*不會顯示名字和內容.*設定/s.test(await asked.innerText()), await asked.innerText())
+        await asked.getByRole('button', { name: '送出檢舉' }).click()
+      }
+      await signIn(phone, me)
+      await openLedger(phone, name)
+      await page.getByRole('button', { name: /火鍋/ }).click()
+      const asked = lose(phone, 'sendReport')
+      await report(page.getByRole('button', { name: '檢舉這筆費用' }))
+      await page.getByText('不確定有沒有送到').waitFor()
+      check(asked.times === 1 && await kept() === 'expense 1', await kept())
+      await phone.shot('report-unsure')
+      phone.onSite = null
+      await page.getByRole('button', { name: '送出檢舉' }).click()
+      await page.getByText('已收到檢舉').waitFor()
+      check(await kept() === 'expense 1', await kept())
+      await phone.shot('report-sent')
+      // Its own 關閉 is in the native bar
+      await phone.swift('left', {})
+      await page.getByRole('dialog').waitFor({ state: 'detached' })
+
+      await page.getByRole('link', { name: '設定', exact: true }).click()
+      await report(page.getByRole('button', { name: '檢舉這本帳本的名稱' }))
+      await page.getByText('已收到檢舉').waitFor()
+      await phone.swift('left', {})
+      await page.getByRole('link', { name: '操作紀錄' }).click()
+      await page.getByRole('button', { name: /檢舉這筆紀錄/ }).first().waitFor()
+      await phone.shot('report-activity')
+      await report(page.getByRole('button', { name: /檢舉這筆紀錄/ }).first())
+      await page.getByText('已收到檢舉').waitFor()
+      await phone.swift('left', {})
+      await page.getByRole('link', { name: '3 人含 1 位臨時成員' }).click()
+      for (const member of [/張小美/, '媽媽（臨時成員）']) {
+        await page.getByRole('button', { name: member }).click()
+        await report(page.getByRole('dialog').getByRole('button', { name: /^檢舉這位成員/ }))
+        await page.getByText('已收到檢舉').waitFor()
+        await phone.shot(`report-${typeof member === 'string' ? 'offline' : 'member'}`)
+        await phone.swift('left', {})
+        await page.getByRole('dialog').waitFor({ state: 'detached' })
+      }
+      check(await kept() === 'activity 1, expense 1, member 1, member 1, trip 1', await kept())
+      check(await one(`SELECT count(*) FROM reports WHERE target_id = '${mom}';`) === 1, 'the offline member')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
   async 'Apple, new and without a name: asked to choose one, and never shown by address'(browser) {
     await Promise.all(['light', 'dark'].map(async scheme => {
       const phone = await iphone(browser, { scheme }), { page } = phone, apple = { sub: `new-${scheme}`, email: `${scheme}@privaterelay.appleid.com` }
@@ -1363,12 +1775,317 @@ const TESTS = {
     await signIn(phone)
     await phone.page.getByText('京都五天').waitFor()
     await phone.kill()
+    phone.files.clear()
     phone.onSite = async ({ route }) => { await route.abort(); return true }
     await phone.open()
-    await phone.page.getByText('現在連不上').waitFor()
+    await phone.page.getByText('現在連不上，還沒有載入。').waitFor()
     phone.onSite = null
     await phone.page.getByRole('main').getByRole('button', { name: '再試一次' }).click()
     await phone.page.getByText('京都五天').waitFor()
+  },
+  async 'opened without a connection: the last ledgers with their time, nothing to send, and the real ones once it is back'(browser) {
+    await Promise.all(['light', 'dark'].map(async scheme => {
+      const phone = await iphone(browser, { scheme }), name = `離線${scheme}`
+      const { id } = await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+      await keptLedger(phone, name)
+      await openOffline(phone)
+      const { page } = phone, buttons = () => page.locator('button, input, select, textarea').evaluateAll(all => all.map(e => e.textContent.trim()))
+      const go = path => page.evaluate(to => { window.location.hash = to }, path)
+      await page.getByText(KEPT).waitFor()
+      check((await buttons()).join() === '再試一次', `the list: ${await buttons()}`)
+      check(await page.getByText('資料可能不是最新').count() === 0, 'said twice')
+      await phone.shot('offline-list')
+      await openLedger(phone, name)
+      await until('the name in the bar', () => phone.bar.title === name)
+      check(!/記一筆|設定|操作紀錄/.test(await page.locator('body').innerText()), 'something to send on the ledger')
+      check(await page.getByText(KEPT).evaluate(e => e.getBoundingClientRect().top >= 0), 'the line is not at the top')
+      await phone.shot('offline-ledger')
+      await page.getByRole('button', { name: /火鍋/ }).click()
+      // All there are, also its own 關閉, which the bar shows instead
+      const inDetails = (await page.getByRole('dialog').locator('button, a, input, select, textarea').evaluateAll(all => all.map(e => e.textContent.trim()))).join()
+      check(inDetails === '關閉', `something to send on the details: ${inDetails}`)
+      await phone.shot('offline-details')
+      await phone.swift('left', {})
+      await page.locator('[data-settlement]').click()
+      await page.getByText(/的金額，付款前請先連上網確認/).first().waitFor()
+      check((await buttons()).join() === '再試一次', `the settlement: ${await buttons()}`)
+      await phone.shot('offline-settlement')
+      for (const path of ['/settings', '/review', `/trips/${id}/members`]) { await go(path); await page.getByText('這一頁要連線才看得到').waitFor() }
+      await phone.shot('offline-other')
+      await go(`/trips/${id}`)
+      await page.getByText(KEPT).waitFor()
+      phone.onSite = null
+      await page.getByRole('button', { name: '再試一次' }).click()
+      await page.getByRole('button', { name: '記一筆' }).waitFor()
+      check(await page.getByText(KEPT).count() === 0, 'the line stays')
+      check(phone.errors.length === 0, phone.errors.join())
+    }))
+  },
+  async 'opened without a connection: nothing that is too old, of another kind or unreadable, and locked is said'(browser) {
+    const phone = await iphone(browser), name = '離線過期'
+    await managed(name)
+    const id = await keptLedger(phone, name), good = new Map(phone.files)
+    const change = over => phone.files.set(id, JSON.stringify({ ...JSON.parse(good.get(id)), ...over }))
+    const nothing = async what => {
+      await openOffline(phone)
+      await phone.page.evaluate(to => { window.location.hash = to }, `/trips/${id}`)
+      await phone.page.getByText('現在連不上，還沒有載入。').waitFor()
+      check(!(await phone.page.locator('body').innerText()).includes('火鍋'), what)
+      phone.files = new Map(good)
+    }
+    change({ at: Date.now() - 8 * 24 * 60 * 60_000 }); await nothing('too old')
+    change({ v: 0 }); await nothing('another version')
+    phone.files.set(id, '{'); await nothing('not JSON')
+    phone.filesLocked = true
+    await openOffline(phone)
+    await phone.page.getByText('請先把手機解鎖').waitFor()
+    await phone.shot('offline-locked')
+    phone.filesLocked = false
+    await phone.page.getByRole('button', { name: '再試一次' }).click()
+    await phone.page.getByText(KEPT).waitFor()
+  },
+  async 'without a connection nobody sees what was kept for somebody else'(browser) {
+    const phone = await iphone(browser), name = '離線換人'
+    const me = await somebody('小離', '週五聚餐')
+    await managed(name, { owner: me, other: PEOPLE.mei })
+    await keptLedger(phone, name, me)
+    await phone.swift('left', {})
+    await signOut(phone)
+    await until('the files are gone', () => phone.files.size === 0)
+    await signIn(phone, PEOPLE.hua)
+    await phone.page.getByText('京都五天').waitFor()
+    await until('the list of the other one is kept', () => phone.files.has('trips'))
+    await openOffline(phone)
+    await phone.page.getByText(KEPT).waitFor()
+    check(!(await phone.page.locator('body').innerText()).includes(name), 'the ledger of somebody else')
+  },
+  async 'blocked on the website: once the app was there again, the old name is not seen without a connection'(browser) {
+    const phone = await iphone(browser), name = '離線封鎖'
+    const me = await somebody('小擋', '週五聚餐'), { id } = await managed(name, { owner: me, other: PEOPLE.mei })
+    await keptLedger(phone, name, me)
+    check(phone.files.get(id).includes('張小美'), 'her name was not there')
+    await sql(`INSERT INTO member_blocks (blocker_id, blocked_id) VALUES (:'id', '${PEOPLE.mei.id}');`, me)
+    await phone.kill(); await phone.open()
+    await until('the old files are gone', () => phone.files.has('trips') && ![...phone.files.values()].some(file => file.includes('張小美')))
+    await openOffline(phone)
+    await phone.page.getByText(KEPT).waitFor()
+    check(!(await phone.page.locator('body').innerText()).includes('張小美'), 'her name')
+  },
+  async 'sent without an answer: what the server says right after is not there without a connection'(browser) {
+    const phone = await iphone(browser), name = '離線逾時'
+    await managed(name)
+    const id = await keptLedger(phone, name)
+    // It never arrives: the server keeps saying what was there before.
+    phone.onSite = async ({ request, route }) => { if (!isWrite(request, 'createExpense')) return false; await route.abort(); return true }
+    await fill(phone, '還不知道'); await send(phone)
+    await phone.page.getByText(UNSURE).waitFor()
+    await phone.swift('left', {})
+    await phone.swift('left', {})
+    await openLedger(phone, name)
+    await quiet(1_000)
+    check(!phone.files.has(id), 'it was kept')
+    await phone.kill(); await phone.open()
+    await openLedger(phone, name)
+    await quiet(1_000)
+    check(!phone.files.has(id), 'it was kept after the app was opened again')
+    await openOffline(phone)
+    await phone.page.evaluate(to => { window.location.hash = to }, `/trips/${id}`)
+    await phone.page.getByText('現在連不上，還沒有載入。').waitFor()
+  },
+  async 'going back leads to where it was left, and what is opened starts at the top'(browser) {
+    const phone = await iphone(browser), { page } = phone, { me, names } = await withManyLedgers('回原位')
+    const back = async what => { await phone.swift('left', {}); await what.waitFor() }
+    const inList = page.getByRole('link', { name: names[7] }), inLedger = page.getByRole('heading', { name: '費用明細' })
+    await page.addStyleTag({ content: 'main { padding-bottom: 600px !important }' })
+    await signIn(phone, me)
+    await inList.waitFor()
+    const list = await scroll(phone, 400)
+    await openLedger(phone, names[7])
+    check(await scrolled(phone) === 0, 'the ledger does not start at the top')
+    // Not so far that the way to the settlement is off the screen: pressing it would scroll it back first.
+    const ledger = await scroll(phone, 45)
+    check((await page.locator('[data-settlement]').boundingBox()).y >= 0, 'the way to the settlement is off the screen')
+    await page.locator('[data-settlement]').click()
+    await until('the settlement', () => phone.bar.title === '結算')
+    check(await scrolled(phone) === 0, 'the settlement does not start at the top')
+    await scroll(phone, 90)
+    await back(inLedger)
+    check(await scrolled(phone) === ledger, `the ledger is at ${await scrolled(phone)}, not ${ledger}`)
+    // After recording, the list has to be loaded again.
+    await fill(phone, '回原位的一筆'); await send(phone)
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    check(await scrolled(phone) === ledger, 'recording moved the page')
+    await back(inList)
+    await until('the list is where it was', async () => await scrolled(phone) === list)
+    await page.evaluate(() => { window.location.hash = '/settings' })
+    await page.getByRole('button', { name: '登出' }).click()
+    await signIn(phone, me)
+    await inList.waitFor()
+    check(await scrolled(phone) === 0, 'still known after signing out')
+  },
+  async 'without a connection going back leads to where it was left too, and the years stop below the line'(browser) {
+    const phone = await iphone(browser), { me, names } = await withManyLedgers('離線原位')
+    await keptLedger(phone, names[7], me)
+    await openOffline(phone)
+    const { page } = phone, inList = page.getByRole('link', { name: names[7] })
+    await inList.waitFor()
+    const list = await scroll(phone, 400)
+    const [line, year] = await page.evaluate(() => [document.querySelector('[data-kept] [role="status"]'), document.querySelector('h2')].map(e => e.getBoundingClientRect()).map(({ top, bottom }) => [top, bottom]))
+    check(line[0] === 0 && Math.abs(year[0] - line[1]) <= 1, `the line ends at ${line[1]}, the year is at ${year[0]}`)
+    await phone.shot('offline-list-scrolled')
+    await openLedger(phone, names[7])
+    check(await scrolled(phone) === 0, 'the ledger does not start at the top')
+    await phone.swift('left', {})
+    await inList.waitFor()
+    check(await scrolled(phone) === list, `the list is at ${await scrolled(phone)}, not ${list}`)
+  },
+  async 'pulled down: read once, what was typed stays, and it stops turning without an answer too'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '往下拉'
+    const { id } = await managed(name)
+    await until('the bar', () => phone.bar.title !== undefined)
+    check(!phone.bar.pull, 'can be pulled while signing in')
+    await page.addStyleTag({ content: 'main { padding-bottom: 600px !important }' })
+    await signIn(phone)
+    await openLedger(phone, name)
+    await until('it can be pulled', () => phone.bar.pull)
+    await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT create_expense_once(gen_random_uuid(), '${id}', '別處記的', 100, 'TWD', '${PEOPLE.hua.id}', now(), '${JSON.stringify([{ user_id: PEOPLE.hua.id, amount: 100 }])}', NULL);`)
+    let reads = 0, go
+    phone.onSite = async ({ url }) => { if (url.pathname === `/api/app/trips/${id}`) { reads++; await new Promise(done => { go = done }) } return false }
+    const at = await scroll(phone, 60)
+    await pull(phone); await pull(phone)
+    await until('it is read', () => go)
+    await quiet(300)
+    check(reads === 1 && phone.turning, `read ${reads} times`)
+    go()
+    await stops(phone)
+    await listed(phone, '別處記的')
+    check(await scrolled(phone) === at, 'the page was moved')
+    phone.onSite = null
+    await fill(phone, '還沒送')
+    await until('not under a window', () => phone.bar.pull === false)
+    await phone.swift('left', {})
+    for (const [path, label] of [['/trips/new', '名稱'], [`/trips/${id}/settings`, '名稱'], ['/settings', '顯示名稱']]) {
+      await page.evaluate(to => { window.location.hash = to }, path)
+      const field = page.getByRole('textbox', { name: label }).first()
+      await field.fill('打到一半')
+      await pull(phone); await stops(phone)
+      check(await field.inputValue() === '打到一半', `${path}: what was typed is gone`)
+    }
+    phone.onSite = cut
+    await pull(phone); await stops(phone)
+    await page.getByText('資料可能不是最新').waitFor()
+    phone.onSite = () => new Promise(() => {})
+    await pull(phone); await stops(phone)
+  },
+  async 'pulled down without a connection: tries again, and shows the real ones once it is back'(browser) {
+    const phone = await iphone(browser), name = '離線下拉'
+    await managed(name)
+    const id = await keptLedger(phone, name)
+    await openOffline(phone)
+    const { page } = phone
+    await page.getByText(KEPT).waitFor()
+    await pull(phone); await stops(phone)
+    await page.getByText(KEPT).waitFor()
+    // What does not count any more is not shown by pulling either.
+    await openLedger(phone, name)
+    phone.files.set(id, JSON.stringify({ ...JSON.parse(phone.files.get(id)), at: Date.now() - 8 * 24 * 60 * 60_000 }))
+    await pull(phone); await stops(phone)
+    await page.getByText('現在連不上，還沒有載入。').waitFor()
+    phone.onSite = null
+    await pull(phone); await stops(phone)
+    await page.getByRole('button', { name: '記一筆' }).waitFor()
+  },
+  async 'vibrates once for an expense and once for a repayment, and for nothing else'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '會震動'
+    // I owe 300.
+    await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+    await signIn(phone)
+    await openLedger(phone, name)
+    await fill(phone, '記一次'); await send(phone)
+    await listed(phone, '記一次')
+    await felt(phone, 1)
+    await page.getByRole('button', { name: /記一次/ }).first().click()
+    await page.getByRole('button', { name: '編輯費用' }).click()
+    await page.getByLabel('費用名稱').fill('改一次')
+    await page.getByRole('button', { name: '儲存變更' }).click()
+    await listed(phone, '改一次')
+    await page.getByRole('button', { name: /改一次/ }).first().click()
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: '刪除費用' }).click()
+    await until('it is deleted', async () => await rows('改一次') === 0)
+    await page.getByRole('button', { name: /改一次/ }).waitFor({ state: 'detached' })
+    await felt(phone, 1)
+    await page.locator('[data-settlement]').click()
+    await repay(phone, '50')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await felt(phone, 2)
+    await phone.swift('left', {})
+    await listed(phone, '火鍋')
+    // The iPhone cannot, and nobody is told: it is recorded all the same.
+    phone.mayVibrate = false
+    await fill(phone, '不震也記到'); await send(phone)
+    await listed(phone, '不震也記到')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await felt(phone, 3)
+    check(await rows('不震也記到') === 1 && phone.errors.length === 0, phone.errors.join() || 'rows')
+  },
+  async 'vibrates only once it is certain: not without an answer, not when the app asks by itself, once when sent again'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '沒回答的震動'
+    await managed(name)
+    await signIn(phone)
+    await openLedger(phone, name)
+    // Sent again by hand
+    lose(phone, 'createExpense')
+    await fill(phone, '重送一次'); await send(phone)
+    await page.getByText(UNSURE).waitFor()
+    await felt(phone, 0)
+    phone.onSite = null
+    await send(phone)
+    await listed(phone, '重送一次')
+    await felt(phone, 1)
+    check(await rows('重送一次') === 1, 'rows')
+    // Asked about with the button
+    lose(phone, 'createExpense')
+    await fill(phone, '按了才知道'); await send(phone)
+    await page.getByText(UNSURE).waitFor()
+    phone.onSite = null
+    await page.getByRole('button', { name: '重新載入' }).click()
+    await listed(phone, '按了才知道')
+    await felt(phone, 2)
+    // Asked about by the app
+    lose(phone, 'createExpense')
+    await fill(phone, '自己查到'); await send(phone)
+    await page.getByText(UNSURE).waitFor()
+    await phone.kill()
+    phone.onSite = null
+    await phone.open()
+    await openLedger(phone, name)
+    await until('it is known', () => phone.page.evaluate(() => !Object.keys(localStorage).some(key => key.startsWith('sent:'))))
+    await felt(phone, 2)
+  },
+  async 'a repayment that left nothing to pay, without an answer: asked about when the ledger is opened, and there without a connection again'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '付清沒回答'
+    const { id } = await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+    await keptLedger(phone, name)
+    await page.locator('[data-settlement]').click()
+    lose(phone, 'createSettlement')
+    await repay(phone)
+    await page.getByText(UNSURE).waitFor()
+    await phone.kill()
+    const asked = { times: 0, sent: 0 }
+    phone.onSite = async ({ request }) => { if (isWrite(request, 'wasRecorded')) asked.times++; if (isWrite(request, 'createSettlement')) asked.sent++; return false }
+    await phone.open()
+    await openLedger(phone, name)
+    await until('it is known', () => phone.page.evaluate(() => !Object.keys(localStorage).some(key => key.startsWith('sent:'))))
+    // Read again, as it is whenever the app comes back or another page of it is opened
+    await phone.page.locator('[data-settlement]').click()
+    await until('the settlement', () => phone.bar.title === '結算')
+    await until('it is kept', () => phone.files.has(id))
+    check(asked.times === 1 && asked.sent === 0, JSON.stringify(asked))
+    check(await one(`SELECT count(*) FROM expenses WHERE trip_id = '${id}' AND kind = 'settlement';`) === 1, 'more than one repayment')
+    await openOffline(phone)
+    await openLedger(phone, name)
+    await phone.page.getByText(KEPT).waitFor()
   },
 }
 

@@ -82,9 +82,11 @@ describe('the token', () => {
     ask.mockImplementationOnce(() => new Promise(done => { answer = done }))
     const token = session.token()
     ask.mockResolvedValue(reply({}, 401))
-    await session.signOut()
+    const left = session.signOut()
+    await vi.advanceTimersByTimeAsync(0)
     answer(reply(answerFor('hua', 's1')))
     expect(await token).toEqual({ access: 'login' })
+    await left
     expect(kept.has('login')).toBe(false)
     expect(session.getState().phase).toBe('signedOut')
   })
@@ -95,7 +97,8 @@ describe('the token', () => {
     ask.mockImplementation(path => path.startsWith('/token') ? new Promise(done => { renewals.push(done) }) : Promise.resolve(new Response(null, { status: 204 })))
     const before = session.token()
     const left = session.signOut()
-    await vi.advanceTimersByTimeAsync(0)
+    // His takes too long: given up, and asked for once more
+    await vi.advanceTimersByTimeAsync(10_000)
     renewals[1](reply({}, 401))
     await left
     await session.begin(answerFor('mei', 's2', 1))
@@ -242,6 +245,23 @@ describe('signing out', () => {
     expect(heard).toEqual(['hua', 'hua', 'mei'])
     expect(kept.size).toBe(0)
   })
+  it('a slow sign-out of one does not take the next one, who left without a connection, off the list', async () => {
+    let end: (response: Response) => void = () => {}
+    ask.mockImplementationOnce(() => new Promise(done => { end = done }))
+    kept.set('leaving', JSON.stringify([asKept('hua', 's1')]))
+    const session = setUp()
+    await session.start()
+    await vi.advanceTimersByTimeAsync(1)
+    const begun = session.begin(answerFor('mei', 's2'))
+    await vi.advanceTimersByTimeAsync(10_000)
+    await begun
+    ask.mockRejectedValue(new TypeError('x'))
+    await session.signOut()
+    expect(leavers()).toContain('mei')
+    end(new Response(null, { status: 204 }))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(leavers()).toContain('mei')
+  })
   it('reads the one login that earlier versions kept', async () => {
     kept.set('leaving', JSON.stringify(asKept('hua', 's1')))
     const session = setUp()
@@ -386,4 +406,130 @@ it('who signed in with Apple is remembered when the token is renewed', async () 
   expect([session.apple(), JSON.parse(kept.get('login')!).apple]).toEqual(['apple-1', 'apple-1'])
   await session.begin(answerFor('hua', 's2'))
   expect(session.apple()).toBeNull()
+})
+
+describe('signing out while the token is being renewed', () => {
+  /** Ends a login only with the newest token, and takes each refresh token once. The first renewal is answered by `answer`. */
+  function server() {
+    const fresh = answerFor('hua', 's1'), told: (string | null)[] = []
+    let first: ((response: Response) => void) | null = null, renewals = 0
+    ask.mockImplementation(async (path, init) => {
+      if (path.startsWith('/token')) return renewals++ ? reply({ code: 400, error_code: 'refresh_token_already_used' }, 400) : new Promise(done => { first = done })
+      const token = new Headers(init.headers).get('authorization')
+      told.push(token)
+      return new Response(null, { status: token === `Bearer ${fresh.access_token}` ? 204 : 401 })
+    })
+    return { told, fresh, answer: (response = reply(fresh)) => first!(response), renewals: () => renewals }
+  }
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+  /** Nobody is signed in, also after the app was closed, and nothing is left to tell */
+  async function gone(session: ReturnType<typeof setUp>) {
+    expect([session.getState(), session.id()]).toEqual([{ phase: 'signedOut', user: null }, null])
+    expect([...kept.keys()]).toEqual([])
+    const later = setUp()
+    await later.start()
+    expect(later.getState().phase).toBe('signedOut')
+  }
+
+  it.each([['before the list is gone through', 0], ['while it is', 1]])('the new token is there first, %s: the server is told with it', async (_, failures) => {
+    let erased = () => {}, times = 0
+    const erase = async (key: string) => {
+      if (key === 'login' && times++ < failures) throw new Error('Keychain')
+      if (key === 'login') await new Promise<void>(done => { erased = done })
+      kept.delete(key)
+    }
+    const session = createSession({ store: { ...store, erase }, ask, leave }), { told, fresh, answer } = server()
+    await session.begin(answerFor('hua', 's1', 1))
+    const token = session.token()
+    const left = session.signOut()
+    await settle()
+    answer()
+    expect(await token).toEqual({ access: 'login' })
+    erased()
+    await left
+    await settle()
+    expect(told).toEqual([`Bearer ${fresh.access_token}`])
+    await gone(session)
+  })
+  it('the sign-out is there first: the old token is not used next to the renewal, and the new one ends the login', async () => {
+    const session = setUp(), { told, fresh, answer, renewals } = server()
+    await session.begin(answerFor('hua', 's1', 1))
+    const token = session.token()
+    const left = session.signOut()
+    await settle()
+    expect([session.getState().phase, kept.has('login'), renewals()]).toEqual(['signedOut', false, 1])
+    answer()
+    expect(await token).toEqual({ access: 'login' })
+    await left
+    await settle()
+    expect(told).toEqual([`Bearer ${fresh.access_token}`])
+    expect(leave.mock.calls.map(([login]) => login.access)).toEqual([fresh.access_token])
+    await gone(session)
+  })
+  it('the old token is refused while the new one is on its way: that login has not ended yet', async () => {
+    const session = setUp(), { told, fresh, answer } = server(), old = answerFor('hua', 's1')
+    await session.begin(old)
+    const token = session.token(old.access_token)
+    const left = session.signOut()
+    await settle()
+    expect(JSON.parse(kept.get('leaving')!)).toHaveLength(1)
+    answer()
+    await token
+    await left
+    await settle()
+    expect(told).toEqual([old, fresh].map(login => `Bearer ${login.access_token}`))
+    await gone(session)
+  })
+  it('the renewal brings nothing: the sign-out is tried again right after it', async () => {
+    const session = setUp(), { answer, renewals } = server()
+    await session.begin(answerFor('hua', 's1', 1))
+    const token = session.token()
+    const left = session.signOut()
+    await settle()
+    answer(reply({}, 500))
+    await token
+    await left
+    await settle()
+    // Now it is certain that this token is of no use
+    expect(renewals()).toBe(2)
+    await gone(session)
+  })
+  it.each([['needs a new one', 1], ['was refused although it looked good', 3600]])('somebody else signs in only after the login before has ended, whose token %s', async (_, lasts) => {
+    const session = setUp(), { told, fresh, answer } = server(), old = answerFor('hua', 's1', lasts)
+    await session.begin(old)
+    const token = session.token(old.access_token)
+    void session.signOut()
+    await settle()
+    const begun = session.begin(answerFor('mei', 's2'))
+    await vi.advanceTimersByTimeAsync(9_000)
+    expect([session.getState().phase, kept.has('login')]).toEqual(['signedOut', false])
+    answer()
+    expect(await token).toEqual({ access: 'login' })
+    await begun
+    expect(told.at(-1)).toBe(`Bearer ${fresh.access_token}`)
+    await settle()
+    expect([session.getState(), session.id()]).toEqual([{ phase: 'signedIn', user: 'mei' }, 's2'])
+    expect([...kept.keys()]).toEqual(['login'])
+    expect(JSON.parse(kept.get('login')!).user).toBe('mei')
+  })
+  it('the renewal of the login before takes too long: somebody else gets in after 10 seconds, and theirs stays', async () => {
+    const session = setUp()
+    await session.begin(answerFor('hua', 's1', 1))
+    ask.mockImplementation(() => new Promise<Response>(() => {}))
+    void session.token()
+    void session.signOut()
+    await settle()
+    const begun = vi.fn(), beginning = session.begin(answerFor('mei', 's2')).then(begun)
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(begun).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await beginning
+    // Still to be told, once there is a connection
+    expect(JSON.parse(kept.get('leaving')!)).toMatchObject([{ id: 's1' }])
+    await vi.advanceTimersByTimeAsync(30_000)
+    ask.mockResolvedValue(reply({ error_code: 'refresh_token_not_found' }, 400))
+    expect(await session.finishLeaving()).toBe(true)
+    expect([session.getState(), session.id()]).toEqual([{ phase: 'signedIn', user: 'mei' }, 's2'])
+    expect([...kept.keys()]).toEqual(['login'])
+  })
 })

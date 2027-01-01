@@ -9,7 +9,7 @@ const APP_ORIGIN = 'capacitor://localhost'
 /**
  * Which writes the app may ask for. A write that is not listed does not compile.
  * `open`: its screens or its notices need it. `never`: bank accounts stay out of the app
- * (App Store 5.1.1(ix)), and it ends its own login, there is none here to end.
+ * (App Store 5.1.1(ix)), so do photos (1.2), and it ends its own login, there is none here to end.
  */
 const APP_WRITES: Record<keyof Writes, 'open' | 'never'> = {
   createExpense: 'open',
@@ -23,8 +23,8 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never'> = {
   joinTrip: 'open',
   claimMember: 'open',
   updateDisplayName: 'open',
-  switchAvatar: 'open',
-  uploadAvatar: 'open',
+  switchAvatar: 'never',
+  uploadAvatar: 'never',
   deleteAccount: 'open',
   saveAppleGrant: 'open',
   saveDevice: 'open',
@@ -44,6 +44,12 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never'> = {
   updateExchangeRate: 'open',
   updateTripCurrency: 'open',
   deleteTrip: 'open',
+  sendReport: 'open',
+  blockMember: 'open',
+  unblockMember: 'open',
+  showMember: 'open',
+  showReported: 'open',
+  originalText: 'open',
 }
 export const appMayWrite = (name: keyof Writes): boolean => APP_WRITES[name] === 'open'
 

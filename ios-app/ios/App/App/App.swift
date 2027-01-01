@@ -9,8 +9,8 @@ struct ShareMoneyApp: App {
         WindowGroup {
             Screen()
                 .ignoresSafeArea()
-                // The way back from signing in with Google. No other links open the app.
-                .onOpenURL { _ = GIDSignIn.sharedInstance.handle($0) }
+                // The way back from signing in with Google, or else an invite link of the website.
+                .onOpenURL { if !GIDSignIn.sharedInstance.handle($0) { ShellPlugin.open($0) } }
         }
     }
 }
