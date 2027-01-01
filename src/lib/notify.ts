@@ -24,8 +24,8 @@ const NOTHING_TO_PAY = '沒有未付的款項了'
 const REPORT_BODY = '打開設定看看還有幾件沒處理。'
 
 /**
- * What the iPhone app shows instead of the website's text: no amounts and nothing
- * that people typed, names included (App Store 4.5.4). By title, which is a fixed text.
+ * What the iPhone app shows instead of the website's text, and the website to whoever
+ * hides anything: no amounts and nothing that people typed, names included (App Store 4.5.4). By title, which is a fixed text.
  */
 const APP_BODIES = new Map([
   ['你被加進一筆帳', '有一筆新的費用和你有關，已計入結算。'],
