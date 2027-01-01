@@ -25,19 +25,19 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.useRealTimers() }
 
 describe('sending a report', () => {
   it.each(['received', 'updated'])('%s: kept, and whoever handles them is told nothing about it', async status => {
-    rpc.mockResolvedValue({ data: { status }, error: null })
+    rpc.mockResolvedValue({ data: { status, tell: true }, error: null })
     expect(await report()).toEqual({ success: true })
     expect(rpc).toHaveBeenCalledExactlyOnceWith('send_report', { p_request_id: 'q1', p_kind: 'expense', p_trip_id: 't1', p_target_id: 'e1' })
     expect(sendPush).toHaveBeenCalledExactlyOnceWith([H1, H2], { title: '有新的檢舉', body: '打開設定看看還有幾件沒處理。', url: '/settings' }, 5)
   })
-  it('already there: no second push', async () => {
-    rpc.mockResolvedValue({ data: { status: 'already' }, error: null })
+  it.each(['already', 'received', 'updated'])('%s, and they were told within the hour: no second push', async status => {
+    rpc.mockResolvedValue({ data: { status, tell: false }, error: null })
     expect(await report()).toEqual({ success: true })
     expect(background).not.toHaveBeenCalled()
   })
   it('nobody handles them: kept all the same, sent to nobody', async () => {
     vi.stubEnv('REPORT_HANDLERS', undefined)
-    rpc.mockResolvedValue({ data: { status: 'received' }, error: null })
+    rpc.mockResolvedValue({ data: { status: 'received', tell: true }, error: null })
     expect(await report()).toEqual({ success: true })
     expect(sendPush).toHaveBeenCalledExactlyOnceWith([], expect.anything(), 5)
   })
@@ -45,6 +45,11 @@ describe('sending a report', () => {
     rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message } })
     expect(await report()).toEqual({ error: expect.stringMatching(/^找不到這項內容.*沒有送出。$/) })
     expect(background).not.toHaveBeenCalled()
+  })
+  it('my own: says so', async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'OWN_CONTENT' } })
+    expect(await report()).toEqual({ error: '這是你自己的內容，不能檢舉。' })
+    expect(logged).not.toHaveBeenCalled()
   })
   it('a database without 0039, no answer, nonsense: never called sent', async () => {
     rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })

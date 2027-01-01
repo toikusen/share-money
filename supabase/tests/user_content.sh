@@ -88,11 +88,15 @@ is "sent, sent again, pressed again" "$(rep 1 60 expense "$OLD") $(rep 1 60 expe
 by 2 "$(edit "$OLD" "'晚餐'" 200 "'好吃'")" >/dev/null
 is "changed since: one more, the first stays" "$(rep 1 62 expense "$OLD") $(count) $(sql -c "SELECT string_agg(content->>'title', ' ' ORDER BY id) FROM report_snapshots")" "updated 1 2 fuck 晚餐"
 is "no amount in it" "$(sql -c "SELECT count(*) FROM report_snapshots WHERE content::text LIKE '%200%' OR content ? 'amount'")" 0
-is "the other kinds" "$(rep 1 63 member "id(2)") $(rep 1 64 trip "$T") $(rep 1 65 activity "(SELECT id FROM activity_logs WHERE action = 'expense.updated' LIMIT 1)")" "received received received"
+is "the other kinds" "$(rep 1 63 member "id(2)") $(rep 2 64 trip "$T") $(rep 1 65 activity "(SELECT id FROM activity_logs WHERE action = 'expense.updated' LIMIT 1)")" "received received received"
+is "nobody reports their own: ledger, self, expense, entry" "$(rep 1 71 trip "$T") $(rep 1 72 member "id(1)") $(rep 2 73 expense "$OLD") $(rep 2 74 activity "(SELECT id FROM activity_logs WHERE action = 'expense.updated' LIMIT 1)")" "OWN_CONTENT OWN_CONTENT OWN_CONTENT OWN_CONTENT"
+is "told once an hour for each person, the reports are kept" "$(sql -c "SELECT string_agg(n::text, ' ' ORDER BY r) FROM (SELECT reporter_id r, count(told_at) n FROM reports GROUP BY 1) x")" "1 1"
+sql -c "UPDATE reports SET told_at = told_at - interval '61 minutes'"; by 2 "$(edit "$OLD" "'晚餐'" 200 "'還是好吃'")" >/dev/null
+is "after that hour once more" "$(by 1 "SELECT send_report(id(75), 'expense', $T, $OLD) ->> 'tell'") $(by 1 "SELECT send_report(id(75), 'expense', $T, $OLD) ->> 'tell'")" "true false"
 is "not a member, not of this ledger, nothing, no kind" "$(rep 22 66 expense "$OLD") $(rep 1 67 member "id(22)") $(rep 1 68 expense "id(99)") $(rep 1 69 bank "id(1)")" "NOT_MEMBER TARGET_UNAVAILABLE TARGET_UNAVAILABLE TARGET_UNAVAILABLE"
 is "nobody else reads them" "$(by 1 "SELECT count(*) FROM reports") $(by 2 "SELECT reports_waiting()") $(psql -Atq 2>&1 -c "SET ROLE anon" -c "SELECT send_report(id(1), 'trip', id(1), id(1))" | sed 's/^ERROR:  //' | head -1)" "permission denied for table reports permission denied for function reports_waiting permission denied for function send_report"
 is "the handler's number" "$(psql -Atq -c "SET ROLE service_role" -c "SELECT reports_waiting()->>'waiting', reports_waiting()->>'oldest' IS NOT NULL")" "4|t"
-req="SELECT send_report(id(70), 'trip', $T, $T) ->> 'status'"
+req="SELECT send_report(id(70), 'member', $T, id(1)) ->> 'status'"
 ( printf "SET ROLE authenticated;\nSELECT set_config('request.jwt.claims', json_build_object('sub', id(2))::text, false) \\\\g /dev/null\nBEGIN;\n$req;\nSELECT pg_sleep(1);\nCOMMIT;\n" | psql -Atq >"$OUT/r1" ) & sleep 0.3
 is "the same one twice at once" "$(by 2 "$req") $(wait; head -1 "$OUT/r1")" "already received"
 
@@ -122,10 +126,37 @@ remove activity "$(sql -c "SELECT id FROM activity_logs WHERE action = 'expense.
 is "an entry: also what it was called later" "$(left 初版甲) / $(left 二版乙) / $(left 三版丙) / $(left 無關丁 | cut -d' ' -f2)" "0 0 0 0 0 / 0 0 0 0 0 / 1 0 0 0 0 / 2"
 is "its amounts stay" "$([[ "$(money)" == "$before" ]] && echo same)" same
 
+# Removed, and then its author wrote a new note, title untouched: removed again, by the expense and by the entry
+spend 2 '戊標題' 70 "'戊備註'" >/dev/null; n="$(sql -c "SELECT $(ex 戊標題)")"; remove expense "$n" apply >/dev/null
+by 2 "$(edit "'$n'" "'（內容已移除）'" 70 "'壞字己'")" >/dev/null
+remove expense "$n" apply >/dev/null
+is "a note written after removing goes as well" "$(left 壞字己) / $(left 無關丁 | cut -d' ' -f2)" "0 0 0 0 0 / 2"
+by 2 "$(edit "'$n'" "'（內容已移除）'" 70 "'壞字庚'")" >/dev/null; by 2 "$(edit "'$n'" "'新標題辛'" 70 "'壞字庚'")" >/dev/null
+remove note "$n" apply >/dev/null
+is "also when the title was changed after it, and only the note" "$(left 壞字庚) / $(left 新標題辛)" "0 0 0 0 0 / 1 1 0 0 0"
+by 2 "$(edit "'$n'" "'（內容已移除）'" 70 "'壞字壬'")" >/dev/null; sql -c "DELETE FROM expenses WHERE id = '$n'"
+remove activity "$(sql -c "SELECT id FROM activity_logs WHERE details#>>'{new,note}' = '壞字壬'")" apply >/dev/null
+is "by the entry, when the expense is deleted" "$(left 壞字壬)" "0 0 0 0 0"
+
+# Another one got the same title before this one was made: what it was called stays
+spend 2 '計程車癸' 80 NULL >/dev/null; c="$(sql -c "SELECT $(ex 計程車癸)")"; by 2 "$(edit "'$c'" "'同名子'" 80 NULL)" >/dev/null
+spend 2 '同名子' 90 NULL >/dev/null; s="$(sql -c "SELECT id FROM expenses WHERE title = '同名子' AND amount = 90")"; remove expense "$s" apply >/dev/null
+is "changes from before it was made are not followed" "$(left 計程車癸 | cut -d' ' -f2)" 2
+
+# Two offline members of the same name, the first is gone
+twin() { by 1 "SELECT add_offline_member($T, '雙胞丑')"; }
+t1="$(twin)"; by 1 "SELECT remove_offline_member('$t1')" >/dev/null; t2="$(twin)"; remove member "$t2" apply >/dev/null
+is "the entries of another one with the same name stay" "$(sql -c "SELECT count(*) FILTER (WHERE details->>'offline_id' = '$t1'), count(*) FILTER (WHERE details->>'offline_id' = '$t2') FROM activity_logs WHERE details->>'name' = '雙胞丑'")" "2|0"
+
+# The titles that undoing a merge lists
+u="$(sql -c "INSERT INTO activity_logs (trip_id, actor_id, action, details) VALUES ($T, id(1), 'member.unbound', '{\"merged\": true, \"changed\": [{\"title\": \"改過寅\"}]}') RETURNING id")"
+remove activity "$u" apply >/dev/null
+is "by the entry: a title that undoing a merge lists" "$(left 改過寅)" "0 0 0 0 0"
+
 # ---------- suspending ----------
 state() { sql -c "SELECT display_name || ' ' || (deleted_at IS NOT NULL) FROM profiles WHERE id = id($1)"; }
 sql -c "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES (id(2), 'https://push.example/2', 'x', 'y')"; before="$(money)"; was="$(state 2)"
-is "the login cannot be switched off: nothing at all" "$(suspend 2 apply | grep -c 'banned_until') $([[ "$(state 2)" == "$was" ]] && echo same)" "1 same"
+is "the login cannot be switched off: nothing at all" "$(suspend 2 apply | grep -c 'ERROR.*banned_until') $([[ "$(state 2)" == "$was" ]] && echo same)" "1 same"
 sql -c "ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS banned_until timestamptz"
 sql -c "CREATE FUNCTION ignore_ban() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN NEW.banned_until := NULL; RETURN NEW; END \$\$; CREATE TRIGGER ignore_ban BEFORE UPDATE ON auth.users FOR EACH ROW EXECUTE FUNCTION ignore_ban()"
 is "it says yes and does not do it: nothing at all" "$(suspend 2 apply | grep -c 'the login is not off') $([[ "$(state 2)" == "$was" ]] && echo same)" "1 same"

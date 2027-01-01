@@ -25,17 +25,17 @@ Not in the app: the endpoints do not return any, and refuse to take one. Letters
 
 ## Reports
 
-- Of a member, an expense, a ledger, an entry of the activity. Only by its members. In the app and on the website, for what others wrote: not for my own expense, entry, name or ledger.
+- Of a member, an expense, a ledger, an entry of the activity. Only by its members. In the app and on the website, for what others wrote: not for my own expense, entry, name or ledger. The database refuses those as well.
 - The database takes down the text as it is then, never an amount or a bank account. One open report per person and thing. Reported again after it was changed: one more snapshot, the first stays. The same request id counts once, also after the report is closed.
 - No foreign key to what was reported: the report outlives the expense and the ledger.
-- Whoever handles them is set with `REPORT_HANDLERS` (user ids, comma separated), never in the code. They get a push without content, and their settings say how many are open and how old the oldest is. Not set: reports are kept all the same, no push goes out, and nobody sees them in the app. What is no user id in it is left out, with a line in the log that does not repeat it. Nobody can read somebody else's report through the API.
+- Whoever handles them is set with `REPORT_HANDLERS` (user ids, comma separated), never in the code. They get a push without content, at most one an hour because of the same person (the reports are all kept), and their settings say how many are open and how old the oldest is. Not set: reports are kept all the same, no push goes out, and nobody sees them in the app. What is no user id in it is left out, with a line in the log that does not repeat it. Nobody can read somebody else's report through the API.
 - The push failing does not make the report fail.
 - Read and closed with `supabase/scripts/reports.sql`. 90 days after closing, the snapshots are deleted: at the next report, look at the settings by a handler, or run of the script, whichever comes first.
 - **PR 1 does not hide what was reported, so no text may say that it does.**
 
 ## Removing content: `supabase/scripts/remove_content.sql`
 
-- The logs do not say which expense they are about (0029). So: the same field with exactly the same text, in the same ledger, including what the expense was called before (followed backwards through `expense.updated`; from an entry of a deleted expense also forwards), also inside `old` and `new`, in the titles that undoing a merge lists, and the notes. Another expense with exactly the same title loses it in the log as well; its own row stays. The check lists all of it first.
+- The logs do not say which expense they are about (0029). So: the same field with exactly the same text, in the same ledger, including what the expense was called before (followed backwards through `expense.updated`; from an entry of a deleted expense also forwards), also inside `old` and `new`, in the titles that undoing a merge lists, and the notes. Another expense with exactly the same title loses it in the log as well, and so does what that one was called before it got the title, for everybody who wrote it; its own row stays. Changes from before the expense was made are not followed. A note written after removing is found by the title 「（內容已移除）」, so those of all removed expenses go together. The check lists all of it first.
 - Never a replacement inside a text or in the whole JSON: with the title 「300」 that would change amounts.
 - One transaction, ledger first. Merge snapshots: `before` **and** `after`, of every merge. Only one of them, and undoing would quietly skip that entry. Bindings: the old name as well, or undoing brings it back.
 - Checks itself that no amount, share, payer or state has changed, and otherwise changes nothing.

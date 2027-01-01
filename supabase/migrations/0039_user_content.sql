@@ -148,7 +148,9 @@ CREATE TABLE IF NOT EXISTS reports (
   trip_name   text NOT NULL,
   about_name  text,
   created_at  timestamptz NOT NULL DEFAULT now(),
-  closed_at   timestamptz
+  closed_at   timestamptz,
+  -- When whoever handles them was told because of it
+  told_at     timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS reports_one_open ON reports (reporter_id, kind, trip_id, target_id) WHERE closed_at IS NULL;
 
@@ -212,7 +214,8 @@ END;
 $$;
 REVOKE EXECUTE ON FUNCTION report_content(text, uuid, uuid) FROM public, anon, authenticated, service_role;
 
--- Returns {status}:
+-- Nobody can report what is their own. Returns {status, tell}; tell: whoever handles them is to be
+-- told. Once an hour for each person, or one of them could keep those phones ringing.
 --   received  a new report;  updated  reported before, and it says something else now
 --   already   this very request, or nothing new since the last one
 CREATE OR REPLACE FUNCTION send_report(p_request_id uuid, p_kind text, p_trip_id uuid, p_target_id uuid)
@@ -224,6 +227,7 @@ DECLARE
   v_about  uuid;
   v_now    jsonb;
   v_status text := 'already';
+  v_tell   boolean := false;
 BEGIN
   IF p_request_id IS NULL OR auth.uid() IS NULL THEN RAISE EXCEPTION 'REQUEST_ID_REQUIRED'; END IF;
   -- One after the other for each person: the same one sent twice waits here
@@ -231,7 +235,7 @@ BEGIN
   PERFORM drop_old_snapshots();
   -- Before anything else: what it was about may be gone since
   IF EXISTS (SELECT 1 FROM report_requests WHERE reporter_id = auth.uid() AND request_id = p_request_id) THEN
-    RETURN jsonb_build_object('status', 'already');
+    RETURN jsonb_build_object('status', 'already', 'tell', false);
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM trip_members tm JOIN profiles p ON p.id = tm.user_id
@@ -240,6 +244,7 @@ BEGIN
   END IF;
   SELECT c.about_id, c.content INTO v_about, v_now FROM report_content(p_kind, p_trip_id, p_target_id) c;
   IF v_now IS NULL THEN RAISE EXCEPTION 'TARGET_UNAVAILABLE'; END IF;
+  IF v_about = auth.uid() THEN RAISE EXCEPTION 'OWN_CONTENT'; END IF;
 
   SELECT id INTO v_report FROM reports
   WHERE reporter_id = auth.uid() AND kind = p_kind AND trip_id = p_trip_id AND target_id = p_target_id AND closed_at IS NULL FOR UPDATE;
@@ -251,9 +256,13 @@ BEGIN
   ELSIF v_now IS DISTINCT FROM (SELECT content FROM report_snapshots WHERE report_id = v_report ORDER BY id DESC LIMIT 1) THEN
     v_status := 'updated';
   END IF;
-  IF v_status <> 'already' THEN INSERT INTO report_snapshots (report_id, content) VALUES (v_report, v_now); END IF;
+  IF v_status <> 'already' THEN
+    INSERT INTO report_snapshots (report_id, content) VALUES (v_report, v_now);
+    v_tell := NOT EXISTS (SELECT 1 FROM reports WHERE reporter_id = auth.uid() AND told_at > now() - interval '1 hour');
+    IF v_tell THEN UPDATE reports SET told_at = now() WHERE id = v_report; END IF;
+  END IF;
   INSERT INTO report_requests (reporter_id, request_id, report_id) VALUES (auth.uid(), p_request_id, v_report);
-  RETURN jsonb_build_object('status', v_status);
+  RETURN jsonb_build_object('status', v_status, 'tell', v_tell);
 END;
 $$;
 REVOKE EXECUTE ON FUNCTION send_report(uuid, text, uuid, uuid) FROM public, anon;
