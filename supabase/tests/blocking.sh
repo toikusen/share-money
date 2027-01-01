@@ -35,6 +35,8 @@ for n in 1 2 3 4 5; do sql -c "INSERT INTO auth.users (id, email, raw_user_meta_
 by 1 "SELECT create_trip('花蓮', NULL, NULL, NULL, NULL, 'travel')" >/dev/null
 sql -c "UPDATE trips SET invite_token = id(900)"
 [[ "$(sql -c "SELECT count(*) FROM trips WHERE invite_token = id(900)")" == 1 ]] || { echo "FAIL  there is no ledger to test with"; exit 1; }
+# Who is just joining cannot read the ledger in that same statement yet
+trip="$(sql -c "SELECT $T")"
 for n in 2 3; do by $n "SELECT join_trip(id(900))" >/dev/null; done
 by 3 "SELECT send_report(id(40), 'member', $T, id(2))" >/dev/null
 schema >"$OUT/before"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up"; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up1"
@@ -57,17 +59,17 @@ is "who hides anything: for the server only" "$(by 2 "SELECT who_hides(ARRAY[id(
 
 # ---------- every way in ----------
 token="$(by 1 "SELECT create_member_claim('$mom')")"
-is "already in it: the invitation works as before" "$(by 2 "SELECT join_trip(id(900)) = $T") $(by 2 "SELECT count(*) FROM peek_trip_invite(id(900))")" "t 0"
+is "already in it: the invitation works as before" "$(by 2 "SELECT join_trip(id(900)) = '$trip'") $(by 2 "SELECT count(*) FROM peek_trip_invite(id(900))")" "t 0"
 is "the blocker is told before joining, the blocked is not" "$(by 1 "SELECT blocked_in_link(id(900))") $(by 1 "SELECT blocked_in_link('$token')") $(by 2 "SELECT blocked_in_link(id(900))") $(by 1 "SELECT blocked_in_link(id(901))")" "t t f f"
 block 1 3 56 >/dev/null; out 3
 is "blocked by the creator: join, join as, claim" "$(by 3 "SELECT join_trip(id(900))") $(by 3 "SELECT join_trip_as(id(900), '$mom')") $(by 3 "SELECT claim_offline_member('$token')") $(in_it 3)" "INVALID_TOKEN INVALID_TOKEN INVALID_CLAIM 0"
 is "the same words as for a link that never was" "$(by 3 "SELECT join_trip(id(901))") $(by 3 "SELECT claim_offline_member(id(901))")" "INVALID_TOKEN INVALID_CLAIM"
 is "both previews" "$(by 3 "SELECT * FROM peek_trip_invite(id(900))") $(by 3 "SELECT * FROM peek_member_claim('$token')")" "INVALID_TOKEN INVALID_CLAIM"
-is "others can still join" "$(by 4 "SELECT join_trip(id(900)) = $T")" t
+is "others can still join" "$(by 4 "SELECT join_trip(id(900)) = '$trip'")" t
 unblock 1 3
-is "unblocked: back in, and the name is shown" "$(by 3 "SELECT join_trip(id(900)) = $T") $(in_it 3) $(by 1 "SELECT my_hidden()->'members' ? id(3)::text")" "t 1 f"
+is "unblocked: back in, and the name is shown" "$(by 3 "SELECT join_trip(id(900)) = '$trip'") $(in_it 3) $(by 1 "SELECT my_hidden()->'members' ? id(3)::text")" "t 1 f"
 sql -c "INSERT INTO member_blocks VALUES (id(2), id(5))"
-is "blocked by somebody else: does not decide for the ledger" "$(by 5 "SELECT join_trip(id(900)) = $T")" t
+is "blocked by somebody else: does not decide for the ledger" "$(by 5 "SELECT join_trip(id(900)) = '$trip'")" t
 is "merging into a blocked member still works" "$(by 1 "SELECT merge_offline_member($T, '$mom', id(2), (preview_member_merge($T, '$mom', id(2), '{}')->>'version'), '{}')->>'offline_name'")" 媽媽
 
 # ---------- what is hidden ----------
@@ -152,7 +154,7 @@ is "only reported: the same" "$(hid "$new" '阿明') $(N names)" 't ["小明"]'
 unblock 1 5
 
 # ---------- two connections ----------
-JOIN="SELECT join_trip(id(900)) = $T"
+JOIN="SELECT join_trip(id(900)) = '$trip'"
 out 3
 # A block needs a member, and the one who joins is none yet: written as block_member does, past that check
 RAW="SELECT 1 FROM profiles WHERE id = id(1) FOR NO KEY UPDATE; INSERT INTO member_blocks VALUES (id(1), id(3))"
