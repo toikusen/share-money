@@ -19,7 +19,7 @@ function start() {
   listeners = []; state = { phase: 'starting', user: null }; page = '/trips'; filling = writing = signInShown = false
   const session = { getState: () => state, subscribe: (listener: () => void) => { listeners.push(listener); return () => {} } }
   // The sign-in page is a window too, and there until React has drawn what comes after it.
-  visits = createVisits({ session, busy: justIn => filling || signInShown || (writing && !justIn), here: () => page, open, refresh })
+  visits = createVisits({ session, busy: () => filling || signInShown || writing, here: () => page, open, refresh })
   links = createLinks({ session, visits, invite, site: SITE, startOver })
 }
 function become(phase: State['phase'], user: string | null) {
@@ -72,7 +72,7 @@ describe('somebody is signed in', () => {
   })
   it.each([
     `https://other.example${JOIN}`, `http://share.example${JOIN}`, `${SITE}/join/invalid`, `${SITE}/trips/${TOKEN}`, `${SITE}${JOIN}0`,
-    `https://other.example/?x=${SITE}${JOIN}`, 'com.example.google:/oauth?code=x', '',
+    `https://other.example/?x=${SITE}${JOIN}`, 'com.example.google:/oauth?code=x', `com.example.google:/oauth2callback?x=${SITE}${JOIN}`, `see ${SITE}${JOIN}`, '',
   ])('nothing happens with %j', url => {
     become('signedIn', 'hua')
     links.arrived({ url })
@@ -94,12 +94,6 @@ describe('the login is not read yet', () => {
     become('signedIn', 'hua')
     expect(open.mock.calls).toEqual([[JOIN]])
     expect(field()).toBe(SITE + JOIN)
-  })
-  it('opens also while the app sends something by itself, as it does right then', () => {
-    tap()
-    writing = true
-    become('signedIn', 'hua')
-    expect(open.mock.calls).toEqual([[JOIN]])
   })
   it('turns out to be theirs: nobody else gets it', () => {
     tap()
@@ -250,6 +244,20 @@ it('what was pasted is not for somebody else either, also after the app was ende
   start()
   become('signedIn', 'hua')
   expect(field()).toBe(`一起記帳：${SITE}${JOIN}`)
+  start()
+  become('signedOut', null)
+  become('signedIn', 'mei')
+  expect(field()).toBe('')
+})
+it('when only half of the next one can be kept, the one from before does not get a new owner', () => {
+  become('signedIn', 'hua')
+  tap()
+  start()
+  become('signedOut', null)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { setItem } = localStorage
+  localStorage.setItem = (key, value) => { if (key === 'invite') throw new Error('full'); setItem(key, value) }
+  tap(CLAIM)
   start()
   become('signedOut', null)
   become('signedIn', 'mei')

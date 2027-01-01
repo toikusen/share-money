@@ -18,22 +18,29 @@ const OTHER_VERSION = '網站剛剛更新，沒有送出。請重新整理後再
 
 /** These change nothing, so nothing is lost when a reload cuts them off. */
 const READS: (keyof Writes)[] = ['wasRecorded', 'previewMemberMerge', 'originalText']
+/** The iPhone app sends these by itself; nobody waits to see what comes of them. Every other one counts as pressed. */
+const BY_ITSELF: (keyof Writes)[] = ['saveDevice', 'saveAppleGrant']
+/** How many are still waiting for their answer */
 let onTheWay = 0
+/** How many of those somebody pressed a button for */
+let pressed = 0
 let anyTrouble = false
 
-/** Whether a write is still waiting for its answer */
-export const isWriting = () => onTheWay > 0
+/** Whether a write that somebody pressed a button for is still waiting for its answer */
+export const isWriting = () => pressed > 0
 
 /**
  * Whether loading the page again would cut off a write that is still waiting for
  * its answer, or wipe the error of one that was under way at the same time.
  */
-export const mayInterrupt = () => isWriting() || anyTrouble
+export const mayInterrupt = () => onTheWay > 0 || anyTrouble
 
 /** Sends one write (see `send`) and counts it until its answer is here. */
 export async function write<Name extends keyof Writes>(name: Name, ...args: Parameters<Writes[Name]>): Promise<Awaited<ReturnType<Writes[Name]>> | Trouble> {
   if (READS.includes(name)) return send(name, ...args)
+  const counts = BY_ITSELF.includes(name) ? 0 : 1
   if (onTheWay++ === 0) anyTrouble = false
+  pressed += counts
   let fine = false
   try {
     const reply = await send(name, ...args)
@@ -41,6 +48,7 @@ export async function write<Name extends keyof Writes>(name: Name, ...args: Para
     return reply
   } finally {
     onTheWay--
+    pressed -= counts
     if (!fine) anyTrouble = true
   }
 }

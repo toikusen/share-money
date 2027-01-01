@@ -12,6 +12,11 @@ type Deps = {
   startOver: () => void
 }
 
+/** `inviteIn` looks for a link anywhere in a text. Here the address itself has to be one of `site`, not something inside of it. */
+function isOf(site: string, url: string): boolean {
+  try { return new URL(url).origin === site } catch { return false }
+}
+
 /**
  * An invite link that was tapped outside of the app. It only ever opens the page
  * of the invite; joining takes a button there.
@@ -38,8 +43,8 @@ export function createLinks({ session, visits, invite, site, startOver }: Deps) 
     // The error could quote the link.
     try { invite.keep(site + path, user) } catch { console.error('The invite could not be kept') }
   }
-  function settle(justIn: boolean) {
-    if (waiting && inside && visits.arrived(waiting.path, '有一條邀請連結', justIn) !== 'refused') wait(null)
+  function settle() {
+    if (waiting && inside && visits.arrived(waiting.path, '有一條邀請連結') !== 'refused') wait(null)
   }
 
   session.subscribe(() => {
@@ -69,17 +74,17 @@ export function createLinks({ session, visits, invite, site, startOver }: Deps) 
       return () => { listeners.delete(listener) }
     },
     arrived({ url }: { url: string }) {
-      const path = inviteIn(url, site), { phase, user } = session.getState()
+      const path = isOf(site, url) ? inviteIn(url, site) : null, { phase, user } = session.getState()
       if (!path) return
       if (phase === 'starting' || phase === 'locked') { wait({ path }); return }
       keep(path, user)
       wait({ path, of: user })
-      settle(false)
+      settle()
     },
     /** The pages of whoever signed in are on the screen now. */
     entered() {
       inside = true
-      settle(true)
+      settle()
     },
   }
 }

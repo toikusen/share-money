@@ -26,6 +26,8 @@ export const invite = {
   /** `user`: who is signed in, or whose login has just ended; null = nobody */
   keep(text: string, user: string | null) {
     const before = invite.get()
+    // Storing may fail halfway, and then the one from before may not get another owner.
+    invite.drop()
     localStorage.setItem(OWNER, user ?? '')
     localStorage.setItem(KEPT, text)
     keepers.forEach(keeper => keeper(before, text))
