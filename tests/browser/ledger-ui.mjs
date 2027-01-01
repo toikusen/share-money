@@ -692,7 +692,14 @@ const TESTS = {
       await page.getByRole('button', { name: /^4 人/ }).click()
       await dialog.getByRole('button', { name: /張小美/ }).click()
     }
-    const before = await textOf(page)
+    // Only today is open at first, and 兩晚住宿 is of another day
+    const withItsDay = async () => {
+      await bar(page, -2).click()
+      await page.locator(`[data-group="${day(-2)}"] [data-expense]`).waitFor()
+      return textOf(page)
+    }
+    const goLedger = async () => { await go(ledger); return withItsDay() }
+    const before = await withItsDay()
     check(before.includes('你要給張小美') && before.includes('兩晚住宿'), before)
 
     await openMei()
@@ -703,7 +710,7 @@ const TESTS = {
     await dialog.waitFor({ state: 'detached' })
     await page.getByText('已封鎖的成員 mei').first().waitFor()
     await shot(page, 'blocked', true)
-    for (const seen of [await textOf(page), await go(ledger)]) {
+    for (const seen of [await withItsDay(), await goLedger()]) {
       check(!/張小美|兩晚住宿/.test(seen) && seen.includes('你要給已封鎖的成員 mei') && seen.includes('已收起的費用'), seen)
       check(amounts(seen) === amounts(before), `amounts: ${amounts(seen)}, before ${amounts(before)}`)
     }
@@ -717,7 +724,7 @@ const TESTS = {
     await shot(page, 'blocked-settings', true)
     await page.getByRole('button', { name: /^解除封鎖/ }).click()
     await page.getByText('沒有封鎖任何人。').waitFor()
-    const unblocked = await go(ledger)
+    const unblocked = await goLedger()
     check(unblocked === before, `unblocked: ${unblocked}`)
 
     await openMei()
@@ -727,14 +734,14 @@ const TESTS = {
     await dialog.getByRole('heading', { name: '已檢舉的成員 mei' }).waitFor()
     await shot(page, 'reported')
     // Of whom was only reported the name goes, not what they wrote
-    const reported = await go(ledger)
+    const reported = await goLedger()
     check(!reported.includes('張小美') && reported.includes('你要給已檢舉的成員 mei') && reported.includes('兩晚住宿'), reported)
     check(amounts(reported) === amounts(before), `amounts: ${amounts(reported)}`)
     check((await go(`${APP}/settings`)).includes('檢舉後收起了 1 筆'), 'the settings say how many')
     await page.getByRole('button', { name: '全部不再收起' }).click()
     await page.getByRole('button', { name: '確定不再收起' }).click()
     await page.getByText('檢舉後收起了').waitFor({ state: 'detached' })
-    const shown = await go(ledger)
+    const shown = await goLedger()
     check(shown === before, `shown again: ${shown}`)
   },
 
