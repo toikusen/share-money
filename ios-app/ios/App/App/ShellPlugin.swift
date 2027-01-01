@@ -12,7 +12,8 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     let jsName = "Shell"
     let pluginMethods: [CAPPluginMethod] = [
         "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices", "openSettings",
-        "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share"
+        "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share",
+        "keptNames", "readKept", "writeKept", "eraseKept"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     struct Bar {
@@ -102,6 +103,68 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     @objc func erase(_ call: CAPPluginCall) {
         let status = SecItemDelete(item(call) as CFDictionary)
         status == errSecSuccess || status == errSecItemNotFound ? call.resolve() : call.reject("Keychain \(status)")
+    }
+
+    // MARK: - Kept for without a connection
+
+    /// The list of ledgers and the last ones that were opened, as the page writes them (src/keeping.ts).
+    private static let keptFolder = URL.applicationSupportDirectory.appending(path: "Kept", directoryHint: .isDirectory)
+
+    /// Only what a ledger is called by, or the list: nothing else ever becomes part of a path.
+    private func keptFile(_ call: CAPPluginCall) -> URL? {
+        guard let name = call.getString("name"),
+              name == "trips" || name.range(of: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z", options: .regularExpression) != nil else { return nil }
+        return Self.keptFolder.appending(path: name + ".json", directoryHint: .notDirectory)
+    }
+
+    private func isMissing(_ error: Error) -> Bool {
+        [CocoaError.Code.fileReadNoSuchFile, .fileNoSuchFile].contains((error as? CocoaError)?.code)
+    }
+
+    @objc func keptNames(_ call: CAPPluginCall) {
+        do {
+            let files = try FileManager.default.contentsOfDirectory(at: Self.keptFolder, includingPropertiesForKeys: nil)
+            call.resolve(["names": files.filter { $0.pathExtension == "json" }.map { $0.deletingPathExtension().lastPathComponent }])
+        } catch {
+            isMissing(error) ? call.resolve(["names": [String]()]) : call.reject("locked")
+        }
+    }
+
+    /// While the phone is locked these files cannot be read. That is never answered as if there was none.
+    @objc func readKept(_ call: CAPPluginCall) {
+        guard let file = keptFile(call) else { return call.reject("no such name") }
+        do {
+            call.resolve(["value": String(decoding: try Data(contentsOf: file), as: UTF8.self)])
+        } catch {
+            isMissing(error) ? call.resolve([:]) : call.reject("locked")
+        }
+    }
+
+    @objc func writeKept(_ call: CAPPluginCall) {
+        guard let file = keptFile(call), let data = call.getString("value")?.data(using: .utf8) else { return call.reject("nothing to write") }
+        do {
+            try FileManager.default.createDirectory(at: Self.keptFolder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+            // On the folder: a file that is replaced may lose it. Before anything is in there.
+            var folder = Self.keptFolder, never = URLResourceValues()
+            never.isExcludedFromBackup = true
+            try folder.setResourceValues(never)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            call.resolve()
+        } catch {
+            call.reject("not written")
+        }
+    }
+
+    /// One file, or without a name all of them.
+    @objc func eraseKept(_ call: CAPPluginCall) {
+        let one = call.getString("name") != nil
+        guard let gone = one ? keptFile(call) : Self.keptFolder else { return call.reject("no such name") }
+        do {
+            try FileManager.default.removeItem(at: gone)
+            call.resolve()
+        } catch {
+            isMissing(error) ? call.resolve() : call.reject("not erased")
+        }
     }
 
     // MARK: - Notices

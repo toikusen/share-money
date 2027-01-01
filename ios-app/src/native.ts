@@ -19,6 +19,13 @@ export type Native = {
   read(key: { key: string }): Promise<{ value?: string }>
   write(entry: { key: string; value: string }): Promise<void>
   erase(key: { key: string }): Promise<void>
+  /** Files only this app can read, and not while the phone is locked. `name`: the id of a ledger, or `trips`. */
+  keptNames(): Promise<{ names: string[] }>
+  /** `value` is missing when there is none; fails when it cannot be read, as while the phone is locked. */
+  readKept(file: { name: string }): Promise<{ value?: string }>
+  writeKept(file: { name: string; value: string }): Promise<void>
+  /** Without a name all of them. Fails unless they are gone. */
+  eraseKept(file: { name?: string }): Promise<void>
   phone(): Promise<Phone>
   noticePermission(): Promise<{ state: Permission }>
   askForNotices(): Promise<{ state: Permission }>
