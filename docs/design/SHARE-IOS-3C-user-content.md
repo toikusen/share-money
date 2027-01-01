@@ -35,7 +35,7 @@ Not in the app: the endpoints do not return any, and refuse to take one. Letters
 
 ## Removing content: `supabase/scripts/remove_content.sql`
 
-- The logs do not say which expense they are about (0029). So: the same field with exactly the same text, in the same ledger, including what the expense was called before (followed backwards through `expense.updated`), also inside `old` and `new`, in the titles that undoing a merge lists, and the notes. Another expense with exactly the same title loses it in the log as well; its own row stays. The check lists all of it first.
+- The logs do not say which expense they are about (0029). So: the same field with exactly the same text, in the same ledger, including what the expense was called before (followed backwards through `expense.updated`; from an entry of a deleted expense also forwards), also inside `old` and `new`, in the titles that undoing a merge lists, and the notes. Another expense with exactly the same title loses it in the log as well; its own row stays. The check lists all of it first.
 - Never a replacement inside a text or in the whole JSON: with the title 「300」 that would change amounts.
 - One transaction, ledger first. Merge snapshots: `before` **and** `after`, of every merge. Only one of them, and undoing would quietly skip that entry. Bindings: the old name as well, or undoing brings it back.
 - Checks itself that no amount, share, payer or state has changed, and otherwise changes nothing.

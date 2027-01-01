@@ -9,7 +9,8 @@
 --   kind=note      only the note of an expense; its title stays
 --   kind=member    the name of an account, or of an offline member, also when somebody took it over
 --   kind=trip      the name of a ledger
---   kind=activity  what one entry says, for an expense or offline member that is deleted
+--   kind=activity  what one entry says, for an expense or offline member that is deleted;
+--                  any of its entries will do: also what it was called before and later
 --
 -- The entries of the activity do not say which expense they are about. They are found by
 -- exactly the same text in the same field of the same ledger, so read the list: another
@@ -79,6 +80,8 @@ DECLARE
   v_d       jsonb;
   v_money   text;
   v_more    text[];
+  v_later   text[] := '{}';    -- what a deleted one was called after this entry
+  v_renamed text[] := '{}';
 BEGIN
   IF current_setting('op.mode') NOT IN ('check', 'apply') THEN RAISE EXCEPTION 'mode must be check or apply'; END IF;
 
@@ -115,6 +118,25 @@ BEGIN
     END IF;
   END IF;
 
+  -- What it was called later. Followed on its own: back again from there would lead to others
+  -- that only ended up with the same title. Anything else still has its last one.
+  IF v_kind = 'activity' THEN
+    v_later := v_located;
+    LOOP
+      SELECT array_agg(DISTINCT details#>>'{new,title}') INTO v_more FROM public.activity_logs
+      WHERE trip_id = v_trip AND action = 'expense.updated' AND details#>>'{old,title}' = ANY (v_later) AND details#>>'{new,title}' <> ALL (v_later || v_gone);
+      EXIT WHEN v_more IS NULL;
+      v_later := v_later || v_more;
+    END LOOP;
+    v_renamed := v_names;
+    LOOP
+      SELECT array_agg(DISTINCT details->>'name') INTO v_more FROM public.activity_logs
+      WHERE trip_id = v_trip AND action = 'member.renamed_offline' AND details->>'old_name' = ANY (v_renamed) AND details->>'name' <> ALL (v_renamed || v_name);
+      EXIT WHEN v_more IS NULL;
+      v_renamed := v_renamed || v_more;
+    END LOOP;
+  END IF;
+
   -- What it was called before, backwards from one change to the one before it
   LOOP
     SELECT array_agg(DISTINCT details#>>'{old,title}') INTO v_more FROM public.activity_logs
@@ -128,7 +150,8 @@ BEGIN
     EXIT WHEN v_more IS NULL;
     v_names := v_names || v_more;
   END LOOP;
-  v_located := array_remove(v_located, v_gone);
+  v_located := array_remove(v_located || v_later, v_gone);
+  v_names := v_names || v_renamed;
   IF v_kind <> 'note' THEN v_titles := v_located; END IF;
 
   IF v_kind IN ('expense', 'note') THEN

@@ -46,10 +46,10 @@ is "applied twice, and a deleted word stays deleted" "$(cmp "$OUT/up" "$OUT/up1"
 # ---------- the words ----------
 fine() { sql -v t="$1" <<<"SELECT coalesce(string_agg(x, ' | '), 'none') FROM unnest(string_to_array(:'t', '|')) x WHERE is_objectionable(x);"; }
 missed() { sql -v t="$1" <<<"SELECT coalesce(string_agg(x, ' | '), 'none') FROM unnest(string_to_array(:'t', '|')) x WHERE NOT is_objectionable(x);"; }
-is "ordinary names and shops: Chinese" "$(fine '幹部聚餐|幹細胞|能幹的小明|操場|體操課|手機掰掰|炸雞八塊|手機八折|靠北邊的房間|靠腰枕|第三小組|去死海玩|滾蛋糕捲|混蛋液|心智障礙協會|電腦殘值|支援交通費|預約炮台導覽|路口交通錐|進口交貨|男性交友|獨自慰勞|林陰道|叫做愛心便當|藝妓女孩咖啡|一支那種筆|賤兮兮|黑鬼油|饼干|王八德|媽的生日|尼瑪|陳幹|7-11 全家')" none
+is "ordinary names and shops: Chinese" "$(fine '幹部聚餐|幹細胞|能幹的小明|操場|體操課|手機掰掰|炸雞八塊|手機八折|靠北邊的房間|靠腰枕|第三小組|去死海玩|滾蛋糕捲|混蛋液|心智障礙協會|電腦殘值|支援交通費|預約炮台導覽|路口交通錐|進口交貨|男性交友|獨自慰勞|林陰道|叫做愛心便當|藝妓女孩咖啡|一支那種筆|賤兮兮|黑鬼油|饼干|王八德|媽的生日|尼瑪|陳幹|7-11 全家|草泥馬牧場門票|草泥马|烤雞掰開分|豆干你娘買的|去你媽的生日會|熱死全家買冰|陰莖檢查掛號費')" none
 is "ordinary names and shops: English, others" "$(fine 'Scunthorpe|Dick Van Dyke|Hitchcock|Cockburn|Somporn|Porntip|Kike|Fuk Lee|Phuc|Dikshit|Shitara|Pussycat Cafe|Shiitake|Bich Ngoc|Assam tea|Essex|Matsushita|Nguyễn Văn Phúc|José|Müller|O’Brien|パチンコ|佐藤しほ|山田 まんたろう|しんじゅく|김민수|Иван')" none
 is "ordinary, mixed" "$(fine '小明 & Dick 的晚餐|幹部 BBQ|すき家 x 全家|王 Hitchcock|7/11 操場|星巴克Starbucks|ラーメン二郎 第三小組|Ｆａｍｉｌｙ Ｍａｒｔ')" none
-is "refused" "$(missed 'fuck|FUCK|Ｆｕｃｋ|吃fuck|fuck吃|what the fuck!|fu​ck|fuck1|f­uck|你這王八蛋|幹|幹！| 幹 |幹你娘啦|機掰|傻逼|おまんこ|死ね')" none
+is "refused" "$(missed 'fuck|FUCK|Ｆｕｃｋ|吃fuck|fuck吃|what the fuck!|fu​ck|fuck1|f­uck|你這王八蛋|幹|幹！| 幹 |幹你娘啦|機掰|雞掰！|去你媽的|死全家|傻逼|おまんこ|死ね')" none
 is "empty, nothing" "$(sql -c "SELECT is_objectionable(''), is_objectionable(NULL)")" "f|f"
 
 # ---------- every way in ----------
@@ -112,6 +112,15 @@ is "undoing the merge still works, with the new name" "$([[ "$(money)" == "$befo
 is "its entries were put back, not skipped" "$(sql -c "SELECT count(*) FROM member_merge_rows r JOIN activity_logs a ON a.id = r.row_id JOIN member_merges m ON m.id = r.merge_id WHERE r.kind = 'log' AND m.id = (SELECT max(id) FROM member_merges) AND a.details IS DISTINCT FROM r.before")" 0
 remove trip "$(sql -c "SELECT $T")" apply >/dev/null; is "a ledger" "$(sql -c "SELECT name FROM trips WHERE id = $T")" "（內容已移除）"
 is "no such thing, no such kind" "$(remove expense "$(sql -c "SELECT id(99)")" | grep -c ERROR) $(remove nonsense "$e" apply | grep -c ERROR)" "1 1"
+
+# From the first entry of a deleted expense, which was renamed twice; another one that got the same last title keeps what it was called before
+spend 2 '初版甲' 50 NULL >/dev/null; d="$(sql -c "SELECT $(ex 初版甲)")"
+by 2 "$(edit "'$d'" "'二版乙'" 50 NULL)" >/dev/null; by 2 "$(edit "'$d'" "'三版丙'" 50 NULL)" >/dev/null
+spend 2 '無關丁' 60 NULL >/dev/null; o="$(sql -c "SELECT $(ex 無關丁)")"; by 2 "$(edit "'$o'" "'三版丙'" 60 NULL)" >/dev/null
+sql -c "DELETE FROM expenses WHERE id = '$d'"; before="$(money)"
+remove activity "$(sql -c "SELECT id FROM activity_logs WHERE action = 'expense.created' AND details->>'title' = '初版甲'")" apply >/dev/null
+is "an entry: also what it was called later" "$(left 初版甲) / $(left 二版乙) / $(left 三版丙) / $(left 無關丁 | cut -d' ' -f2)" "0 0 0 0 0 / 0 0 0 0 0 / 1 0 0 0 0 / 2"
+is "its amounts stay" "$([[ "$(money)" == "$before" ]] && echo same)" same
 
 # ---------- suspending ----------
 state() { sql -c "SELECT display_name || ' ' || (deleted_at IS NOT NULL) FROM profiles WHERE id = id($1)"; }

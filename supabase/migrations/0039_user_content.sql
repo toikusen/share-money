@@ -35,7 +35,8 @@ ALTER TABLE blocked_words ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON blocked_words FROM public, anon, authenticated, service_role;
 
 -- Left out on purpose, because they are also names, places or food: dick, cock, porn, fuk, kike,
--- 雞八 (炸雞八塊), 機八 (手機八折), 三小 (第三小組), 尼瑪, チンコ (パチンコ).
+-- 雞八 (炸雞八塊), 機八 (手機八折), 三小 (第三小組), 尼瑪, 草泥馬 (an alpaca), チンコ (パチンコ).
+-- Only whole for the same reason: 雞掰 (烤雞掰開), 干你娘 (豆干你娘買的), 去你媽的 (去你媽的生日會), 死全家 (熱死全家買冰).
 INSERT INTO blocked_words (word, kind)
 SELECT w, k FROM (
   SELECT 'word' AS k, unnest(ARRAY[
@@ -44,16 +45,16 @@ SELECT w, k FROM (
     'cunt', 'cunts', 'pussy', 'slut', 'sluts', 'whore', 'whores', 'blowjob', 'handjob', 'cumshot',
     'nigger', 'niggers', 'nigga', 'niggas', 'faggot', 'faggots']) AS w
   UNION ALL SELECT 'part', unnest(ARRAY[
-    '幹你娘', '幹妳娘', '幹您娘', '幹恁娘', '干你娘', '干您娘', '幹你老師', '幹你老母',
-    '操你媽', '操妳媽', '操你妈', '操你娘', '肏你', '屌你老母', '去你媽的', '去你妈的',
-    '雞掰', '鸡掰', '王八蛋', '婊子', '賤人', '贱人', '賤貨', '贱货', '傻逼', '傻屄',
-    '強姦', '强奸', '輪姦', '轮奸', '雞姦', '肛交', '陰莖', '阴茎', '淫蕩', '淫荡',
-    '草泥馬', '草泥马', '去死吧', '死全家', '冚家鏟', '冚家铲', '仆街', 'おまんこ'])
+    '幹你娘', '幹妳娘', '幹您娘', '幹恁娘', '幹你老師', '幹你老母',
+    '操你媽', '操妳媽', '操你妈', '操你娘', '肏你', '屌你老母',
+    '王八蛋', '婊子', '賤人', '贱人', '賤貨', '贱货', '傻逼', '傻屄',
+    '強姦', '强奸', '輪姦', '轮奸', '雞姦', '肛交', '淫蕩', '淫荡',
+    '去死吧', '冚家鏟', '冚家铲', '仆街', 'おまんこ'])
   UNION ALL SELECT 'whole', unnest(ARRAY[
-    '幹', '操', '肏', '屌', '屄', '賤', '贱', '機掰', '雞巴', '鸡巴', '靠北', '靠腰', '媽的', '妈的',
-    '他媽的', '他妈的', '你媽的', '你妈的', '去他媽的', '去他妈的', '恁娘', '去死', '滾蛋', '滚蛋', '混蛋',
+    '幹', '操', '肏', '屌', '屄', '賤', '贱', '機掰', '雞掰', '鸡掰', '干你娘', '干您娘', '死全家', '雞巴', '鸡巴', '靠北', '靠腰', '媽的', '妈的',
+    '他媽的', '他妈的', '你媽的', '你妈的', '去他媽的', '去他妈的', '去你媽的', '去你妈的', '恁娘', '去死', '滾蛋', '滚蛋', '混蛋',
     '智障', '白痴', '白癡', '腦殘', '脑残', '黑鬼', '支那', '妓女', '約炮', '约炮', '做愛', '做爱',
-    '口交', '性交', '自慰', '亂倫', '乱伦', '援交', '陰道', '阴道', '死ね'])
+    '口交', '性交', '自慰', '亂倫', '乱伦', '援交', '陰道', '阴道', '陰莖', '阴茎', '死ね'])
 ) list WHERE NOT EXISTS (SELECT 1 FROM blocked_words);
 
 CREATE OR REPLACE FUNCTION is_objectionable(p_text text)
