@@ -792,6 +792,34 @@ const TESTS = {
     await signIn(phone, PEOPLE.mei)
     check(await again.getByLabel('貼上邀請連結').inputValue() === '', 'somebody else sees it')
   },
+  async 'joined or taken over after the page was left: nobody is moved, and no link is taken'(browser) {
+    for (const [kind, name] of [['joinTrip', '晚到加入'], ['claimMember', '晚到接手']]) {
+      for (const change of ['page', 'person']) {
+        const phone = await iphone(browser), { page } = phone, ledger = `${name}${change}`, { join, claim } = await invitedTo(ledger, '小華叔')
+        let go = null, done = false
+        phone.onSite = async ({ request, route, send }) => { if (!isWrite(request, kind)) return false; go = async () => { await route.fulfill(await send()).catch(() => {}); done = true }; return true }
+        await signIn(phone)
+        await paste(phone, kind === 'joinTrip' ? join : claim)
+        if (kind === 'joinTrip') {
+          await page.getByRole('button', { name: '都不是，我是新成員' }).click()
+          await page.getByRole('button', { name: '確認加入' }).click()
+        } else await page.getByRole('button', { name: '確認', exact: true }).click()
+        await until('it is on its way', () => go)
+        await phone.swift('left', {})
+        await page.getByLabel('貼上邀請連結').waitFor()
+        if (change === 'person') {
+          await signOut(phone)
+          await signIn(phone, PEOPLE.mei)
+        }
+        await page.getByLabel('貼上邀請連結').fill('新的內容')
+        await page.evaluate(() => localStorage.setItem('invite', '新的連結'))
+        await go()
+        await until('the answer', () => done)
+        await quiet(500)
+        check(phone.bar.title === '我的帳本' && await page.evaluate(() => localStorage.getItem('invite')) === '新的連結', `${ledger}: at ${phone.bar.title}`)
+      }
+    }
+  },
   async 'an account deleted halfway: only the rest of it can be done'(browser) {
     const phone = await iphone(browser), me = await somebody('小半', '週五聚餐'), { page } = phone
     await sql(`UPDATE profiles SET display_name = '已刪除使用者', deleted_at = now() WHERE id = :'id';`, me)
