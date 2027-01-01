@@ -1,5 +1,7 @@
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
+import { reportsFor } from '@/lib/reports'
+import { waitingText } from '@/lib/utils/reports'
 import { photoSrc } from '@/lib/avatars'
 import { DisplayNameForm } from '@/components/settings/DisplayNameForm'
 import { PaymentAccountForm } from '@/components/settings/PaymentAccountForm'
@@ -16,11 +18,12 @@ export default async function SettingsPage() {
   const user = await getAuthUser()
   if (!user) redirect('/login')
 
-  const [{ data: profile, error }, { data: payment, error: paymentError }, { data: avatars, error: avatarError }] = await Promise.all([
+  const [{ data: profile, error }, { data: payment, error: paymentError }, { data: avatars, error: avatarError }, reports] = await Promise.all([
     // '*': the name and its version from the same moment; a database without 0036 has none
     supabase.from('profiles').select('*').eq('id', user.id).single(),
     supabase.rpc('my_payment_account'),
     supabase.rpc('get_my_avatar'),
+    reportsFor(user.id),
   ])
 
   if (error) {
@@ -95,6 +98,13 @@ export default async function SettingsPage() {
           </div>
         </section>
 
+        {reports !== undefined && (
+          <section>
+            <p className="text-xs font-semibold text-ink-3 mb-2 px-1">檢舉</p>
+            <p className="bg-white rounded-2xl shadow-card p-5 text-base text-ink">{waitingText(reports)}</p>
+          </section>
+        )}
+
         {/* Account info */}
         <section>
           <p className="text-xs font-semibold text-ink-3 mb-2 px-1">登入帳號</p>
@@ -117,10 +127,10 @@ export default async function SettingsPage() {
           </div>
         </section>
 
-        <p className="text-center text-xs text-ink-3">
-          <Link href="/privacy" className="underline underline-offset-2 hover:text-ink-2">
-            隱私政策
-          </Link>
+        <p className="flex flex-wrap justify-center gap-x-4 text-xs text-ink-3">
+          {[['/contact', '聯絡我們'], ['/terms', '服務條款'], ['/privacy', '隱私政策']].map(([href, name]) => (
+            <Link key={href} href={href} className="underline underline-offset-2 hover:text-ink-2">{name}</Link>
+          ))}
         </p>
       </div>
     </main>

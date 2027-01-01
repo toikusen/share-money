@@ -10,6 +10,7 @@ import {
 } from '@/lib/actions/members'
 import { deleteAccountAction, deletePaymentAccountAction, signOutAction, updateDisplayNameAction, upsertPaymentAccountAction } from '@/lib/actions/profile'
 import { forgetDeviceAction, saveDeviceAction } from '@/lib/actions/push'
+import { sendReportAction } from '@/lib/actions/reports'
 import { createClient } from '@/lib/supabase/server'
 import { getCaller } from '@/lib/supabase/caller'
 import { NOT_ALLOWED } from '@/lib/utils/access'
@@ -50,6 +51,7 @@ const WRITES = {
   uploadAvatar: uploadAvatarAction,
   saveDevice: saveDeviceAction,
   forgetDevice: forgetDeviceAction,
+  sendReport: sendReportAction,
 }
 export type Writes = typeof WRITES
 

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { ReportButton } from '@/components/reports/ReportButton'
 import { TroubleNote } from '@/components/TroubleNote'
 import { useWrite } from '@/lib/use-write'
 import { write } from '@/lib/write'
@@ -60,16 +61,20 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
 
-    const focusable = panel.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    )
-    const first = focusable[0]
-    const last = focusable[focusable.length - 1]
-    first?.focus()
+    // Asked for again with every Tab: reporting replaces its button with others
+    const ends = () => {
+      const focusable = panel.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+      return { first: focusable[0], last: focusable[focusable.length - 1] }
+    }
+    ends().first?.focus()
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') { onCloseRef.current(); return }
       if (e.key !== 'Tab') return
+      const { first, last } = ends()
+      if (!panel!.contains(document.activeElement)) { e.preventDefault(); first?.focus(); return }
       if (e.shiftKey) {
         if (document.activeElement === first) { e.preventDefault(); last?.focus() }
       } else {
@@ -159,6 +164,8 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
             </div>
           </div>
         )}
+
+        {expense.created_by !== currentUserId && <ReportButton kind="expense" tripId={tripId} targetId={expense.id} label={isSettlement ? '檢舉這筆還款' : '檢舉這筆費用'} />}
 
         <TroubleNote trouble={trouble} onChange={setTrouble} />
 

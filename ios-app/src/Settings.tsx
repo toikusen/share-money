@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { DeleteAccountButton } from '@/components/settings/DeleteAccountButton'
 import { DisplayNameForm } from '@/components/settings/DisplayNameForm'
 import type { AppSettings } from '@/lib/app-ledger'
+import { waitingText } from '@/lib/utils/reports'
 import { write } from '@/lib/write'
 import { device, session } from './boot'
 import { deletion, forgetWhatWasTyped } from './deletion'
@@ -10,6 +11,7 @@ import { native, type Permission } from './native'
 import { isUnnamed } from './people'
 import { appleState, forgetApple } from './sign-in'
 import { SignInMethods } from './SignInMethods'
+import { SiteLinks } from './SiteLinks'
 
 const buttonClass = 'min-h-12 w-full rounded-xl text-base font-semibold text-accent-deep disabled:opacity-50'
 
@@ -92,6 +94,7 @@ export function Settings({ data }: { data: AppSettings }) {
         <DeleteAccountButton send={deleteAccount} onDone={left => deleted(mine, left)} />
       </Part>
       {signOut}
+      <SiteLinks pages={['contact']} />
     </main>
   )
   return (
@@ -103,13 +106,14 @@ export function Settings({ data }: { data: AppSettings }) {
         </>}
       </Part>
       {!__TRIAL__ && <Notices />}
+      {data.reports !== undefined && <Part title="檢舉"><p className="text-base">{waitingText(data.reports)}</p></Part>}
       <Part title="登入帳號">
         <p className="mb-4 text-base wrap-anywhere">{data.email}</p>
         <SignInMethods />
         {signOut}
       </Part>
       <Part title="刪除帳號"><DeleteAccountButton send={deleteAccount} onDone={left => deleted(mine, left)} /></Part>
-      <p className="text-center text-base"><a href={`${__SITE__}/privacy`} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-accent-deep underline underline-offset-2">隱私政策</a></p>
+      <SiteLinks pages={['contact', 'terms', 'privacy']} />
     </main>
   )
 }

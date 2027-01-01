@@ -1215,6 +1215,56 @@ const TESTS = {
     await page.getByLabel('名字').waitFor()
     check(await page.getByRole('dialog').getByRole('button', { name: /專屬綁定連結|自己的帳號加入了/ }).count() === 0, 'a link of one member')
   },
+  async 'reports: an expense, a member, the ledger, an entry; without an answer and sent again it is one'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const phone = await iphone(browser, { scheme }), { page } = phone, name = `要檢舉的${scheme}`
+      const { id, mom } = await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+      const kept = () => sql(`SELECT coalesce(string_agg(r.kind || ' ' || (SELECT count(*) FROM report_snapshots s WHERE s.report_id = r.id), ', ' ORDER BY r.kind), '') FROM reports r WHERE r.trip_id = '${id}';`)
+      const report = async button => {
+        await button.click()
+        const asked = page.getByRole('group', { name: /檢舉/ })
+        check(!/消失|隱藏|看不到/.test(await asked.innerText()), await asked.innerText())
+        await asked.getByRole('button', { name: '送出檢舉' }).click()
+      }
+      await signIn(phone)
+      await openLedger(phone, name)
+      await page.getByRole('button', { name: /火鍋/ }).click()
+      const asked = lose(phone, 'sendReport')
+      await report(page.getByRole('button', { name: '檢舉這筆費用' }))
+      await page.getByText('不確定有沒有送到').waitFor()
+      check(asked.times === 1 && await kept() === 'expense 1', await kept())
+      await phone.shot('report-unsure')
+      phone.onSite = null
+      await page.getByRole('button', { name: '送出檢舉' }).click()
+      await page.getByText('已收到檢舉').waitFor()
+      check(await kept() === 'expense 1', await kept())
+      await phone.shot('report-sent')
+      await page.getByRole('button', { name: '關閉', exact: true }).click()
+
+      await page.getByRole('link', { name: '設定', exact: true }).click()
+      await report(page.getByRole('button', { name: '檢舉這本帳本的名稱' }))
+      await page.getByText('已收到檢舉').waitFor()
+      await phone.swift('left', {})
+      await page.getByRole('link', { name: '操作紀錄' }).click()
+      await page.getByRole('button', { name: /檢舉這筆紀錄/ }).first().waitFor()
+      await phone.shot('report-activity')
+      await report(page.getByRole('button', { name: /檢舉這筆紀錄/ }).first())
+      await page.getByText('已收到檢舉').waitFor()
+      await phone.swift('left', {})
+      await page.getByRole('link', { name: '3 人含 1 位臨時成員' }).click()
+      for (const member of [/張小美/, '媽媽（臨時成員）']) {
+        await page.getByRole('button', { name: member }).click()
+        await report(page.getByRole('dialog').getByRole('button', { name: /^檢舉這位成員/ }))
+        await page.getByText('已收到檢舉').waitFor()
+        await phone.shot(`report-${typeof member === 'string' ? 'offline' : 'member'}`)
+        await page.keyboard.press('Escape')
+        if (await page.getByRole('dialog').count() > 0) await page.getByRole('button', { name: '取消', exact: true }).click()
+      }
+      check(await kept() === 'activity 1, expense 1, member 1, member 1, trip 1', await kept())
+      check(await one(`SELECT count(*) FROM reports WHERE target_id = '${mom}';`) === 1, 'the offline member')
+      check(phone.errors.length === 0, phone.errors.join())
+    }
+  },
   async 'Apple, new and without a name: asked to choose one, and never shown by address'(browser) {
     await Promise.all(['light', 'dark'].map(async scheme => {
       const phone = await iphone(browser, { scheme }), { page } = phone, apple = { sub: `new-${scheme}`, email: `${scheme}@privaterelay.appleid.com` }

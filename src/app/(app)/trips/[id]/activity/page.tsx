@@ -1,11 +1,11 @@
-import { createClient } from '@/lib/supabase/server'
+import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { ActivityTimeline, type ActivityRow } from '@/components/trips/ActivityTimeline'
 
 export default async function ActivityPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const supabase = await createClient()
+  const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
 
   const [{ data: trip, error: tripError }, { data: memberships, error: membershipsError }, { data: logs, error: logsError }] =
     await Promise.all([
@@ -63,7 +63,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
         {trip.name} · 最近 {rows.length} 筆異動
       </p>
 
-      <ActivityTimeline rows={rows} nameOf={nameOf} />
+      <ActivityTimeline rows={rows} tripId={id} me={user?.id ?? ''} nameOf={nameOf} />
     </main>
   )
 }

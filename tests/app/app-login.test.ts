@@ -262,9 +262,9 @@ describe('the phone that notices go to', () => {
 describe('which writes the app may ask for', () => {
   const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice', 'createSettlement', 'confirmSettlement', 'rejectSettlement', 'createTrip', 'joinTrip', 'claimMember',
     'updateDisplayName', 'deleteAccount', 'saveAppleGrant', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
-    'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip']
+    'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip', 'sendReport']
   const refused = ['upsertPaymentAccount', 'deletePaymentAccount', 'signOut', 'switchAvatar', 'uploadAvatar']
-  it('counts all 32', () => expect(open.length + refused.length).toBe(32))
+  it('counts all 33', () => expect(open.length + refused.length).toBe(33))
   it.each(refused)('%s: refused, and says so', async name => {
     const reply = await post(name, [], bearer(B))
     expect(reply.status).toBe(200)
@@ -539,6 +539,15 @@ describe('the settings', () => {
     })
     expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
     expect(calls.map(c => c.path).join() + selects.join()).not.toMatch(/payment|account|bank|avatar|\*/)
+  })
+  it('say how many reports are open only to who handles them', async () => {
+    expect(await result(await read(bearer(B)))).not.toHaveProperty('reports')
+    const handler = '00000000-0000-4000-8000-00000000000a'
+    vi.stubEnv('REPORT_HANDLERS', handler)
+    people.set(tokenOf(handler), handler)
+    vi.mocked(createAdminClient).mockReturnValue({ rpc: async () => ({ data: { waiting: 2, oldest: null }, error: null }) } as never)
+    expect(await result(await read(bearer(tokenOf(handler))))).toMatchObject({ me: handler, reports: { waiting: 2, hours: null } })
+    expect(await result(await read(bearer(B)))).not.toHaveProperty('reports')
   })
   it('deleted halfway: says so and nothing else', async () => {
     profile = { ...mine, deleted_at: '2026-01-01' }

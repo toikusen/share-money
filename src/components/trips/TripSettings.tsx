@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { ReportButton } from '@/components/reports/ReportButton'
 import { TroubleNote } from '@/components/TroubleNote'
 import { useAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
@@ -37,9 +38,8 @@ const sectionClass = 'border-t border-edge pt-4'
 
 /** 「設定」 on the page of a ledger */
 export function TripSettings(props: Props) {
-  const { tripId, isCreator, foreignCurrency, rates, accounts } = props
+  const { tripId, accounts } = props
   const [open, setOpen] = useState<'settings' | 'managers' | null>(null)
-  if (!isCreator && !rates && !foreignCurrency) return null
 
   return (
     <>
@@ -83,6 +83,11 @@ export function TripSettingsForms({ tripId, name, type, startDate, endDate, isCr
         <section className={isCreator ? sectionClass : ''}>
           <h3 className={headingClass}>外幣</h3>
           {currency}
+        </section>
+      )}
+      {!isCreator && (
+        <section className={currency ? sectionClass : ''}>
+          <ReportButton kind="trip" tripId={tripId} targetId={tripId} label="檢舉這本帳本的名稱" />
         </section>
       )}
       {isCreator && (

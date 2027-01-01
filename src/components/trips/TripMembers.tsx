@@ -9,6 +9,7 @@ import { useWrite } from '@/lib/use-write'
 import { isTrouble, write } from '@/lib/write'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
+import { ReportButton } from '@/components/reports/ReportButton'
 import { BoundMember, type Binding } from './BoundMember'
 import { ManagerSettings } from './ManagerSettings'
 import { MergeMember, type MergeCandidate } from './MergeMember'
@@ -56,11 +57,13 @@ type Dialog =
   | { kind: 'merge-ask' }
   | { kind: 'member'; member: Member }
   | { kind: 'bound'; member: Member; binding: Binding }
+  /** Anybody else with an account: there is only reporting */
+  | { kind: 'other'; member: Member }
   // `members` as they were on opening: the result still names someone who is gone after the refresh
   | { kind: 'merge'; member: Member; members: Member[]; candidates: MergeCandidate[] }
   | null
 
-/** 一列三個入口:成員名單(點臨時或綁定過的人看小卡)、「＋ 成員」選單、操作紀錄 */
+/** 一列三個入口:成員名單(點別人看小卡)、「＋ 成員」選單、操作紀錄 */
 export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos = {}, share }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
@@ -189,11 +192,11 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
         )
         return (
           <li key={m.id}>
-            {offline || binding ? (
+            {offline || binding || (m.id !== currentUserId && !m.deleted_at) ? (
               <button
                 type="button"
-                onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: 'member', member: m })}
-                aria-label={offline ? `${m.display_name}（臨時成員）` : `${m.display_name}（綁定自「${binding!.offline_name}」）`}
+                onClick={() => open(binding ? { kind: 'bound', member: m, binding } : { kind: offline ? 'member' : 'other', member: m })}
+                aria-label={offline ? `${m.display_name}（臨時成員）` : binding && `${m.display_name}（綁定自「${binding.offline_name}」）`}
                 className="flex w-full min-h-14 items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fill focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {row}
@@ -273,6 +276,12 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
       {dialog?.kind === 'list' && (
         <MemberSheet title={`成員 ${members.length} 人`} step="list" onClose={() => setDialog(null)}>
           {list}
+        </MemberSheet>
+      )}
+
+      {dialog?.kind === 'other' && (
+        <MemberSheet title={dialog.member.display_name} step="other" onClose={() => setDialog(null)}>
+          <ReportButton kind="member" tripId={tripId} targetId={dialog.member.id} label="檢舉這位成員" />
         </MemberSheet>
       )}
 
@@ -406,6 +415,8 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
                 這位已經用自己的帳號加入了
               </button>
             )}
+
+            {member && <ReportButton kind="member" tripId={tripId} targetId={member.id} label="檢舉這位成員的名字" />}
 
             {member && canManage && (
               <div className="border-t border-edge pt-4 flex flex-col gap-2">

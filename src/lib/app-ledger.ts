@@ -1,5 +1,6 @@
 import { fetchForeignRates } from '@/lib/actions/trips'
 import { readLedger } from '@/lib/ledger'
+import { reportsFor } from '@/lib/reports'
 import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
 import { getRequestSiteUrl } from '@/lib/site-url'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
@@ -10,6 +11,7 @@ import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { peekOutcome, type JoinCandidate } from '@/lib/utils/join'
 import type { Versions } from '@/lib/utils/setting'
+import type { Waiting } from '@/lib/utils/reports'
 import { goneIds } from '@/lib/utils/member-merge'
 import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
 import { buildSettlementView, type LedgerRecord, type SettlementView } from '@/lib/utils/settlement-view'
@@ -40,7 +42,10 @@ export type AppJoin = { me: string; candidates: JoinCandidate[]; joined: string 
 export type AppClaim = { me: string; trip_name: string; member_name: string; expense_count: number; current_name: string | null; seen_at: string }
 /** `deleted`: deleting the account stopped halfway, only the login is left */
 export type AppSettings = { me: string } & ({ deleted: true } | {
-  deleted: false; name: string; versions: Versions; email: string })
+  deleted: false; name: string; versions: Versions; email: string
+  /** Only for who handles reports; null = could not be read */
+  reports?: Waiting | null
+})
 /** The screen 成員. What somebody may do is decided by the database; this only says what to offer. */
 export type AppMembers = {
   me: string
@@ -258,7 +263,8 @@ export async function loadAppSettings(): Promise<AppSettings> {
   const { display_name: name, setting_versions: versions, deleted_at: deletedAt } = profile.data
   if (deletedAt) return { me: user.id, deleted: true }
   if (typeof versions !== 'object' || !versions) throw new Error('Got no versions of the settings')
-  return { me: user.id, deleted: false, name, versions, email: user.email ?? '' }
+  const reports = await reportsFor(user.id)
+  return { me: user.id, deleted: false, name, versions, email: user.email ?? '', ...(reports !== undefined && { reports }) }
 }
 
 /** null: there is none, or the caller is not in it. Bank accounts are not even asked for. */

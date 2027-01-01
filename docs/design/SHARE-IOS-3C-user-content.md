@@ -25,10 +25,10 @@ Not in the app: the endpoints do not return any, and refuse to take one. Letters
 
 ## Reports
 
-- Of a member, an expense, a ledger, an entry of the activity. Only by its members. In the app and on the website.
+- Of a member, an expense, a ledger, an entry of the activity. Only by its members. In the app and on the website, for what others wrote: not for my own expense, entry, name or ledger.
 - The database takes down the text as it is then, never an amount or a bank account. One open report per person and thing. Reported again after it was changed: one more snapshot, the first stays. The same request id counts once, also after the report is closed.
 - No foreign key to what was reported: the report outlives the expense and the ledger.
-- Whoever handles them is set with `REPORT_HANDLERS` (user ids, comma separated), never in the code. They get a push without content, and their settings say how many are open and how old the oldest is. Not set: reports are kept all the same, and nobody sees them in the app. Nobody can read somebody else's report through the API.
+- Whoever handles them is set with `REPORT_HANDLERS` (user ids, comma separated), never in the code. They get a push without content, and their settings say how many are open and how old the oldest is. Not set: reports are kept all the same, no push goes out, and nobody sees them in the app. What is no user id in it is left out, with a line in the log that does not repeat it. Nobody can read somebody else's report through the API.
 - The push failing does not make the report fail.
 - Read and closed with `supabase/scripts/reports.sql`. 90 days after closing, the snapshots are deleted: at the next report, look at the settings by a handler, or run of the script, whichever comes first.
 - **PR 1 does not hide what was reported, so no text may say that it does.**
@@ -50,12 +50,12 @@ After that the old token still works on the website and in the database until it
 
 ## Contact and terms
 
-- `NEXT_PUBLIC_CONTACT_EMAIL` and the promise (24 hours) are in `src/lib/site.ts` only. Without the address the release build fails; no address is made up.
+- The address (`CONTACT_EMAIL`) and the promise (`REPORTS_WITHIN`, 24 hours, also on holidays) are in `src/lib/site.ts` only. The app links to the pages of the website.
 - App: 「聯絡我們」 on the sign-in page, settings, invitation and claim page; 「服務條款」 on the first two; "signing in means agreeing" on the sign-in page.
 
 ## Going live and back
 
-1. 0039, 2. `REPORT_HANDLERS` and the address, then the website, 3. the app. The website from before works with 0039.
+1. 0039, 2. `REPORT_HANDLERS`, then the website, 3. the app. The website from before works with 0039.
 Back: website first, then `supabase/rollback/0039_user_content.sql`. It keeps the reports.
 
 ## Operator steps

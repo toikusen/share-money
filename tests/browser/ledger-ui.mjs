@@ -678,7 +678,7 @@ const TESTS = {
     const other = await open(browser, 'five', { creator: 'mei' })
     await other.page.getByRole('button', { name: '設定', exact: true }).click()
     const allowed = (await other.page.getByRole('dialog').getByRole('button').allInnerTexts()).join()
-    check(allowed === '關閉,更新匯率', allowed)
+    check(allowed === '關閉,更新匯率,檢舉這本帳本的名稱', allowed)
     await other.page.context().close()
   },
 
