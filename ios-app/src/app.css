@@ -25,7 +25,7 @@ button, a { touch-action: manipulation; }
  * title and 取消 are in the native bar (Shell.tsx), the rest fills the screen.
  */
 .fixed:has(> [role="dialog"]) { background: var(--color-surface); align-items: stretch; padding: 0; }
-.fixed > [role="dialog"] { max-width: none; max-height: none; height: 100%; border-radius: 0; background: var(--color-surface); padding: 1rem 20px max(1.25rem, env(safe-area-inset-bottom)); }
+.fixed > [role="dialog"] { max-width: none; max-height: none; height: 100%; overflow-y: auto; border-radius: 0; background: var(--color-surface); padding: 1rem 20px max(1.25rem, env(safe-area-inset-bottom)); }
 .fixed > [role="dialog"]:not([data-own-title]) > :first-child { display: none; }
 /* The website's sheets are white with grey fields; on the grey page it is the other way round. */
 .fixed > [role="dialog"] .bg-fill { background-color: var(--card); }

@@ -486,6 +486,11 @@ const TESTS = {
       await tap()
       await page.getByRole('dialog').getByText('有一則通知').waitFor()
       await phone.shot('offer-in-form')
+      // Scrolled to its end, the button that sends is above the offer
+      await page.getByRole('dialog').evaluate(form => { form.scrollTop = form.scrollHeight })
+      const [button, box] = await Promise.all([page.getByRole('button', { name: '新增費用' }), page.getByRole('dialog').getByRole('alert').filter({ has: offer })].map(part => part.boundingBox()))
+      await phone.shot('offer-at-end-of-form')
+      check(button.y + button.height <= box.y && box.y + box.height <= 746, `the offer covers the button: ${JSON.stringify([button, box])}`)
       check(await at() === `#/trips/${other}` && await page.getByLabel('費用名稱').inputValue() === '打到一半', 'what was typed is gone')
       check(phone.bar.title === '記一筆' && phone.bar.left === '取消', JSON.stringify(phone.bar))
       await page.getByRole('button', { name: '不打開' }).click()
@@ -536,6 +541,39 @@ const TESTS = {
       check(phone.errors.length === 0, phone.errors.join())
     }
   },
+  // One test each, so that each can be seen to fail
+  ...Object.fromEntries(['deleteAccount', 'joinTrip'].map(what => [`a notice while ${what} waits for its answer: only offered, and the outcome is seen`, async browser => {
+    const deleting = what === 'deleteAccount'
+    const phone = await iphone(browser), { page } = phone, held = hold(phone, what)
+    phone.permission = 'granted'
+    const target = await sql("SELECT id FROM trips WHERE name = '週五聚餐';")
+    await signIn(phone, deleting ? await somebody('小等', '週五聚餐') : PEOPLE.hua)
+    await page.getByText('週五聚餐').waitFor()
+    await phone.belongs()
+    if (deleting) {
+      await openSettings(phone)
+      await page.getByRole('button', { name: '刪除帳號' }).click()
+      await page.getByRole('button', { name: '確認永久刪除' }).click()
+    } else {
+      await paste(phone, (await invitedTo('等著加入', '小華舅')).join)
+      await page.getByRole('button', { name: '都不是，我是新成員' }).click()
+      await page.getByRole('button', { name: '確認加入' }).click()
+    }
+    await until('it is on its way', () => held.go)
+    const at = () => page.evaluate(() => window.location.hash), before = await at()
+    await phone.swift('notice', { url: `/trips/${target}`, opened: true })
+    await page.getByText('有一則通知').waitFor()
+    check(await at() === before, `moved to ${await at()}`)
+    await held.go()
+    if (deleting) {
+      await page.getByText('帳號已經刪除').waitFor()
+      check(await page.getByText('有一則通知').count() === 0, 'offered after the account was deleted')
+    } else {
+      await page.getByRole('heading', { name: '費用明細' }).waitFor()
+      check(await at() !== `#/trips/${target}`, 'not in the ledger that was joined')
+    }
+    check(phone.errors.length === 0, phone.errors.join())
+  }])),
   async 'ledgers by year: headings that stay, and the whole dates and name on the page'(browser) {
     const LONG = '和大學同學一起去北海道看雪泡溫泉的跨年自由行'
     const add = (name, start, end) => `SELECT create_trip_once(gen_random_uuid(), '${name}', NULL, ${start}, ${end}, NULL, 'travel');`

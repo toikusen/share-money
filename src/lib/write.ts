@@ -21,11 +21,14 @@ const READS: (keyof Writes)[] = ['wasRecorded', 'previewMemberMerge', 'originalT
 let onTheWay = 0
 let anyTrouble = false
 
+/** Whether a write is still waiting for its answer */
+export const isWriting = () => onTheWay > 0
+
 /**
  * Whether loading the page again would cut off a write that is still waiting for
  * its answer, or wipe the error of one that was under way at the same time.
  */
-export const mayInterrupt = () => onTheWay > 0 || anyTrouble
+export const mayInterrupt = () => isWriting() || anyTrouble
 
 /** Sends one write (see `send`) and counts it until its answer is here. */
 export async function write<Name extends keyof Writes>(name: Name, ...args: Parameters<Writes[Name]>): Promise<Awaited<ReturnType<Writes[Name]>> | Trouble> {

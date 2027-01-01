@@ -3,7 +3,7 @@ import type { Session } from './session'
 export type Offer = { path: string; text: string }
 type Deps = {
   session: Pick<Session, 'getState' | 'subscribe'>
-  /** Something is being filled in, and would be lost by leaving (filling.ts) */
+  /** Something is being filled in or saved, and would be lost by leaving (filling.ts) */
   busy: () => boolean
   here: () => string
   open: (path: string) => void

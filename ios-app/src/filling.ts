@@ -1,3 +1,4 @@
+import { isWriting } from '@/lib/write'
 import { OPEN_WINDOW } from './Shell'
 
 /** Forms on the page that somebody has put something into, or pressed something in */
@@ -16,7 +17,8 @@ export function watchFilling() {
   return () => events.forEach(type => document.removeEventListener(type, note, true))
 }
 
+/** Also while an answer is awaited: a button outside of any form was pressed (加入, 刪除帳號), and its outcome would not be seen. */
 export function isFilling(): boolean {
   for (const form of touched) if (!form.isConnected) touched.delete(form)
-  return touched.size > 0 || document.querySelector(`${OPEN_WINDOW}, input:focus, textarea:focus, select:focus`) !== null
+  return isWriting() || touched.size > 0 || document.querySelector(`${OPEN_WINDOW}, input:focus, textarea:focus, select:focus`) !== null
 }

@@ -41,6 +41,15 @@ function Message({ children, action, label = '再試一次' }: { children: React
 }
 
 const atBottom = 'fixed inset-x-0 bottom-0 z-40 flex flex-col gap-2 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]'
+/** Takes up room of its own below everything else in the window, so that its last button can always be seen above it. */
+const atEndOfWindow = 'sticky bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-10 order-last mt-auto shrink-0 pt-2'
+/** What of a window scrolls: in its sheets that is the box inside */
+const scrollerOf = (window: Element) => window.matches('dialog[data-own-title]') ? window.firstElementChild ?? window : window
+/** Whoever was at the end, about to press the button there, still is. */
+function keepEndInView(offer: HTMLElement | null) {
+  const window = offer?.parentElement
+  if (window && window.scrollHeight - window.clientHeight - window.scrollTop <= offer.offsetHeight * 2) window.scrollTop = window.scrollHeight
+}
 const noticeBox = 'mx-auto flex w-full max-w-lg flex-wrap items-center justify-end gap-1 rounded-2xl border border-edge bg-white py-2 pl-4 pr-1.5'
 const noticeButton = 'min-h-11 min-w-11 shrink-0 rounded-lg px-3 text-sm font-semibold text-accent-deep'
 
@@ -70,7 +79,7 @@ function Notice() {
         )}
       </div>
       {/* Nothing outside of a window can be pressed or is read out while it is open. */}
-      {offer && onTop && createPortal(<aside role="alert" className={atBottom}><OfferBox text={offer.text} /></aside>, onTop)}
+      {offer && onTop && createPortal(<aside ref={keepEndInView} role="alert" className={atEndOfWindow}><OfferBox text={offer.text} /></aside>, scrollerOf(onTop))}
     </>
   )
 }
