@@ -9,7 +9,7 @@ import { claimErrorMessage, offlineMemberErrorMessage } from '@/lib/utils/offlin
 import { getRequestSiteUrl } from '@/lib/site-url'
 import { loadHidden } from '@/lib/hidden'
 import { readLedger } from '@/lib/ledger'
-import { HIDDEN_NAME, HIDDEN_TITLE, hidesAnything, type Hidden } from '@/lib/utils/hide'
+import { HIDDEN_NAME, HIDDEN_TITLE, hidesAnything, isStandIn, nameSeen, type Hidden } from '@/lib/utils/hide'
 import { inBackground } from '@/lib/background'
 import { sendPushToUsers } from '@/lib/push'
 import { memberBoundPayload, memberUndonePayload, pushRecipients, type NotificationPayload } from '@/lib/notify'
@@ -105,13 +105,21 @@ export async function addOfflineMemberAction(tripId: string, name: string) {
   return { success: true }
 }
 
+/** The name of an offline member as an answer may say it. What is hidden cannot be read: not at all. */
+async function nameShown(id: string): Promise<(name: string) => string> {
+  const hidden = await loadHidden().catch(err => { console.error('Failed to load what is hidden', err) })
+  return name => (hidden ? nameSeen(hidden, id, name) : HIDDEN_NAME)
+}
+
 export async function renameOfflineMemberAction(stamp: Stamp, tripId: string, offlineId: string, name: string): Promise<SettingReply | ReturnType<typeof writeError>> {
   if (!isStamp(stamp)) return { error: OLD_PAGE }
+  if (isStandIn(name)) return { error: '這是收起名字後的代稱，不是原本的名字。沒有儲存，請填真正的名字。' }
   const supabase = await createClient()
+  const shown = await nameShown(offlineId)
   const { data, error } = await supabase.rpc('save_profile_name', { ...stampParams(stamp), p_user_id: offlineId, p_name: name })
   if (error) return writeError(error, offlineMemberErrorMessage(error.message, name.trim()))
   revalidatePath(`/trips/${tripId}`)
-  return settingReply<{ name: string }>(data, '名字', ({ current }) => `現在是「${current.name}」。${howToGoOn('儲存名字', '請按「取消」')}`)
+  return settingReply<{ name: string }>(data, '名字', ({ current }) => `現在是「${shown(current.name)}」。${howToGoOn('儲存名字', '請按「取消」')}`)
 }
 
 export async function removeOfflineMemberAction(tripId: string, offlineId: string, name: string) {
@@ -278,7 +286,7 @@ export async function mergeOfflineMemberAction(
   // already_done = double click or retry: everyone was told the first time.
   if (!result.already_done) inBackground(startedAt => notifyByCaller(startedAt, supabase, tripId, userId, name => memberBoundPayload(name, result.offline_name, true, tripId)))
   revalidateLedger(tripId)
-  return { offlineName: result.offline_name }
+  return { offlineName: (await nameShown(offlineId))(result.offline_name) }
 }
 
 /**

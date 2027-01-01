@@ -449,8 +449,8 @@ describe('a new ledger, and links into one', () => {
     } finally { vi.useRealTimers() }
   })
   it('somebody who is not in the ledger sees names and how many entries, no ledger and no amounts', async () => {
-    expect(await result(await readJoin(bearer(C)))).toEqual({ me: 'user-c', candidates: [{ offline_id: 'dad', member_name: '爸爸', expense_count: 3 }], joined: null })
-    expect(await result(await readClaim(bearer(C)))).toEqual({ me: 'user-c', trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null, seen_at: expect.stringMatching(/^\d{4}-.*Z$/) })
+    expect(await result(await readJoin(bearer(C)))).toEqual({ me: 'user-c', candidates: [{ offline_id: 'dad', member_name: '爸爸', expense_count: 3 }], joined: null, blocked: false })
+    expect(await result(await readClaim(bearer(C)))).toEqual({ me: 'user-c', trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null, seen_at: expect.stringMatching(/^\d{4}-.*Z$/), blocked: false })
     expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-c']))
   })
   it('the time of a link is from before it was read, and only there for one that counts', async () => {
@@ -463,7 +463,7 @@ describe('a new ledger, and links into one', () => {
     expect(await result(await readClaim(bearer(C)))).not.toHaveProperty('seen_at')
   })
   it('a member hears that they are in it', async () => {
-    expect(await result(await readJoin(bearer(B)))).toEqual({ me: 'user-b', candidates: [], joined: TRIP })
+    expect(await result(await readJoin(bearer(B)))).toEqual({ me: 'user-b', candidates: [], joined: TRIP, blocked: false })
   })
   it('a link that is none, and a database that does not answer, are two things', async () => {
     rpc.peek_trip_invite = refuse('INVALID_TOKEN'); rpc.peek_member_claim = refuse('INVALID_CLAIM')
@@ -535,7 +535,7 @@ describe('the settings', () => {
 
   it('are those of 乙, without a bank account', async () => {
     expect(await result(await read(bearer(B)))).toEqual({
-      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com',
+      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com', blocked: [],
     })
     expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
     expect(calls.map(c => c.path).join() + selects.join()).not.toMatch(/payment|account|bank|avatar|\*/)

@@ -1,5 +1,5 @@
 import { fetchForeignRates } from '@/lib/actions/trips'
-import { hideActivity, loadHidden } from '@/lib/hidden'
+import { blockedInLink, hideActivity, loadBlocked, loadHidden } from '@/lib/hidden'
 import { readLedger } from '@/lib/ledger'
 import { reportsFor } from '@/lib/reports'
 import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
@@ -39,14 +39,16 @@ export type AppActivity = { me: string; trip: { id: string; name: string }; name
 /** What the form for a new ledger starts with; null = type it in */
 export type AppNewTrip = { me: string; rates: Record<ForeignCurrency, number | null> }
 /** What an invite link shows to somebody who is not in the ledger: names and how many entries. `joined`: its id, only for its members */
-export type AppJoin = { me: string; candidates: JoinCandidate[]; joined: string | null }
+export type AppJoin = { me: string; candidates: JoinCandidate[]; joined: string | null; blocked: boolean }
 /** What the link of one offline member shows. `current_name`: who the caller already is in that ledger. `seen_at`: by the server, from before the link was read; whoever uses it does so later */
-export type AppClaim = { me: string; trip_name: string; member_name: string; expense_count: number; current_name: string | null; seen_at: string }
+export type AppClaim = { me: string; trip_name: string; member_name: string; expense_count: number; current_name: string | null; seen_at: string; blocked: boolean }
 /** `deleted`: deleting the account stopped halfway, only the login is left */
 export type AppSettings = { me: string } & ({ deleted: true } | {
   deleted: false; name: string; versions: Versions; email: string
   /** Only for who handles reports; null = could not be read */
   reports?: Waiting | null
+  /** Whom the caller blocked, without names; null = could not be read */
+  blocked: { id: string; since: string }[] | null
 })
 /** The screen 成員. What somebody may do is decided by the database; this only says what to offer. */
 export type AppMembers = {
@@ -240,7 +242,7 @@ export async function loadAppJoin(token: string): Promise<AppJoin | null> {
   if (outcome !== 'ok') throw peek.error
   if (mine.error) throw mine.error
   const candidates = (peek.data as JoinCandidate[]).map(({ offline_id, member_name, expense_count }) => ({ offline_id, member_name, expense_count }))
-  return { me: user.id, candidates, joined: mine.data?.id ?? null }
+  return { me: user.id, candidates, joined: mine.data?.id ?? null, blocked: await blockedInLink(token) }
 }
 
 /** null: used, expired, replaced by a newer one, or never a link. */
@@ -251,10 +253,10 @@ export async function loadAppClaim(token: string): Promise<AppClaim | null> {
   const seenAt = new Date().toISOString()
   const { data, error } = await supabase.rpc('peek_member_claim', { p_token: token })
   if (error?.message.includes('INVALID_CLAIM')) return null
-  const peek = (data as Omit<AppClaim, 'me' | 'seen_at'>[] | null)?.[0]
+  const peek = (data as Omit<AppClaim, 'me' | 'seen_at' | 'blocked'>[] | null)?.[0]
   if (error || !peek) throw error ?? new Error('Got nothing about a link that counts')
   const { trip_name, member_name, expense_count, current_name } = peek
-  return { me: user.id, trip_name, member_name, expense_count, current_name, seen_at: seenAt }
+  return { me: user.id, trip_name, member_name, expense_count, current_name, seen_at: seenAt, blocked: await blockedInLink(token) }
 }
 
 /** Without versions nothing could be saved, so that is an error and no form. Bank accounts are not even asked for. */
@@ -266,8 +268,8 @@ export async function loadAppSettings(): Promise<AppSettings> {
   const { display_name: name, setting_versions: versions, deleted_at: deletedAt } = profile.data
   if (deletedAt) return { me: user.id, deleted: true }
   if (typeof versions !== 'object' || !versions) throw new Error('Got no versions of the settings')
-  const reports = await reportsFor(user.id)
-  return { me: user.id, deleted: false, name, versions, email: user.email ?? '', ...(reports !== undefined && { reports }) }
+  const [reports, blocked] = await Promise.all([reportsFor(user.id), loadBlocked()])
+  return { me: user.id, deleted: false, name, versions, email: user.email ?? '', blocked, ...(reports !== undefined && { reports }) }
 }
 
 /** null: there is none, or the caller is not in it. Bank accounts are not even asked for. */

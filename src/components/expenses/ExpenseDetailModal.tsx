@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { OriginalText } from '@/components/blocks/Blocking'
 import { ReportButton } from '@/components/reports/ReportButton'
 import { TroubleNote } from '@/components/TroubleNote'
 import { useWrite } from '@/lib/use-write'
@@ -25,6 +26,7 @@ type Props = {
     note: string | null
     kind: ExpenseKind
     version: number
+    hidden?: boolean
     payer: MemberProfile | null
     expense_splits: Array<{ user_id: string; amount: number; approval_status: ApprovalStatus }>
   }
@@ -164,6 +166,8 @@ export function ExpenseDetailModal({ tripId, expense, members, currentUserId, ti
             </div>
           </div>
         )}
+
+        {expense.hidden && <OriginalText kind="expense" tripId={tripId} targetId={expense.id} about={title} />}
 
         {expense.created_by !== currentUserId && <ReportButton kind="expense" tripId={tripId} targetId={expense.id} label={isSettlement ? '檢舉這筆還款' : '檢舉這筆費用'} />}
 

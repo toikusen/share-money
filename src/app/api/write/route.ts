@@ -1,5 +1,6 @@
 import { saveAppleGrantAction } from '@/lib/actions/apple'
 import { switchAvatarAction, uploadAvatarAction } from '@/lib/actions/avatars'
+import { blockMemberAction, originalTextAction, unblockMemberAction } from '@/lib/actions/blocks'
 import {
   confirmSettlementAction, createExpenseAction, createSettlementAction, deleteExpenseAction,
   rejectSettlementAction, updateExpenseAction, wasRecordedAction,
@@ -52,6 +53,9 @@ const WRITES = {
   saveDevice: saveDeviceAction,
   forgetDevice: forgetDeviceAction,
   sendReport: sendReportAction,
+  blockMember: blockMemberAction,
+  unblockMember: unblockMemberAction,
+  originalText: originalTextAction,
 }
 export type Writes = typeof WRITES
 

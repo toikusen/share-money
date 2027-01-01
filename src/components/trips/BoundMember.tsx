@@ -2,8 +2,8 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { AboutMember } from '@/components/blocks/AboutMember'
 import { MemberAvatar } from '@/components/MemberAvatar'
-import { ReportButton } from '@/components/reports/ReportButton'
 import { TroubleNote } from '@/components/TroubleNote'
 import { stillHere } from '@/lib/still-here'
 import { useShowDone } from '@/lib/use-write'
@@ -22,7 +22,7 @@ export type Binding = {
 
 type Props = {
   tripId: string
-  member: { id: string; name: string }
+  member: { id: string; name: string; hidden?: boolean; blocked?: boolean }
   binding: Binding
   self: boolean
   /** The caller is the trip creator, not a manager */
@@ -115,7 +115,7 @@ export function BoundMember({ tripId, member, binding, self, isCreator, blocked,
       ) : (
         <button type="button" onClick={() => setConfirming(true)} className={quietClass}>{label}</button>
       ))}
-      {!self && !confirming && <ReportButton kind="member" tripId={tripId} targetId={member.id} label="檢舉這位成員" />}
+      {!self && !confirming && <AboutMember tripId={tripId} member={{ ...member, display_name: member.name }} onDone={onClose} />}
     </MemberSheet>
   )
 }

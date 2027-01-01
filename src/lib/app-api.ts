@@ -45,6 +45,9 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never'> = {
   updateTripCurrency: 'open',
   deleteTrip: 'open',
   sendReport: 'open',
+  blockMember: 'open',
+  unblockMember: 'open',
+  originalText: 'open',
 }
 export const appMayWrite = (name: keyof Writes): boolean => APP_WRITES[name] === 'open'
 

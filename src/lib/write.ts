@@ -17,7 +17,7 @@ const TOO_LARGE = '內容太大，沒有送出。請縮短文字，或換一張�
 const OTHER_VERSION = '網站剛剛更新，沒有送出。請重新整理後再試一次。'
 
 /** These change nothing, so nothing is lost when a reload cuts them off. */
-const READS: (keyof Writes)[] = ['wasRecorded', 'previewMemberMerge']
+const READS: (keyof Writes)[] = ['wasRecorded', 'previewMemberMerge', 'originalText']
 let onTheWay = 0
 let anyTrouble = false
 

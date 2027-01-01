@@ -1,3 +1,4 @@
+import { OriginalText } from '@/components/blocks/Blocking'
 import { ReportButton } from '@/components/reports/ReportButton'
 import { formatActivityText } from '@/lib/utils/activity'
 import { formatExpenseDateTime } from '@/lib/utils/datetime'
@@ -8,6 +9,7 @@ export type ActivityRow = {
   created_at: string
   actor_id: string
   actor: { display_name: string } | null
+  hidden?: boolean
 } & ActivityEvent
 
 // 紅綠保留金錢語意,但事件類型仍可分色:新增=gain、編輯=accent、刪除=owe
@@ -40,6 +42,7 @@ export function ActivityTimeline({ rows, tripId, me, nameOf }: { rows: ActivityR
           <p className="font-mono tabular-nums text-[11px] text-ink-4 mt-1">
             {formatExpenseDateTime(row.created_at)}
           </p>
+          {row.hidden && <div className="-ml-3"><OriginalText kind="activity" tripId={tripId} targetId={row.id} about={textOf(row)} /></div>}
           {row.actor_id !== me && <div className="-ml-3"><ReportButton kind="activity" tripId={tripId} targetId={row.id} label={`檢舉這筆紀錄：${textOf(row)}`} short /></div>}
         </li>
       ))}

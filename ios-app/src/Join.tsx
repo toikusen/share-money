@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { BlockedInside } from '@/components/blocks/Blocking'
 import { TroubleNote } from '@/components/TroubleNote'
 import type { AppClaim, AppJoin } from '@/lib/app-ledger'
 import { forget, keep, readKept } from '@/lib/submission'
@@ -109,7 +110,7 @@ export function Join({ data, token }: { data: AppJoin; token: string }) {
       <button type="button" onClick={() => enter(joined)} className={mainButton}>打開帳本</button>
     </Card>
   )
-  const note = <TroubleNote trouble={trouble} onChange={setTrouble} />
+  const note = <>{data.blocked && <BlockedInside />}<TroubleNote trouble={trouble} onChange={setTrouble} /></>
   if (view.kind === 'confirm') {
     const { offline_id: id, member_name: name } = view.candidate
     return (
@@ -190,6 +191,7 @@ export function Claim({ data, token }: { data: AppClaim; token: string }) {
   )
   return (
     <Card title={`以「${member}」的身分加入`} text={`你會加入《${trip}》，沿用 ${data.expense_count} 筆帳目。帳本裡會改顯示你帳號的名字。`}>
+      {data.blocked && <BlockedInside />}
       <TroubleNote trouble={trouble} onChange={setTrouble} />
       <button type="button" disabled={busy} onClick={() => claim({ trip, member, since })} className={mainButton}>{busy ? '加入中…' : '確認'}</button>
     </Card>

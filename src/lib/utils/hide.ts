@@ -39,11 +39,17 @@ export function nameSeen(hidden: Hidden, id: string, name: string): string {
   return `${hidden.blocked.has(id) ? '已封鎖' : '已檢舉'}的成員 ${id.slice(0, 4)}`
 }
 
+/** What a form for the name starts with: never what stands in for it, or saving would make that the name. */
+export const nameToEdit = (person: { display_name: string; hidden?: boolean }): string => (person.hidden ? '' : person.display_name)
+
+/** Somebody typed, or a form sent back, what only stands in for a hidden name */
+export const isStandIn = (name: string): boolean => name.trim() === HIDDEN_NAME || /^已(封鎖|檢舉)的成員 [0-9a-f]{4}$/.test(name.trim())
+
 /** `{display_name, …}` of the person `id` */
 function personSeen<P>(hidden: Hidden, id: string, person: P): P {
   const { display_name: name } = (person ?? {}) as { display_name?: string }
   if (name === undefined || !hidesPerson(hidden, id)) return person
-  return { ...person, display_name: nameSeen(hidden, id, name), ...('avatar_url' in (person as object) && { avatar_url: null }), hidden: true }
+  return { ...person, display_name: nameSeen(hidden, id, name), ...('avatar_url' in (person as object) && { avatar_url: null }), hidden: true, ...(hidden.blocked.has(id) && { blocked: true }) }
 }
 
 type TripText = { id: string; name: string; created_by: string }

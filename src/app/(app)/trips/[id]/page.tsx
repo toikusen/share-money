@@ -117,6 +117,7 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
             <TripSettings
               tripId={id}
               name={trip.name}
+              hidden={(trip as { hidden?: boolean }).hidden}
               type={trip.type}
               startDate={trip.start_date}
               endDate={trip.end_date}

@@ -223,7 +223,9 @@ AS $$
     'blocked', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', blocked_id, 'since', created_at) ORDER BY created_at, blocked_id), '[]')
                 FROM member_blocks WHERE blocker_id = auth.uid()),
     'members',  coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'member'), '[]'),
-    'expenses', coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'expense'), '[]'),
+    'expenses', coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'expense' AND NOT EXISTS (
+                  -- Theirs by now, after its author was unbound: they edit it, and must not save what stands in for its title
+                  SELECT 1 FROM expenses e WHERE e.id = target_id AND e.created_by = auth.uid())), '[]'),
     'trips',    coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'trip'), '[]'),
     'entries',  coalesce(jsonb_agg(DISTINCT target_id) FILTER (WHERE kind = 'activity'), '[]'))
   FROM reports WHERE reporter_id = auth.uid() AND hides

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { OriginalText } from '@/components/blocks/Blocking'
 import { ReportButton } from '@/components/reports/ReportButton'
 import { TroubleNote } from '@/components/TroubleNote'
 import { useAttempt } from '@/lib/use-attempt'
@@ -17,6 +18,8 @@ import { TripCurrencyEditor } from './TripCurrencyEditor'
 type Props = {
   tripId: string
   name: string
+  /** The name is not the real one */
+  hidden?: boolean
   type: LedgerType
   startDate: string | null
   endDate: string | null
@@ -64,7 +67,7 @@ type FormsProps = Omit<Props, 'accounts'> & {
 }
 
 /** Everything about the ledger itself. Lists only what this person may do, deleting last. */
-export function TripSettingsForms({ tripId, name, type, startDate, endDate, isCreator, foreignCurrency, exchangeRate, rates, versions, onSaved, onManagers }: FormsProps) {
+export function TripSettingsForms({ tripId, name, hidden, type, startDate, endDate, isCreator, foreignCurrency, exchangeRate, rates, versions, onSaved, onManagers }: FormsProps) {
   // The form that was opened stays until it is saved: when somebody else starts a
   // currency, or records the first expense, another one would replace it with the input.
   const [opened, setOpened] = useState<{ rates: Props['rates']; currency: ForeignCurrency | null } | null>({ rates, currency: foreignCurrency })
@@ -87,6 +90,7 @@ export function TripSettingsForms({ tripId, name, type, startDate, endDate, isCr
       )}
       {!isCreator && (
         <section className={currency ? sectionClass : ''}>
+          {hidden && <OriginalText kind="trip" tripId={tripId} targetId={tripId} about={name} />}
           <ReportButton kind="trip" tripId={tripId} targetId={tripId} label="檢舉這本帳本的名稱" />
         </section>
       )}

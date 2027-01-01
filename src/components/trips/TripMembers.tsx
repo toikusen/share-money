@@ -9,17 +9,20 @@ import { useWrite } from '@/lib/use-write'
 import { isTrouble, write } from '@/lib/write'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
+import { AboutMember } from '@/components/blocks/AboutMember'
+import { OriginalText } from '@/components/blocks/Blocking'
 import { ReportButton } from '@/components/reports/ReportButton'
 import { BoundMember, type Binding } from './BoundMember'
 import { ManagerSettings } from './ManagerSettings'
 import { MergeMember, type MergeCandidate } from './MergeMember'
 import { MemberSheet } from './MemberSheet'
 import { AskToMerge, PickOffline, whoCanMerge } from './MergeStart'
+import { nameToEdit } from '@/lib/utils/hide'
 import { releaseBlock } from '@/lib/utils/member-merge'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
 import type { Versions } from '@/lib/utils/setting'
 
-type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean; setting_versions?: Versions; manager_versions?: Versions }
+type Member = { id: string; display_name: string; offline_trip_id?: string | null; deleted_at?: string | null; is_manager?: boolean; setting_versions?: Versions; manager_versions?: Versions; hidden?: boolean; blocked?: boolean }
 
 type Props = {
   tripId: string
@@ -120,7 +123,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     setConfirmRemove(false)
     setClaim(null)
     setLooked(false)
-    setName(next?.kind === 'member' ? next.member.display_name : '')
+    setName(next?.kind === 'member' ? nameToEdit(next.member) : '')
     if (next?.kind === 'member') rename.current = newAttempt(next.member.setting_versions)
     setDialog(next)
   }
@@ -281,14 +284,14 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
 
       {dialog?.kind === 'other' && (
         <MemberSheet title={dialog.member.display_name} step="other" onClose={() => setDialog(null)}>
-          <ReportButton kind="member" tripId={tripId} targetId={dialog.member.id} label="檢舉這位成員" />
+          <AboutMember tripId={tripId} member={dialog.member} onDone={() => setDialog(null)} />
         </MemberSheet>
       )}
 
       {dialog?.kind === 'bound' && (
         <BoundMember
           tripId={tripId}
-          member={{ id: dialog.member.id, name: dialog.member.display_name }}
+          member={{ id: dialog.member.id, name: dialog.member.display_name, hidden: dialog.member.hidden, blocked: dialog.member.blocked }}
           binding={dialog.binding}
           self={dialog.member.id === currentUserId}
           isCreator={isCreator}
@@ -383,7 +386,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
                 maxLength={20}
                 required
                 autoFocus
-                placeholder="例如：媽媽"
+                placeholder={member?.hidden ? '名字已收起，要改請填新的' : '例如：媽媽'}
                 className={inputClass}
               />
             </div>
@@ -416,6 +419,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
               </button>
             )}
 
+            {member?.hidden && <OriginalText kind="member" tripId={tripId} targetId={member.id} about={member.display_name} />}
             {member && <ReportButton kind="member" tripId={tripId} targetId={member.id} label="檢舉這位成員的名字" />}
 
             {member && canManage && (

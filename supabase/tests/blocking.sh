@@ -72,6 +72,9 @@ is "not in the ledger" "$(out 4; K 4 titles)" NOT_MEMBER
 lunch="$(sql -c "SELECT id FROM expenses WHERE title = '午餐'")"
 by 1 "SELECT send_report(id(60), 'expense', $T, '$lunch')" >/dev/null
 is "reported: hidden from me, and its title in the activity" "$(by 1 "SELECT my_hidden()->'expenses' ? '$lunch'") $(K 1 titles) $(K 3 titles)" 't ["早餐"] ["午餐", "早餐", "難聽的標題"]'
+sql -c "UPDATE expenses SET created_by = id(1) WHERE id = '$lunch'"
+is "reported, and mine by now: not hidden" "$(by 1 "SELECT my_hidden()->'expenses'")" "[]"
+sql -c "UPDATE expenses SET created_by = id(3) WHERE id = '$lunch'"
 is "the original, for its members" "$(by 1 "SELECT original_text('expense', $T, '$theirs')") $(by 4 "SELECT coalesce(original_text('expense', $T, '$theirs')::text, 'nothing')")" '{"note": "備註", "title": "難聽的標題"} nothing'
 is "the name of whom I blocked, without a ledger" "$(by 1 "SELECT original_text('member', NULL, id(2))") $(by 4 "SELECT coalesce(original_text('member', NULL, id(2))::text, 'nothing')")" '{"name": "人2"} nothing'
 unblock 1 2

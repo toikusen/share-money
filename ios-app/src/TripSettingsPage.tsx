@@ -15,6 +15,7 @@ export function TripSettingsPage({ data }: { data: AppTripSettings }) {
         <TripSettingsForms
           tripId={trip.id}
           name={trip.name}
+          hidden={(trip as { hidden?: boolean }).hidden}
           type={trip.type}
           startDate={trip.start_date}
           endDate={trip.end_date}

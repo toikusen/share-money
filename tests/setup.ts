@@ -8,6 +8,8 @@ vi.mock('@/lib/hidden', async () => {
   const nothing: Hidden = toHidden({ blocked: [], members: [], expenses: [], trips: [], entries: [] })
   return {
     loadHidden: async () => nothing,
+    loadBlocked: async () => [],
+    blockedInLink: async () => false,
     hideActivity: async (_trip: string, rows: Parameters<typeof activitySeen>[1]) => activitySeen(nothing, rows, { titles: [], names: [] }),
   }
 })

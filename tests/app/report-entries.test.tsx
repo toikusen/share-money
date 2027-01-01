@@ -46,6 +46,7 @@ describe('what others wrote can be reported, and my own cannot', () => {
   it('somebody who took over an offline member', () => {
     const card = (self: boolean) => <BoundMember tripId="t" member={{ id: 'mei', name: '小美' }} binding={{ user_id: 'mei', offline_name: '媽媽', merged: false }} self={self} isCreator blocked={null} onClose={nothing} />
     expect(reports(card(false))).toEqual(['檢舉這位成員'])
+    expect(buttons(renderToStaticMarkup(card(false)))).toContain('封鎖這位成員')
     expect(reports(card(true))).toEqual([])
   })
 })
