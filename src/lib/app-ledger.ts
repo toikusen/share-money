@@ -1,14 +1,18 @@
-import { loadTripPhotos } from '@/lib/avatars'
+import { fetchForeignRates } from '@/lib/actions/trips'
+import { loadTripPhotos, photoSrc } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
 import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import type { ActivityRow } from '@/components/trips/ActivityTimeline'
+import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
 import { needsRate } from '@/lib/utils/daily-spend'
+import { peekOutcome, type JoinCandidate } from '@/lib/utils/join'
+import type { Versions } from '@/lib/utils/setting'
 import { goneIds } from '@/lib/utils/member-merge'
 import { settlementLine, type SettlementLine } from '@/lib/utils/settlement-line'
 import { buildSettlementView, type LedgerRecord, type SettlementView } from '@/lib/utils/settlement-view'
-import type { Trip } from '@/types/database'
+import type { ForeignCurrency, Trip } from '@/types/database'
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
@@ -26,6 +30,18 @@ export type AppTrips = { me: string; pending: number; trips: (AppTrip & { member
 export type AppReview = { me: string; settlements: PendingSettlement[] }
 /** `names`: of everybody in the ledger, by user id */
 export type AppActivity = { me: string; trip: { id: string; name: string }; names: Record<string, string>; rows: ActivityRow[] }
+/** What the form for a new ledger starts with; null = type it in */
+export type AppNewTrip = { me: string; rates: Record<ForeignCurrency, number | null> }
+/** What an invite link shows to somebody who is not in the ledger: names and how many entries. `joined`: its id, only for its members */
+export type AppJoin = { me: string; candidates: JoinCandidate[]; joined: string | null }
+/** What the link of one offline member shows. `current_name`: who the caller already is in that ledger */
+export type AppClaim = { me: string; trip_name: string; member_name: string; expense_count: number; current_name: string | null }
+/** `deleted`: deleting the account stopped halfway, only the login is left */
+export type AppSettings = { me: string } & ({ deleted: true } | {
+  deleted: false; name: string; versions: Versions; email: string; photo: string | null
+  /** There is a Google photo and it is not the one in use */
+  offerGoogle: boolean
+})
 export type AppLedger = {
   me: string
   trip: AppTrip
@@ -90,6 +106,71 @@ export async function loadAppActivity(tripId: string): Promise<AppActivity | nul
     trip: trip.data,
     names: Object.fromEntries(people.flatMap(m => (m.profiles ? [[m.user_id, m.profiles.display_name]] : []))),
     rows: (logs.data ?? []) as unknown as ActivityRow[],
+  }
+}
+
+/** The rates come from another website; the form does not wait for it for long. */
+const RATES_LIMIT_MS = 3_000
+
+export async function loadAppNewTrip(): Promise<AppNewTrip> {
+  const user = await getAuthUser()
+  if (!user) throw new Error('Nobody is signed in')
+  const none = Object.fromEntries(FOREIGN_CURRENCIES.map(c => [c, null])) as AppNewTrip['rates']
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const rates = await Promise.race([fetchForeignRates(), new Promise<AppNewTrip['rates']>(late => { timer = setTimeout(() => late(none), RATES_LIMIT_MS) })])
+  clearTimeout(timer)
+  return { me: user.id, rates }
+}
+
+/** null: the link is not one. */
+export async function loadAppJoin(token: string): Promise<AppJoin | null> {
+  if (!UUID.test(token)) return null
+  const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
+  if (!user) throw new Error('Nobody is signed in')
+  const [peek, mine] = await Promise.all([
+    supabase.rpc('peek_trip_invite', { p_invite_token: token }),
+    supabase.from('trips').select('id, mine:trip_members!inner(user_id)').eq('invite_token', token).eq('mine.user_id', user.id).maybeSingle(),
+  ])
+  const outcome = peekOutcome(peek.error)
+  if (outcome === 'invalid') return null
+  if (outcome !== 'ok') throw peek.error
+  if (mine.error) throw mine.error
+  const candidates = (peek.data as JoinCandidate[]).map(({ offline_id, member_name, expense_count }) => ({ offline_id, member_name, expense_count }))
+  return { me: user.id, candidates, joined: mine.data?.id ?? null }
+}
+
+/** null: used, expired, replaced by a newer one, or never a link. */
+export async function loadAppClaim(token: string): Promise<AppClaim | null> {
+  if (!UUID.test(token)) return null
+  const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
+  if (!user) throw new Error('Nobody is signed in')
+  const { data, error } = await supabase.rpc('peek_member_claim', { p_token: token })
+  if (error?.message.includes('INVALID_CLAIM')) return null
+  const peek = (data as Omit<AppClaim, 'me'>[] | null)?.[0]
+  if (error || !peek) throw error ?? new Error('Got nothing about a link that counts')
+  const { trip_name, member_name, expense_count, current_name } = peek
+  return { me: user.id, trip_name, member_name, expense_count, current_name }
+}
+
+/** Without versions nothing could be saved, so that is an error and no form. Bank accounts are not even asked for. */
+export async function loadAppSettings(): Promise<AppSettings> {
+  const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
+  if (!user) throw new Error('Nobody is signed in')
+  const [profile, face] = await Promise.all([
+    supabase.from('profiles').select('display_name, setting_versions, deleted_at').eq('id', user.id).single(),
+    supabase.rpc('get_my_avatar'),
+  ])
+  if (profile.error) throw profile.error
+  const { display_name: name, setting_versions: versions, deleted_at: deletedAt } = profile.data
+  if (deletedAt) return { me: user.id, deleted: true }
+  if (typeof versions !== 'object' || !versions) throw new Error('Got no versions of the settings')
+  // As on the website: a face is a nicety, the rest works without it.
+  if (face.error) console.error('Failed to load my avatar', face.error)
+  const avatar = (face.data as { mode: string; google_url: string | null; version: string | null }[] | null)?.[0]
+  return {
+    me: user.id, deleted: false, name, versions, email: user.email ?? '',
+    photo: avatar && avatar.mode !== 'text' ? photoSrc(user.id, avatar) : null,
+    offerGoogle: !!avatar?.google_url && avatar.mode !== 'google',
   }
 }
 

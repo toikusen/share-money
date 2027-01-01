@@ -1,7 +1,7 @@
 /**
  * Everything the trial app talks to, on this Mac: a Postgres of its own with all
  * migrations, PostgREST, a small stand-in for Supabase Auth (sign in, renew, sign
- * out) and the website. Made-up people and ledgers; nothing here reaches the real ones.
+ * out, delete an account) and the website. Made-up people and ledgers; nothing here reaches the real ones.
  *
  *   npm run trial             # in ios-app; Ctrl-C stops all of it
  *   npm run trial -- --fresh  # the same with new data
@@ -116,6 +116,12 @@ function claimsOf(header, secret) {
   return claims.exp > Date.now() / 1000 ? claims : null
 }
 
+/** What the website deletes accounts with */
+const serviceKey = secret => {
+  const text = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ role: 'service_role', exp: Math.floor(Date.now() / 1000) + 30 * 86_400 })}`
+  return `${text}.${sign(text, secret)}`
+}
+
 export async function openSession(user, { secret, seconds }) {
   const session = randomUUID()
   await sql(`INSERT INTO auth.sessions VALUES (:'session', :'user', now());`, { session, user })
@@ -134,20 +140,25 @@ function gateway({ secret, password, settings }) {
   const answer = (res, body) => res.writeHead(200, { ...ALLOW, 'content-type': 'application/json' }).end(JSON.stringify(body))
   async function auth(req, res, url) {
     const claims = claimsOf(req.headers.authorization, secret)
-    const exists = claims && await sql(`SELECT 1 FROM auth.sessions WHERE id = :'id';`, { id: claims.session_id })
-    if (url.pathname === '/auth/v1/user') return exists ? answer(res, { id: claims.sub, aud: 'authenticated', role: 'authenticated' }) : refused(res, 403, 'session_not_found')
+    const exists = claims?.session_id && await sql(`SELECT 1 FROM auth.sessions WHERE id = :'id';`, { id: claims.session_id })
+    if (url.pathname === '/auth/v1/user') return exists ? answer(res, { id: claims.sub, aud: 'authenticated', role: 'authenticated', email: await sql(`SELECT email FROM auth.users WHERE id = :'id';`, { id: claims.sub }) }) : refused(res, 403, 'session_not_found')
     if (url.pathname === '/auth/v1/logout') {
       if (!exists) return refused(res, 403, 'session_not_found')
       await sql(`DELETE FROM auth.sessions WHERE id = :'id';`, { id: claims.session_id })
       return res.writeHead(204, ALLOW).end()
+    }
+    const [, leaving] = /^\/auth\/v1\/admin\/users\/([0-9a-f-]{36})$/.exec(url.pathname) ?? []
+    if (leaving && req.method === 'DELETE') {
+      if (claims?.role !== 'service_role') return refused(res, 403, 'not_admin')
+      return await sql(`DELETE FROM auth.users WHERE id = :'leaving' RETURNING 1;`, { leaving }) ? answer(res, {}) : refused(res, 404, 'user_not_found')
     }
     if (url.pathname !== '/auth/v1/token') return refused(res, 404, 'not_found')
     let text = ''
     for await (const part of req) text += part
     const body = JSON.parse(text || '{}')
     if (url.searchParams.get('grant_type') === 'password') {
-      const person = Object.values(PEOPLE).find(p => p.email === body.email)
-      return person && body.password === password ? answer(res, await openSession(person.id, { secret, seconds: settings.seconds })) : refused(res, 400, 'invalid_credentials')
+      const person = await sql(`SELECT id FROM auth.users WHERE email = :'email';`, { email: String(body.email) })
+      return person && body.password === password ? answer(res, await openSession(person, { secret, seconds: settings.seconds })) : refused(res, 400, 'invalid_credentials')
     }
     if (url.searchParams.get('grant_type') !== 'refresh_token') return refused(res, 400, 'validation_failed')
     const found = await sql(`DELETE FROM trial.renewals r USING auth.sessions s WHERE r.token = :'token' AND s.id = r.session_id RETURNING s.user_id || ' ' || s.id;`, { token: String(body.refresh_token) })
@@ -207,7 +218,7 @@ export async function start({ host, fresh = false, seconds = 3600 }) {
   await once(auth, 'listening')
   ends.push(() => { auth.close(); auth.closeAllConnections() })
   const site = `http://${host}:${SITE_PORT}`
-  const next = child(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-p', String(SITE_PORT)], { cwd: ROOT, env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://${host}:${AUTH_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'trial', NEXT_PUBLIC_SITE_URL: site, SUPABASE_SERVICE_ROLE_KEY: '', NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' } })
+  const next = child(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-p', String(SITE_PORT)], { cwd: ROOT, env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: `http://${host}:${AUTH_PORT}`, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'trial', NEXT_PUBLIC_SITE_URL: site, SUPABASE_SERVICE_ROLE_KEY: serviceKey(secret), NEXT_PUBLIC_ADSENSE_CLIENT: '', NEXT_TELEMETRY_DISABLED: '1' } })
   let said = ''
   for (const stream of [next.stdout, next.stderr]) stream.on('data', part => { said = (said + part).slice(-4000) })
   await answers(`http://127.0.0.1:${SITE_PORT}/version`, next, () => said)

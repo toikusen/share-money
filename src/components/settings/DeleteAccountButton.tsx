@@ -2,11 +2,23 @@
 
 import { TroubleNote } from '@/components/TroubleNote'
 import { useWrite } from '@/lib/use-write'
-import { write } from '@/lib/write'
+import { write, type Trouble } from '@/lib/write'
 import { leavePush } from '@/lib/push-client'
 import { useState } from 'react'
 
-export function DeleteAccountButton() {
+type Props = {
+  /** In the app, which has its own notices and login to end */
+  send?: () => Promise<{ success: boolean } | Trouble>
+  onDone?: () => void
+}
+
+async function sendFromWebsite() {
+  await leavePush()
+  return write('deleteAccount')
+}
+const toSignIn = () => window.location.assign('/login')
+
+export function DeleteAccountButton({ send = sendFromWebsite, onDone = toSignIn }: Props) {
   const [confirming, setConfirming] = useState(false)
   const { run, busy: isPending, trouble, setTrouble } = useWrite()
 
@@ -40,10 +52,7 @@ export function DeleteAccountButton() {
         <button
           type="button"
           disabled={isPending}
-          onClick={() => void run(async () => {
-            await leavePush()
-            return write('deleteAccount')
-          }, () => window.location.assign('/login'), false)}
+          onClick={() => void run(send, onDone, false)}
           className="flex-1 rounded-[10px] bg-owe px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-owe/90 disabled:opacity-50"
         >
           {isPending ? '刪除中…' : '確認永久刪除'}

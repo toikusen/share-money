@@ -15,6 +15,11 @@ import * as trips from '@/app/api/app/trips/route'
 import * as ledger from '@/app/api/app/trips/[id]/route'
 import * as activity from '@/app/api/app/trips/[id]/activity/route'
 import * as review from '@/app/api/app/review/route'
+import * as newTrip from '@/app/api/app/trips/new/route'
+import * as join from '@/app/api/app/join/[token]/route'
+import * as claim from '@/app/api/app/claim/[token]/route'
+import * as settings from '@/app/api/app/settings/route'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { buildSettlementView } from '@/lib/utils/settlement-view'
 
 const APP = 'capacitor://localhost'
@@ -33,6 +38,8 @@ let total: Record<string, number>
 let recorded: Map<unknown, string>
 /** What the database answers to save_device_token and forget_device_token */
 let devices: () => Response
+/** Any other function of the database, by name */
+let rpc: Record<string, (who: string | undefined, body: Record<string, unknown>) => Response>
 
 const json = (value: unknown, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } })
 const toDatabase = () => calls.filter(c => c.path.startsWith('/rest/'))
@@ -53,6 +60,7 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   }
   if (name.endsWith('_device_token')) return devices()
   if (name === 'rpc/get_avatar_image') return json(who ? [{ mime: 'image/png', image: 'AAEC' }] : [])
+  if (rpc[name.replace('rpc/', '')]) return rpc[name.replace('rpc/', '')](who, body)
   if (name.startsWith('rpc/')) return json([])
   if (name !== 'trips') {
     // Row security: only 乙 is in the ledger
@@ -61,6 +69,8 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     return json(rows, 200, { 'content-range': `${rows.length ? `0-${rows.length - 1}` : '*'}/${total[name] ?? rows.length}` })
   }
   selects.push(searchParams.get('select') ?? '')
+  // Found by its invite link: only 乙 is in it
+  if (searchParams.has('invite_token')) return json(who === 'user-b' ? [{ id: TRIP }] : [])
   if (searchParams.get('select') === 'id,name') return json(who === 'user-b' ? tables.trips.map(trip => ({ id: (trip as { id: string }).id, name: (trip as { name: string }).name })) : [])
   // Row security: only 乙 is in the ledger
   const rows = who !== 'user-b' ? [] : tables.trips.map(trip => searchParams.has('id')
@@ -77,7 +87,7 @@ const spent = (id: string, by: string, amount: number, currency: string, shares:
 })
 
 beforeEach(() => {
-  calls = []; selects = []; total = {}; recorded = new Map(); devices = () => new Response(null, { status: 204 })
+  calls = []; selects = []; total = {}; recorded = new Map(); rpc = {}; devices = () => new Response(null, { status: 204 })
   sendPush.mockReset(); notices.mockReset()
   auth = who => who ? json({ id: who, aud: 'authenticated', email: `${who}@example.com` }) : json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT' }, 403)
   tables = {
@@ -240,11 +250,12 @@ describe('the phone that notices go to', () => {
 })
 
 describe('which writes the app may ask for', () => {
-  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice', 'createSettlement', 'confirmSettlement', 'rejectSettlement']
+  const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice', 'createSettlement', 'confirmSettlement', 'rejectSettlement', 'createTrip', 'joinTrip', 'claimMember',
+    'updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount']
   const refused = ['addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
-    'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'createTrip', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip',
-    'updateDisplayName', 'upsertPaymentAccount', 'deletePaymentAccount', 'deleteAccount', 'signOut', 'switchAvatar', 'uploadAvatar']
-  it('counts all 29', () => expect(open.length + refused.length).toBe(29))
+    'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip',
+    'upsertPaymentAccount', 'deletePaymentAccount', 'signOut']
+  it('counts all 31', () => expect(open.length + refused.length).toBe(31))
   it.each(refused)('%s: refused, and says so', async name => {
     const reply = await post(name, [], bearer(B))
     expect(reply.status).toBe(200)
@@ -390,5 +401,154 @@ describe('the other screens', () => {
   it.each(['createSettlement', 'confirmSettlement', 'rejectSettlement'])('%s with a token that ended: refused before the database', async name => {
     expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
     expect(toDatabase()).toEqual([])
+  })
+})
+
+describe('a new ledger, and links into one', () => {
+  const TOKEN = 'b0000000-0000-4000-8000-00000000000a'
+  const C = tokenOf('user-c')
+  const readNew = (headers: Record<string, string>) => newTrip.GET(get(headers))
+  const readJoin = (headers: Record<string, string>, token = TOKEN) => join.GET(get(headers), { params: Promise.resolve({ token }) })
+  const readClaim = (headers: Record<string, string>, token = TOKEN) => claim.GET(get(headers), { params: Promise.resolve({ token }) })
+  const readAll = (headers: Record<string, string>) => Promise.all([readNew(headers), readJoin(headers), readClaim(headers)])
+  const refuse = (message: string, code = 'P0001', status = 400) => () => json({ code, message }, status)
+  beforeEach(() => {
+    people.set(C, 'user-c')
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => String(input).includes('rter.info') ? rates() : network(input, init))
+    rates = async () => json({ USDTWD: { Exrate: 32 }, USDJPY: { Exrate: 160 } })
+    rpc = {
+      peek_trip_invite: who => json(who === 'user-c' ? [{ offline_id: 'dad', member_name: '爸爸', expense_count: 3, amount: 999 }] : []),
+      peek_member_claim: () => json([{ trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null, trip_id: TRIP }]),
+      join_trip: () => json(TRIP),
+      join_trip_as: () => json([{ trip_id: TRIP, offline_name: '爸爸', already_done: false }]),
+      claim_offline_member: () => json([{ trip_id: TRIP, offline_name: '爸爸', merged: false }]),
+    }
+  })
+  let rates: () => Promise<Response>
+
+  it('the rates, or none when the other website is slow or broken', async () => {
+    expect(await result(await readNew(bearer(C)))).toMatchObject({ me: 'user-c', rates: { JPY: 0.2 } })
+    rates = async () => { throw new Error('down') }
+    expect((await result(await readNew(bearer(C)))).rates.JPY).toBeNull()
+    vi.useFakeTimers()
+    try {
+      rates = () => new Promise(() => {})
+      const late = readNew(bearer(C))
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect((await result(await late)).rates.JPY).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+  it('somebody who is not in the ledger sees names and how many entries, no ledger and no amounts', async () => {
+    expect(await result(await readJoin(bearer(C)))).toEqual({ me: 'user-c', candidates: [{ offline_id: 'dad', member_name: '爸爸', expense_count: 3 }], joined: null })
+    expect(await result(await readClaim(bearer(C)))).toEqual({ me: 'user-c', trip_name: '東京', member_name: '爸爸', expense_count: 3, current_name: null })
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-c']))
+  })
+  it('a member hears that they are in it', async () => {
+    expect(await result(await readJoin(bearer(B)))).toEqual({ me: 'user-b', candidates: [], joined: TRIP })
+  })
+  it('a link that is none, and a database that does not answer, are two things', async () => {
+    rpc.peek_trip_invite = refuse('INVALID_TOKEN'); rpc.peek_member_claim = refuse('INVALID_CLAIM')
+    for (const reply of [await readJoin(bearer(C)), await readClaim(bearer(C)), await readJoin(bearer(C), 'x'), await readClaim(bearer(C), 'x')]) {
+      expect(reply.status).toBe(404)
+      expect(await result(reply)).toEqual({ error: expect.stringContaining('連結') })
+    }
+    rpc.peek_trip_invite = rpc.peek_member_claim = refuse('x', 'XX000', 500)
+    for (const reply of [await readJoin(bearer(C)), await readClaim(bearer(C))]) expect(reply.status).toBe(500)
+  })
+  it.each([['no token', {}], ['a token that ended', bearer(tokenOf('nobody'))]])('%s, with a good cookie: refused', async (_, headers) => {
+    for (const reply of await readAll(headers as Record<string, string>)) expect(reply.status).toBe(401)
+    expect(toDatabase()).toEqual([])
+  })
+  it('Auth does not answer: nothing is shown', async () => {
+    auth = () => json({ msg: 'x' }, 500)
+    for (const reply of await readAll(bearer(C))) expect(reply.status).toBe(503)
+  })
+  it.each(['createTrip', 'joinTrip', 'claimMember'])('%s with a token that ended: refused before the database', async name => {
+    expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
+    expect(toDatabase()).toEqual([])
+  })
+  it('joining answers with the ledger, and says who could not', async () => {
+    expect(await result(await post('joinTrip', [TOKEN, null], bearer(C)))).toEqual({ tripId: TRIP })
+    expect(await result(await post('joinTrip', [TOKEN, 'dad'], bearer(C)))).toEqual({ tripId: TRIP })
+    rpc.join_trip_as = refuse('MEMBER_UNAVAILABLE')
+    expect(await result(await post('joinTrip', [TOKEN, 'dad'], bearer(C)))).toEqual({ code: 'MEMBER_UNAVAILABLE', error: expect.stringContaining('剛剛被別人選走') })
+    rpc.join_trip = refuse('x', '', 502)
+    expect(await result(await post('joinTrip', [TOKEN, null], bearer(C)))).toMatchObject({ unsure: true })
+  })
+  it('a link used without an answer: sent again it says which ledger, unless it was not me', async () => {
+    const shown = { trip: '東京', member: '爸爸' }, again = async (before: object | null) => result(await post('claimMember', [TOKEN, before], bearer(B)))
+    expect(await again(null)).toEqual({ tripId: TRIP })
+    rpc.claim_offline_member = refuse('INVALID_CLAIM')
+    expect(await again(shown)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    tables.activity_logs = [{ trip_id: TRIP, trips: { name: '東京' } }]
+    expect(await again(shown)).toEqual({ tripId: TRIP })
+    expect(await again(null)).toEqual({ code: 'INVALID_CLAIM', error: expect.stringContaining('失效') })
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => new URL(input).pathname.endsWith('/activity_logs') ? json({ code: 'XX000', message: 'x' }, 500) : network(input, init))
+    expect(await again(shown)).toMatchObject({ unsure: true })
+  })
+})
+
+describe('the settings', () => {
+  const read = (headers: Record<string, string>) => settings.GET(get(headers))
+  const mine = { display_name: '小美', setting_versions: { name: 2 }, deleted_at: null as string | null }
+  let profile: unknown
+  beforeEach(() => {
+    profile = mine
+    rpc = { get_my_avatar: () => json([{ mode: 'upload', google_url: 'https://lh3.googleusercontent.com/x', version: TRIP }]) }
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const response = await network(input, init)
+      return new URL(input).pathname.endsWith('/profiles') && profile ? json(profile) : response
+    })
+  })
+
+  it('are those of 乙, without a bank account', async () => {
+    expect(await result(await read(bearer(B)))).toEqual({
+      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com', photo: `/avatars/user-b/${TRIP}`, offerGoogle: true,
+    })
+    expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
+    expect(calls.map(c => c.path).join() + selects.join()).not.toMatch(/payment|account|bank|\*/)
+  })
+  it('deleted halfway: says so and nothing else', async () => {
+    profile = { ...mine, deleted_at: '2026-01-01' }
+    expect(await result(await read(bearer(B)))).toEqual({ me: 'user-b', deleted: true })
+  })
+  it('no versions, or no profile: an error instead of a form that cannot be saved', async () => {
+    for (const broken of [{ ...mine, setting_versions: null }, { display_name: 'x' }]) {
+      profile = broken
+      expect((await read(bearer(B))).status).toBe(500)
+    }
+  })
+  it('without the photo the rest still works', async () => {
+    rpc.get_my_avatar = () => json({ code: 'XX000', message: 'x' }, 500)
+    expect(await result(await read(bearer(B)))).toMatchObject({ name: '小美', photo: null, offerGoogle: false })
+  })
+  it.each([['no token', {}], ['a token that ended', bearer(tokenOf('nobody'))]])('%s, with a good cookie: refused', async (_, headers) => {
+    expect((await read(headers as Record<string, string>)).status).toBe(401)
+    expect(toDatabase()).toEqual([])
+  })
+  it('Auth does not answer: nothing is shown', async () => {
+    auth = () => json({ msg: 'x' }, 500)
+    expect((await read(bearer(B))).status).toBe(503)
+  })
+  it.each(['updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount'])('%s with a token that ended: refused, nothing is touched', async name => {
+    vi.mocked(createAdminClient).mockReset()
+    expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
+    expect(toDatabase()).toEqual([])
+    expect(createAdminClient).not.toHaveBeenCalled()
+  })
+  it('a name from the form of somebody else is not saved', async () => {
+    const reply = await post('updateDisplayName', [{ requestId: TRIP, versions: { name: 1 }, earlier: [] }, 'user-a', {}], bearer(B))
+    expect(await result(reply)).toEqual({ error: expect.stringContaining('帳號換了') })
+    expect(toDatabase()).toEqual([])
+  })
+  it('deletes the owner of the token, not of the cookie, and never says so when it stopped halfway', async () => {
+    const touched: unknown[] = [], deleteUser = vi.fn().mockResolvedValue({ error: null })
+    const only = (column: string, id: string) => { touched.push([column, id]); return Promise.resolve({ error: null }) }
+    vi.mocked(createAdminClient).mockReturnValue({ from: () => ({ delete: () => ({ eq: only }), update: () => ({ eq: only }) }), auth: { admin: { deleteUser } } } as never)
+    expect(await result(await post('deleteAccount', [], bearer(B)))).toEqual({ success: true })
+    expect(touched).toEqual([['user_id', 'user-b'], ['user_id', 'user-b'], ['id', 'user-b']])
+    expect(deleteUser).toHaveBeenCalledExactlyOnceWith('user-b')
+    deleteUser.mockResolvedValue({ error: { message: 'x' } })
+    expect(await result(await post('deleteAccount', [], bearer(B)))).toMatchObject({ unsure: true })
   })
 })

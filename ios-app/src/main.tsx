@@ -6,11 +6,15 @@ import { pageRefresh } from '@/lib/utils/refresh'
 import { Activity } from './Activity'
 import { Balance } from './Balance'
 import { device, session } from './boot'
+import { deletion, forgetWhatWasTyped } from './deletion'
+import { Claim, ClaimAgain, Join, LinkGone, wasClaimed } from './Join'
 import { Ledger } from './Ledger'
 import { native } from './native'
+import { NewTrip } from './NewTrip'
 import { Review } from './Review'
 import { isInApp, parentOf } from './routes'
-import { Shell } from './Shell'
+import { Settings } from './Settings'
+import { OPEN_WINDOW, Shell } from './Shell'
 import { SignIn } from './SignIn'
 import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
 import { forgetPictures } from './stand-ins/next-image'
@@ -55,16 +59,25 @@ function Pages({ path }: { path: string }) {
   useEffect(() => { window.scrollTo(0, 0); void pageRefresh.request(showLatest) }, [path])
 
   if (!page) return data === 'fresh' ? <Message>載入中…</Message> : <Message action={() => void pageRefresh.retry()}>現在連不上，還沒有載入。</Message>
+  const token = path.split('/')[2], me = session.getState().user
+  if ('gone' in page && /^\/(join|claim)\//.test(path)) return me && wasClaimed(me, token) ? <ClaimAgain user={me} token={token} /> : <LinkGone text={page.gone} />
   if ('gone' in page) return <Message action={() => router.replace('/trips')} label="回到帳本清單">{page.gone}</Message>
   // One ledger never takes over the open form or the tab of another.
   if ('ledger' in page) return path.endsWith('/balance') ? <Balance key={path} data={page.ledger} /> : <Ledger key={path} data={page.ledger} />
   if ('activity' in page) return <Activity data={page.activity} />
+  if ('settings' in page) return <Settings data={page.settings} />
+  if ('newTrip' in page) return <NewTrip data={page.newTrip} />
+  if ('join' in page) return <Join key={path} data={page.join} token={token} />
+  if ('claim' in page) return <Claim key={path} data={page.claim} token={token} />
   return 'review' in page ? <Review data={page.review} /> : <Trips data={page.trips} />
 }
 
 function titleOf(path: string): string {
   if (path === '/trips') return '我的帳本'
   if (path === '/review') return '待確認還款'
+  if (path === '/settings') return '設定'
+  if (path === '/trips/new') return '新帳本'
+  if (/^\/(join|claim)\//.test(path)) return '加入帳本'
   if (path.endsWith('/balance')) return '結算'
   if (path.endsWith('/activity')) return '操作紀錄'
   const page = pageAt(path)
@@ -110,6 +123,9 @@ function followLogin() {
     const now = session.getState(), id = session.id(), before = last
     last = now
     if (now.user !== before.user || now.phase === 'signedOut') { forgetPages(); forgetPictures() }
+    // Deleted without an answer, and now the login is gone: asking to sign in again would make a new, empty account.
+    if (now.phase === 'expired' && deletion.get() === 'sent') { forgetWhatWasTyped(); void session.signOut(); return }
+    if (now.phase === 'signedIn' && (before.phase === 'signedOut' || before.phase === 'expired')) deletion.set(null)
     if (now.phase === 'signedOut' && window.location.hash) window.history.replaceState('first', '', '#/trips')
     if (now.phase === 'signedOut' || now.phase === 'expired') { lastId = null; void device.stop(); return }
     if (now.phase !== 'signedIn' || !id || id === lastId) return
@@ -131,7 +147,7 @@ const taps = createTaps({
     else if (url.startsWith('/') && url !== '/trips') window.open(__SITE__ + url, '_blank')
   },
   refresh: () => void pageRefresh.request(showLatest),
-  view: () => `${window.location.hash} ${!!document.querySelector('[role="dialog"]')}`,
+  view: () => `${window.location.hash} ${!!document.querySelector(OPEN_WINDOW)}`,
 })
 
 /** Unlike the website's tab an app is closed all the time, by iOS too: what was sent without an answer has to survive that. */

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import { askAuth, session } from './boot'
+import { deletion } from './deletion'
 import { native } from './native'
 import { TrialSignIn } from './TrialSignIn'
 
@@ -35,10 +36,19 @@ async function withGoogle(): Promise<string | null> {
 /** Only in the trial: gone from the released app together with everything it imports. */
 const Trial: ComponentType<{ onTrouble: (text: string | null) => void }> | null = __TRIAL__ ? TrialSignIn : null
 
+/** After an account was deleted here, or may have been: signing in with it would make a new, empty one. */
+const AFTER_DELETING = {
+  done: ['帳號已經刪除', '再用同一個帳號登入，會建立新的空帳號。'],
+  sent: ['帳號可能已經刪除', '刪除時沒有收到回應。如果已經刪除，再用同一個帳號登入會建立新的空帳號。'],
+}
+
 /** `again`: the login ended by itself, and what was being typed is still underneath. */
 export function SignIn({ again }: { again: boolean }) {
   const [trouble, setTrouble] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [gone] = useState(deletion.get)
+  const [title, text] = gone ? AFTER_DELETING[gone]
+    : again ? ['登入已經失效', '請用同一個帳號重新登入。剛才填的內容還在，登入後會回到原來的畫面。'] : ['一起花的錢，算得清楚', '登入後就能看帳本、記一筆。']
   const [google, setGoogle] = useState<boolean | null>(null)
   useEffect(() => { native.phone().then(phone => setGoogle(phone.google), () => setGoogle(false)) }, [])
 
@@ -54,10 +64,8 @@ export function SignIn({ again }: { again: boolean }) {
       <section role="dialog" aria-modal={again} aria-labelledby="sign-in" data-no-close data-own-title className="flex flex-col gap-4 overflow-y-auto">
         <h1 id="sign-in" className="sr-only">{again ? '重新登入' : 'ShareMoney'}</h1>
         <div className="pt-[8vh] pb-4 text-center">
-          <p className="text-2xl font-bold">{again ? '登入已經失效' : '一起花的錢，算得清楚'}</p>
-          <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty">
-            {again ? '請用同一個帳號重新登入。剛才填的內容還在，登入後會回到原來的畫面。' : '登入後就能看帳本、記一筆。'}
-          </p>
+          <p className="text-2xl font-bold">{title}</p>
+          <p className="mt-2 text-[1.0625rem] text-ink-2 text-pretty">{text}</p>
         </div>
         {trouble && <p role="alert" className="rounded-xl bg-owe/5 px-3.5 py-3 text-base text-pretty">{trouble}</p>}
         {Trial && <Trial onTrouble={setTrouble} />}

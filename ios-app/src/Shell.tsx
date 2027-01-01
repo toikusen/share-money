@@ -1,17 +1,24 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { native, type Bar } from './native'
 
+/** The website's windows: most are boxes of its own, some the browser's */
+export const OPEN_WINDOW = '[role="dialog"], dialog[open]'
+const windowOnTop = () => [...document.querySelectorAll(OPEN_WINDOW)].at(-1)
+/** Its own 取消 or 關閉; cannot be pressed while it is saving. In ours it is hidden with the title by app.css. */
+const closeButton = (dialog: Element) =>
+  [...dialog.querySelectorAll<HTMLButtonElement>(dialog.tagName === 'DIALOG' ? 'button' : ':scope > :first-child button')].find(button => /^(取消|關閉)$/.test(button.textContent ?? ''))
+
 const heading = (dialog: Element) => document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent ?? ''
 
 /** The window on top, as text, so that React only hears about real changes. */
 function topWindow(): string {
-  const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)
+  const dialog = windowOnTop()
   if (!dialog) return ''
-  return JSON.stringify([heading(dialog), dialog.hasAttribute('data-no-close') ? '' : dialog.tagName === 'FORM' ? '取消' : '關閉'])
+  return JSON.stringify([heading(dialog), dialog.hasAttribute('data-no-close') ? '' : dialog.tagName === 'DIALOG' ? closeButton(dialog)?.textContent ?? '關閉' : dialog.tagName === 'FORM' ? '取消' : '關閉'])
 }
 function watchWindows(changed: () => void) {
   const observer = new MutationObserver(changed)
-  observer.observe(document.body, { childList: true, subtree: true })
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['open'] })
   return () => observer.disconnect()
 }
 
@@ -34,9 +41,9 @@ export function Shell({ title, back }: { title: string; back: (() => void) | nul
     const listening = native.addListener('left', () => {
       if (!topWindow()) { back?.(); return }
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1)
-      // Its own button, hidden with its title by app.css; not every window listens for Escape.
-      const close = [...dialog?.querySelectorAll<HTMLButtonElement>(':scope > :first-child button') ?? []].find(button => /^(取消|關閉)$/.test(button.textContent ?? ''))
+      const dialog = windowOnTop()
+      const close = dialog && closeButton(dialog)
+      // Not every window listens for Escape.
       if (close) close.click()
       else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
