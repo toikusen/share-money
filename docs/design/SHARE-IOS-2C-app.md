@@ -22,7 +22,7 @@
 
 | 狀況 | 處理 | 測試 |
 |---|---|---|
-| 一打開就沒有網路 | 說「現在連不上，還沒有載入」加「再試一次」，不是白畫面 | browser「without a connection from the start」 |
+| 一打開就沒有網路 | 有上次存的資料就顯示那份，只能看（[SHARE-IOS-3D-3-offline.md](SHARE-IOS-3D-3-offline.md)）；沒有就說「現在連不上，還沒有載入」加「再試一次」，不是白畫面 | browser「without a connection from the start」 |
 | 送出後沒有回答 | 沿用網站「不確定有沒有存到」；內容和編號留在手機，App 被關掉再打開也在，再送是同一筆 | browser「no answer, the app is ended, sent again」 |
 | 存到了，但查不回資料 | 說已經記到、畫面還沒更新，之後自己補查 | browser「saved, but the page cannot be loaded」 |
 | 存檔前發出的查詢比較晚回來 | 只用最新一次查詢的資料，舊的等它 | browser「data from before saving…」 |

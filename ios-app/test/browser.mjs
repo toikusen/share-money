@@ -34,7 +34,7 @@ if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'tr
 
 /** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
 function bridge() {
-  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share']
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share', 'keptNames', 'readKept', 'writeKept', 'eraseKept']
   const then = {}
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
   window.fromSwift = (event, value) => then[event]?.(value)
@@ -45,10 +45,10 @@ function bridge() {
   }
 }
 
-/** One iPhone. Its Keychain and storage outlive the app, as they do there. */
+/** One iPhone. Its Keychain, files and storage outlive the app, as they do there. */
 async function iphone(browser, { scheme = 'light' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
-  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, linked: null, locked: false, shared: [], mayShare: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
+  const phone = { keychain: new Map(), files: new Map(), filesLocked: false, bar: {}, permission: 'prompt', registered: false, tapped: null, linked: null, locked: false, shared: [], mayShare: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
   // Its own: the server gives a phone to the login that came last.
   const token = randomBytes(32).toString('hex')
   const swift = {
@@ -56,6 +56,10 @@ async function iphone(browser, { scheme = 'light' } = {}) {
     read: ({ key }) => { if (phone.locked) throw new Error('Keychain -25308'); return phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {} },
     write: ({ key, value }) => { phone.keychain.set(key, value) },
     erase: ({ key }) => { phone.keychain.delete(key) },
+    keptNames: () => ({ names: [...phone.files.keys()] }),
+    readKept: ({ name }) => { if (phone.locked || phone.filesLocked) throw new Error('NSCocoaErrorDomain 257'); return phone.files.has(name) ? { value: phone.files.get(name) } : {} },
+    writeKept: ({ name, value }) => { if (phone.locked || phone.filesLocked) throw new Error('NSCocoaErrorDomain 513'); phone.files.set(name, value) },
+    eraseKept: ({ name }) => { if (name) phone.files.delete(name); else phone.files.clear() },
     phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: phone.providers, apple: phone.providers }),
     signInWithApple: ({ nonce }) => { if (!phone.apple) throw Object.assign(new Error('closed'), { code: 'CANCELLED' }); return { idToken: idToken({ ...phone.apple, nonce }), code: 'c1', name: phone.apple.toApp ?? '', user: phone.apple.sub } },
     signInWithGoogle: ({ nonce }) => ({ idToken: idToken({ ...phone.google, nonce }) }),
@@ -169,6 +173,18 @@ async function openPart(phone, ledger, part, title) {
   await until(title, () => phone.bar.title === title && phone.bar.swipe)
   await phone.page.getByRole('main').getByRole('button').first().waitFor()
 }
+const cut = async ({ route }) => { await route.abort(); return true }
+/** iOS ends the app, and it is opened again without a connection. */
+async function openOffline(phone) { await phone.kill(); phone.onSite = cut; await phone.open() }
+/** Signed in, and this ledger and the list are kept */
+async function keptLedger(phone, name, who) {
+  await signIn(phone, who)
+  await openLedger(phone, name)
+  const id = await phone.page.evaluate(() => window.location.hash.split('/').at(-1))
+  await until('the ledger and the list are kept', () => phone.files.has(id) && phone.files.has('trips'))
+  return id
+}
+const KEPT = /現在連不上。這是 \d+\/\d+ \d\d:\d\d 的資料，只能看，不能記。/
 /** The server does it, and its answer is lost. Counts how often it was asked. */
 function lose(phone, name) {
   const asked = { times: 0 }
@@ -1732,12 +1748,116 @@ const TESTS = {
     await signIn(phone)
     await phone.page.getByText('京都五天').waitFor()
     await phone.kill()
+    phone.files.clear()
     phone.onSite = async ({ route }) => { await route.abort(); return true }
     await phone.open()
-    await phone.page.getByText('現在連不上').waitFor()
+    await phone.page.getByText('現在連不上，還沒有載入。').waitFor()
     phone.onSite = null
     await phone.page.getByRole('main').getByRole('button', { name: '再試一次' }).click()
     await phone.page.getByText('京都五天').waitFor()
+  },
+  async 'opened without a connection: the last ledgers with their time, nothing to send, and the real ones once it is back'(browser) {
+    await Promise.all(['light', 'dark'].map(async scheme => {
+      const phone = await iphone(browser, { scheme }), name = `離線${scheme}`
+      const { id } = await managed(name, { owner: PEOPLE.mei, other: PEOPLE.hua })
+      await keptLedger(phone, name)
+      await openOffline(phone)
+      const { page } = phone, buttons = () => page.locator('button, input, select, textarea').evaluateAll(all => all.map(e => e.textContent.trim()))
+      const go = path => page.evaluate(to => { window.location.hash = to }, path)
+      await page.getByText(KEPT).waitFor()
+      check((await buttons()).join() === '再試一次', `the list: ${await buttons()}`)
+      check(await page.getByText('資料可能不是最新').count() === 0, 'said twice')
+      await phone.shot('offline-list')
+      await openLedger(phone, name)
+      await until('the name in the bar', () => phone.bar.title === name)
+      check(!/記一筆|設定|操作紀錄/.test(await page.locator('body').innerText()), 'something to send on the ledger')
+      check(await page.getByText(KEPT).evaluate(e => e.getBoundingClientRect().top >= 0), 'the line is not at the top')
+      await phone.shot('offline-ledger')
+      await page.getByRole('button', { name: /火鍋/ }).click()
+      check((await page.getByRole('dialog').getByRole('button').allInnerTexts()).join() === '關閉', 'something to send on the details')
+      await phone.shot('offline-details')
+      await phone.swift('left', {})
+      await page.locator('[data-settlement]').click()
+      await page.getByText(/的金額，付款前請先連上網確認/).first().waitFor()
+      check((await buttons()).join() === '再試一次', `the settlement: ${await buttons()}`)
+      await phone.shot('offline-settlement')
+      for (const path of ['/settings', '/review', `/trips/${id}/members`]) { await go(path); await page.getByText('這一頁要連線才看得到').waitFor() }
+      await phone.shot('offline-other')
+      await go(`/trips/${id}`)
+      await page.getByText(KEPT).waitFor()
+      phone.onSite = null
+      await page.getByRole('button', { name: '再試一次' }).click()
+      await page.getByRole('button', { name: '記一筆' }).waitFor()
+      check(await page.getByText(KEPT).count() === 0, 'the line stays')
+      check(phone.errors.length === 0, phone.errors.join())
+    }))
+  },
+  async 'opened without a connection: nothing that is too old, of another kind or unreadable, and locked is said'(browser) {
+    const phone = await iphone(browser), name = '離線過期'
+    await managed(name)
+    const id = await keptLedger(phone, name), good = new Map(phone.files)
+    const change = over => phone.files.set(id, JSON.stringify({ ...JSON.parse(good.get(id)), ...over }))
+    const nothing = async what => {
+      await openOffline(phone)
+      await phone.page.evaluate(to => { window.location.hash = to }, `/trips/${id}`)
+      await phone.page.getByText('現在連不上，還沒有載入。').waitFor()
+      check(!(await phone.page.locator('body').innerText()).includes('火鍋'), what)
+      phone.files = new Map(good)
+    }
+    change({ at: Date.now() - 8 * 24 * 60 * 60_000 }); await nothing('too old')
+    change({ v: 0 }); await nothing('another version')
+    phone.files.set(id, '{'); await nothing('not JSON')
+    phone.filesLocked = true
+    await openOffline(phone)
+    await phone.page.getByText('請先把手機解鎖').waitFor()
+    await phone.shot('offline-locked')
+    phone.filesLocked = false
+    await phone.page.getByRole('button', { name: '再試一次' }).click()
+    await phone.page.getByText(KEPT).waitFor()
+  },
+  async 'without a connection nobody sees what was kept for somebody else'(browser) {
+    const phone = await iphone(browser), name = '離線換人'
+    const me = await somebody('小離', '週五聚餐')
+    await managed(name, { owner: me, other: PEOPLE.mei })
+    await keptLedger(phone, name, me)
+    await phone.swift('left', {})
+    await signOut(phone)
+    await until('the files are gone', () => phone.files.size === 0)
+    await signIn(phone, PEOPLE.hua)
+    await phone.page.getByText('京都五天').waitFor()
+    await until('the list of the other one is kept', () => phone.files.has('trips'))
+    await openOffline(phone)
+    await phone.page.getByText(KEPT).waitFor()
+    check(!(await phone.page.locator('body').innerText()).includes(name), 'the ledger of somebody else')
+  },
+  async 'blocked on the website: once the app was there again, the old name is not seen without a connection'(browser) {
+    const phone = await iphone(browser), name = '離線封鎖'
+    const me = await somebody('小擋', '週五聚餐'), { id } = await managed(name, { owner: me, other: PEOPLE.mei })
+    await keptLedger(phone, name, me)
+    check(phone.files.get(id).includes('張小美'), 'her name was not there')
+    await sql(`INSERT INTO member_blocks (blocker_id, blocked_id) VALUES (:'id', '${PEOPLE.mei.id}');`, me)
+    await phone.kill(); await phone.open()
+    await until('the old files are gone', () => phone.files.has('trips') && ![...phone.files.values()].some(file => file.includes('張小美')))
+    await openOffline(phone)
+    await phone.page.getByText(KEPT).waitFor()
+    check(!(await phone.page.locator('body').innerText()).includes('張小美'), 'her name')
+  },
+  async 'sent without an answer: what the server says right after is not there without a connection'(browser) {
+    const phone = await iphone(browser), name = '離線逾時'
+    await managed(name)
+    const id = await keptLedger(phone, name)
+    // It never arrives: the server keeps saying what was there before.
+    phone.onSite = async ({ request, route }) => { if (!isWrite(request, 'createExpense')) return false; await route.abort(); return true }
+    await fill(phone, '還不知道'); await send(phone)
+    await phone.page.getByText(UNSURE).waitFor()
+    await phone.swift('left', {})
+    await phone.swift('left', {})
+    await openLedger(phone, name)
+    await quiet(1_000)
+    check(!phone.files.has(id), 'it was kept')
+    await openOffline(phone)
+    await phone.page.evaluate(to => { window.location.hash = to }, `/trips/${id}`)
+    await phone.page.getByText('現在連不上，還沒有載入。').waitFor()
   },
 }
 

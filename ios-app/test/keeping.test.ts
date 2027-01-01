@@ -8,10 +8,10 @@ const disk = new Map<string, string>()
 let keychain: string | undefined, doubted: boolean, locked: boolean, stuck: { erase: boolean; epoch: boolean }, clock: number, deleting: boolean
 let state: State, login: string | null, follow: (() => void)[]
 /** Runs in the middle of reading a file */
-let whileReading: (() => void) | null
+let whileReading: ((name: string) => void) | null
 const files = {
   names: async () => { if (locked) throw new Error('locked'); return [...disk.keys()] },
-  read: async (name: string) => { if (locked) throw new Error('locked'); const value = disk.get(name); await Promise.resolve(); whileReading?.(); return value },
+  read: async (name: string) => { if (locked) throw new Error('locked'); const value = disk.get(name); await Promise.resolve(); whileReading?.(name); return value },
   write: vi.fn(async (name: string, value: string) => { if (locked) throw new Error('not written'); disk.set(name, value) }),
   erase: vi.fn(async (name?: string) => { if (stuck.erase) throw new Error('not erased'); if (name) disk.delete(name); else disk.clear() }),
 }
@@ -94,7 +94,8 @@ describe('it is shown only when all of it is true', () => {
     ['it got too old', () => { clock += 8 * DAY }],
   ])('still when the file has been read: %s', async (_, happens) => {
     const app = await filled()
-    whileReading = () => { whileReading = null; happens(app) }
+    // The last one that is read: nothing is looked at again after it
+    whileReading = name => { if (name === A) { whileReading = null; happens(app) } }
     expect(await app.open(at(A))).toBeNull()
   })
   it('it had begun to go before it was asked for', async () => {
