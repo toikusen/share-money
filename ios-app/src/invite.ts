@@ -11,7 +11,7 @@ export function inviteIn(text: string, site: string): string | null {
   return null
 }
 
-/** What was pasted stays until it worked, also for the account somebody changes to first. */
+/** What was pasted stays until it worked, also when the login ends by itself. Whoever signs out takes it along. */
 export const invite = {
   get: () => localStorage.getItem(KEPT) ?? '',
   keep: (text: string) => localStorage.setItem(KEPT, text),

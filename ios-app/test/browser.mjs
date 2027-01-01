@@ -772,6 +772,26 @@ const TESTS = {
     await page.getByLabel('信箱').waitFor()
     check(await page.getByText('可能已經刪除').count() === 0 && await exists(me), 'may be gone')
   },
+  async 'a link that was pasted: gone after signing out, kept when the login ended'(browser) {
+    const phone = await iphone(browser), { join } = await invitedTo('留著連結', '小華姊'), { page } = phone
+    await signIn(phone)
+    await paste(phone, join)
+    await page.getByRole('button', { name: /小華姊/ }).waitFor()
+    await phone.swift('left', {})
+    check(await page.getByLabel('貼上邀請連結').inputValue() === join, 'not kept')
+    const login = JSON.parse(phone.keychain.get('login'))
+    await sql(`DELETE FROM auth.sessions WHERE id = '${login.id}';`)
+    phone.keychain.set('login', JSON.stringify({ ...login, expiresAt: 0 }))
+    await phone.kill()
+    const again = await phone.open()
+    await again.getByText('登入已經失效', { exact: true }).waitFor()
+    await signIn(phone)
+    check(await again.getByLabel('貼上邀請連結').inputValue() === join, 'lost with the login')
+    await signOut(phone)
+    await again.getByLabel('信箱').waitFor()
+    await signIn(phone, PEOPLE.mei)
+    check(await again.getByLabel('貼上邀請連結').inputValue() === '', 'somebody else sees it')
+  },
   async 'an account deleted halfway: only the rest of it can be done'(browser) {
     const phone = await iphone(browser), me = await somebody('小半', '週五聚餐'), { page } = phone
     await sql(`UPDATE profiles SET display_name = '已刪除使用者', deleted_at = now() WHERE id = :'id';`, me)

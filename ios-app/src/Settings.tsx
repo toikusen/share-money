@@ -6,6 +6,7 @@ import type { AppSettings } from '@/lib/app-ledger'
 import { write } from '@/lib/write'
 import { device, session } from './boot'
 import { deletion, forgetWhatWasTyped } from './deletion'
+import { invite } from './invite'
 import { native, type Permission } from './native'
 
 const buttonClass = 'min-h-12 w-full rounded-xl text-base font-semibold text-accent-deep disabled:opacity-50'
@@ -78,7 +79,7 @@ export function Settings({ data }: { data: AppSettings }) {
   const [leaving, setLeaving] = useState(false)
   const [mine] = useState(session.id)
   const main = 'mx-auto flex max-w-lg flex-col gap-6 px-[20px] pt-4 pb-[max(2rem,env(safe-area-inset-bottom))]'
-  const signOut = <button type="button" disabled={leaving} onClick={() => { setLeaving(true); void session.signOut() }} className={`bg-fill ${buttonClass}`}>{leaving ? '登出中…' : '登出'}</button>
+  const signOut = <button type="button" disabled={leaving} onClick={() => { setLeaving(true); invite.drop(); void session.signOut() }} className={`bg-fill ${buttonClass}`}>{leaving ? '登出中…' : '登出'}</button>
   // The name is gone already, only the login is left.
   if (data.deleted) return (
     <main className={main}>
