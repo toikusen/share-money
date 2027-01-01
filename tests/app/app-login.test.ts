@@ -146,7 +146,8 @@ describe('a cookie of 甲 and a token of 乙', () => {
   it('reads as 乙', async () => {
     expect((await result(await readTrips(bearer(B)))).me).toBe('user-b')
     expect((await result(await readLedger(bearer(B)))).me).toBe('user-b')
-    expect((await readPhoto(bearer(B))).status).toBe(200)
+    expect((await readPhoto(bearer(B))).status).toBe(404)
+    expect(calls.map(c => c.path).join()).not.toMatch(/avatar/)
     expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
     expect(cookies).not.toHaveBeenCalled()
   })
@@ -260,9 +261,9 @@ describe('the phone that notices go to', () => {
 
 describe('which writes the app may ask for', () => {
   const open = ['createExpense', 'updateExpense', 'deleteExpense', 'wasRecorded', 'saveDevice', 'forgetDevice', 'createSettlement', 'confirmSettlement', 'rejectSettlement', 'createTrip', 'joinTrip', 'claimMember',
-    'updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount', 'saveAppleGrant', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
+    'updateDisplayName', 'deleteAccount', 'saveAppleGrant', 'addOfflineMember', 'renameOfflineMember', 'removeOfflineMember', 'createMemberClaim',
     'previewMemberMerge', 'mergeOfflineMember', 'unbindMember', 'setTripManager', 'updateTripInfo', 'updateExchangeRate', 'updateTripCurrency', 'deleteTrip']
-  const refused = ['upsertPaymentAccount', 'deletePaymentAccount', 'signOut']
+  const refused = ['upsertPaymentAccount', 'deletePaymentAccount', 'signOut', 'switchAvatar', 'uploadAvatar']
   it('counts all 32', () => expect(open.length + refused.length).toBe(32))
   it.each(refused)('%s: refused, and says so', async name => {
     const reply = await post(name, [], bearer(B))
@@ -526,7 +527,6 @@ describe('the settings', () => {
   let profile: unknown
   beforeEach(() => {
     profile = mine
-    rpc = { get_my_avatar: () => json([{ mode: 'upload', google_url: 'https://lh3.googleusercontent.com/x', version: TRIP }]) }
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
       const response = await network(input, init)
       return new URL(input).pathname.endsWith('/profiles') && profile ? json(profile) : response
@@ -535,10 +535,10 @@ describe('the settings', () => {
 
   it('are those of 乙, without a bank account', async () => {
     expect(await result(await read(bearer(B)))).toEqual({
-      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com', photo: `/avatars/user-b/${TRIP}`, offerGoogle: true,
+      me: 'user-b', deleted: false, name: '小美', versions: { name: 2 }, email: 'user-b@example.com',
     })
     expect(new Set(calls.map(c => c.who))).toEqual(new Set(['user-b']))
-    expect(calls.map(c => c.path).join() + selects.join()).not.toMatch(/payment|account|bank|\*/)
+    expect(calls.map(c => c.path).join() + selects.join()).not.toMatch(/payment|account|bank|avatar|\*/)
   })
   it('deleted halfway: says so and nothing else', async () => {
     profile = { ...mine, deleted_at: '2026-01-01' }
@@ -550,10 +550,6 @@ describe('the settings', () => {
       expect((await read(bearer(B))).status).toBe(500)
     }
   })
-  it('without the photo the rest still works', async () => {
-    rpc.get_my_avatar = () => json({ code: 'XX000', message: 'x' }, 500)
-    expect(await result(await read(bearer(B)))).toMatchObject({ name: '小美', photo: null, offerGoogle: false })
-  })
   it.each([['no token', {}], ['a token that ended', bearer(tokenOf('nobody'))]])('%s, with a good cookie: refused', async (_, headers) => {
     expect((await read(headers as Record<string, string>)).status).toBe(401)
     expect(toDatabase()).toEqual([])
@@ -562,7 +558,7 @@ describe('the settings', () => {
     auth = () => json({ msg: 'x' }, 500)
     expect((await read(bearer(B))).status).toBe(503)
   })
-  it.each(['updateDisplayName', 'switchAvatar', 'uploadAvatar', 'deleteAccount', 'saveAppleGrant'])('%s with a token that ended: refused, nothing is touched', async name => {
+  it.each(['updateDisplayName', 'deleteAccount', 'saveAppleGrant'])('%s with a token that ended: refused, nothing is touched', async name => {
     vi.mocked(createAdminClient).mockReset()
     expect(await result(await post(name, [], bearer(tokenOf('nobody'))))).toEqual({ error: expect.any(String), access: 'login' })
     expect(toDatabase()).toEqual([])

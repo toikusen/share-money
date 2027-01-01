@@ -32,8 +32,8 @@ type Props = {
   pendingReceivers: string[]
   /** 建立者和管理者才拿得到(trip_member_bindings) */
   bindings: Binding[]
-  /** 成員 id → 照片網址;沒有照片的人不在裡面 */
-  photos: Record<string, string>
+  /** 成員 id → 照片網址;沒有照片的人不在裡面。App 不放照片,不會給 */
+  photos?: Record<string, string>
   /** The app: the list and what can be done are the page itself, and links go through the phone's share sheet. Answers whether it opened. */
   share?: (url: string) => Promise<boolean>
 }
@@ -61,7 +61,7 @@ type Dialog =
   | null
 
 /** 一列三個入口:成員名單(點臨時或綁定過的人看小卡)、「＋ 成員」選單、操作紀錄 */
-export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos, share }: Props) {
+export function TripMembers({ tripId, members, currentUserId, inviteUrl, creatorId, canManage, pendingReceivers, bindings, photos = {}, share }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle')
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -361,7 +361,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
               臨時成員不用帳號、不用登入，可以當付款人和分攤人。分攤給他的費用會直接計入結算，由記帳的人負責，紀錄頁會留下是誰記的。
             </p>
 
-            {member && canManage && (
+            {member && canManage && !share && (
               <AvatarEditor id={member.id} name={member.display_name} photo={photos[member.id] ?? null} guest />
             )}
 

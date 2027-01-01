@@ -1,5 +1,4 @@
 import { fetchForeignRates } from '@/lib/actions/trips'
-import { loadTripPhotos, photoSrc } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
 import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
 import { getRequestSiteUrl } from '@/lib/site-url'
@@ -41,10 +40,7 @@ export type AppJoin = { me: string; candidates: JoinCandidate[]; joined: string 
 export type AppClaim = { me: string; trip_name: string; member_name: string; expense_count: number; current_name: string | null; seen_at: string }
 /** `deleted`: deleting the account stopped halfway, only the login is left */
 export type AppSettings = { me: string } & ({ deleted: true } | {
-  deleted: false; name: string; versions: Versions; email: string; photo: string | null
-  /** There is a Google photo and it is not the one in use */
-  offerGoogle: boolean
-})
+  deleted: false; name: string; versions: Versions; email: string })
 /** The screen 成員. What somebody may do is decided by the database; this only says what to offer. */
 export type AppMembers = {
   me: string
@@ -57,7 +53,6 @@ export type AppMembers = {
   /** Who still has a repayment to confirm, and who took over an offline member: for those who can manage */
   pendingReceivers: string[]
   bindings: Binding[]
-  photos: Record<string, string>
 }
 /** The screen 帳本設定 */
 export type AppTripSettings = {
@@ -68,7 +63,7 @@ export type AppTripSettings = {
   /** While the currency itself can still be chosen; null = only the rate */
   rates: Record<ForeignCurrency, number | null> | null
   /** Everyone who can be a manager; only for the creator */
-  accounts: { id: string; name: string; photo?: string; manager: boolean; versions?: Versions }[]
+  accounts: { id: string; name: string; manager: boolean; versions?: Versions }[]
 }
 export type AppLedger = {
   me: string
@@ -77,8 +72,6 @@ export type AppLedger = {
   members: Member[]
   /** Newest first */
   expenses: (ExpenseDisplayRow & { created_at: string })[]
-  /** Address by user id; the site's own ones start with a slash and want the token */
-  photos: Record<string, string>
   /** Foreign amounts are counted without a rate */
   rateMissing: boolean
   /** What the website shows as well. null = cannot be worked out, which is not the same as settled */
@@ -162,14 +155,11 @@ type ManagedExpense = { id: string; kind: ExpenseKind; expense_splits: { user_id
 
 /** What both screens about a ledger itself start from; null for everybody who is not in it. */
 async function readManaged<T extends { created_by: string }>(supabase: Awaited<ReturnType<typeof createClient>>, tripId: string, me: string, trip: string) {
-  const [ledger, photos] = await Promise.all([
-    readLedger<T, ManagedMember, ManagedExpense>(supabase, tripId, {
-      trip,
-      members: `user_id, is_manager, setting_versions, profiles(${PERSON}, offline_trip_id, deleted_at, setting_versions)`,
-      expenses: 'id, kind, expense_splits(user_id, approval_status)',
-    }),
-    loadTripPhotos(supabase, tripId),
-  ])
+  const ledger = await readLedger<T, ManagedMember, ManagedExpense>(supabase, tripId, {
+    trip,
+    members: `user_id, is_manager, setting_versions, profiles(${PERSON}, offline_trip_id, deleted_at, setting_versions)`,
+    expenses: 'id, kind, expense_splits(user_id, approval_status)',
+  })
   // Row security hides the ledger from everybody else already.
   if (!ledger?.members.some(m => m.user_id === me)) return null
   const isCreator = ledger.trip.created_by === me
@@ -184,7 +174,7 @@ async function readManaged<T extends { created_by: string }>(supabase: Awaited<R
       ...(isCreator && managerVersions && { manager_versions: managerVersions }),
     }]
   })
-  return { trip: ledger.trip, expenses: ledger.expenses, members, photos, isCreator }
+  return { trip: ledger.trip, expenses: ledger.expenses, members, isCreator }
 }
 
 /** null: there is none, or the caller is not in it. The invite link is only in here, never with the amounts. */
@@ -194,7 +184,7 @@ export async function loadAppMembers(tripId: string): Promise<AppMembers | null>
   if (!user) throw new Error('Nobody is signed in')
   const ledger = await readManaged<Pick<Trip, 'id' | 'name' | 'created_by' | 'invite_token'>>(supabase, tripId, user.id, 'id, name, created_by, invite_token')
   if (!ledger) return null
-  const { trip: { invite_token: token, id, name, created_by }, expenses, members, photos, isCreator } = ledger
+  const { trip: { invite_token: token, id, name, created_by }, expenses, members, isCreator } = ledger
   if (!token) throw new Error('Got no invite link')
   const canManage = isCreator || members.some(m => m.id === user.id && m.is_manager)
   let bindings: Binding[] = []
@@ -205,7 +195,7 @@ export async function loadAppMembers(tripId: string): Promise<AppMembers | null>
     bindings = (data as Binding[]).map(({ user_id, offline_name, merged, can_undo }) => ({ user_id, offline_name, merged, can_undo }))
   }
   return {
-    me: user.id, trip: { id, name, created_by }, inviteUrl: `${siteUrl}/join/${token}`, canManage, members, bindings, photos,
+    me: user.id, trip: { id, name, created_by }, inviteUrl: `${siteUrl}/join/${token}`, canManage, members, bindings,
     pendingReceivers: !canManage ? [] : [...new Set(expenses.filter(e => e.kind === 'settlement')
       .flatMap(e => e.expense_splits.filter(s => s.approval_status === 'pending').map(s => s.user_id)))],
   }
@@ -218,13 +208,13 @@ export async function loadAppTripSettings(tripId: string): Promise<AppTripSettin
   if (!user) throw new Error('Nobody is signed in')
   const ledger = await readManaged<AppTrip & { setting_versions: Versions | null }>(supabase, tripId, user.id, `${TRIP}, setting_versions`)
   if (!ledger) return null
-  const { trip: { setting_versions: versions, ...trip }, expenses, members, photos, isCreator } = ledger
+  const { trip: { setting_versions: versions, ...trip }, expenses, members, isCreator } = ledger
   if (typeof versions !== 'object' || !versions) throw new Error('Got no versions of the ledger')
   return {
     me: user.id, trip, versions, isCreator,
     rates: trip.foreign_currency === null || expenses.length === 0 ? await ratesInTime() : null,
     accounts: !isCreator ? [] : members.filter(m => m.id !== trip.created_by && !m.offline_trip_id && !m.deleted_at)
-      .map(m => ({ id: m.id, name: m.display_name, photo: photos[m.id], manager: m.is_manager, versions: m.manager_versions })),
+      .map(m => ({ id: m.id, name: m.display_name, manager: m.is_manager, versions: m.manager_versions })),
   }
 }
 
@@ -263,22 +253,12 @@ export async function loadAppClaim(token: string): Promise<AppClaim | null> {
 export async function loadAppSettings(): Promise<AppSettings> {
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
-  const [profile, face] = await Promise.all([
-    supabase.from('profiles').select('display_name, setting_versions, deleted_at').eq('id', user.id).single(),
-    supabase.rpc('get_my_avatar'),
-  ])
+  const profile = await supabase.from('profiles').select('display_name, setting_versions, deleted_at').eq('id', user.id).single()
   if (profile.error) throw profile.error
   const { display_name: name, setting_versions: versions, deleted_at: deletedAt } = profile.data
   if (deletedAt) return { me: user.id, deleted: true }
   if (typeof versions !== 'object' || !versions) throw new Error('Got no versions of the settings')
-  // As on the website: a face is a nicety, the rest works without it.
-  if (face.error) console.error('Failed to load my avatar', face.error)
-  const avatar = (face.data as { mode: string; google_url: string | null; version: string | null }[] | null)?.[0]
-  return {
-    me: user.id, deleted: false, name, versions, email: user.email ?? '',
-    photo: avatar && avatar.mode !== 'text' ? photoSrc(user.id, avatar) : null,
-    offerGoogle: !!avatar?.google_url && avatar.mode !== 'google',
-  }
+  return { me: user.id, deleted: false, name, versions, email: user.email ?? '' }
 }
 
 /** null: there is none, or the caller is not in it. Bank accounts are not even asked for. */
@@ -287,10 +267,7 @@ export async function loadAppLedger(tripId: string): Promise<AppLedger | null> {
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
 
-  const [ledger, photos] = await Promise.all([
-    readLedger<AppTrip, { user_id: string; profiles: Member | null }, AppLedger['expenses'][number]>(supabase, tripId, { trip: TRIP, members: MEMBER, expenses: EXPENSE }),
-    loadTripPhotos(supabase, tripId),
-  ])
+  const ledger = await readLedger<AppTrip, { user_id: string; profiles: Member | null }, AppLedger['expenses'][number]>(supabase, tripId, { trip: TRIP, members: MEMBER, expenses: EXPENSE })
   if (!ledger) return null
   const { trip, members: memberships, expenses } = ledger
   const members = memberships.flatMap(m => (m.profiles ? [m.profiles] : []))
@@ -311,5 +288,5 @@ export async function loadAppLedger(tripId: string): Promise<AppLedger | null> {
   } catch (err) {
     console.error('Failed to work out the settlement', { tripId, error: err })
   }
-  return { me: user.id, trip, members, expenses, photos, rateMissing: needsRate(expenses, trip.exchange_rate), settlement }
+  return { me: user.id, trip, members, expenses, rateMissing: needsRate(expenses, trip.exchange_rate), settlement }
 }

@@ -1,5 +1,4 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { AvatarEditor } from '@/components/avatar/AvatarEditor'
 import { DeleteAccountButton } from '@/components/settings/DeleteAccountButton'
 import { DisplayNameForm } from '@/components/settings/DisplayNameForm'
 import type { AppSettings } from '@/lib/app-ledger'
@@ -103,7 +102,6 @@ export function Settings({ data }: { data: AppSettings }) {
           <DisplayNameForm userId={data.me} initialName={data.name} versions={data.versions} />
         </>}
       </Part>
-      <Part title="大頭貼"><AvatarEditor id={data.me} name={data.name} photo={data.photo} offerGoogle={data.offerGoogle} /></Part>
       {!__TRIAL__ && <Notices />}
       <Part title="登入帳號">
         <p className="mb-4 text-base wrap-anywhere">{data.email}</p>

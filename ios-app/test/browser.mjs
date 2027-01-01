@@ -685,7 +685,7 @@ const TESTS = {
     await quiet(500)
     check(phone.bar.title === '加入帳本', `opened ${phone.bar.title}`)
   },
-  async 'the settings: a name, a photo, and its window closes from the bar but not while saving'(browser) {
+  async 'the settings: a name, and no photo'(browser) {
     for (const scheme of ['light', 'dark']) {
       const phone = await iphone(browser, { scheme }), me = await somebody(`小安${scheme}`, '週五聚餐'), { page } = phone
       await signIn(phone, me)
@@ -705,34 +705,7 @@ const TESTS = {
       await page.getByText('已更新').waitFor()
       check(await nameOf(me) === `安安${scheme}`, await nameOf(me))
 
-      const picture = { name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() }
-      await page.getByLabel('選擇照片').setInputFiles(picture)
-      await until('the window in the bar', () => phone.bar.title === '調整照片' && phone.bar.left === '取消' && !phone.bar.swipe)
-      await phone.shot('photo')
-      await phone.swift('left', {})
-      await page.locator('dialog').waitFor({ state: 'detached' })
-      await until('the page in the bar again', () => phone.bar.title === '設定')
-      await page.getByLabel('選擇照片').setInputFiles(picture)
-      const jpeg = Buffer.from((await page.locator('canvas').evaluate(canvas => canvas.toDataURL('image/jpeg', 0.85))).split(',')[1], 'base64')
-      /** Playwright leaves files out of what WebKit sends through a route, so the picture is put in here. */
-      const withPhoto = async (request, route, cors) => {
-        const body = new FormData()
-        for (const [name, value] of Object.entries({ $form: '1', $name: 'uploadAvatar', $args: '[null]' })) body.set(name, value)
-        body.set('image', new Blob([jpeg], { type: 'image/jpeg' }), 'avatar.jpg')
-        const { authorization } = request.headers()
-        const answer = await fetch(request.url(), { method: 'POST', body, headers: { authorization, 'x-write': '1', origin: 'capacitor://localhost' } })
-        await route.fulfill({ status: answer.status, headers: cors, json: await answer.json() })
-      }
-      let go = null
-      phone.onSite = async ({ request, route, cors }) => { if (!isWrite(request, 'uploadAvatar')) return false; go = () => withPhoto(request, route, cors); return true }
-      await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
-      await until('the photo is on its way', () => go)
-      await phone.swift('left', {})
-      await new Promise(done => setTimeout(done, 300))
-      check(await page.locator('dialog[open]').count() === 1 && phone.bar.title === '調整照片', 'left while saving')
-      await go()
-      await page.locator('dialog').waitFor({ state: 'detached', timeout: 10_000 })
-      await page.getByRole('button', { name: '換照片' }).waitFor()
+      check(await page.locator('main img, input[type=file]').count() === 0, 'a photo')
       check(phone.errors.length === 0, phone.errors.join())
     }
   },

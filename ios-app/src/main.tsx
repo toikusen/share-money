@@ -20,7 +20,6 @@ import { OPEN_WINDOW, Shell } from './Shell'
 import { SignIn } from './SignIn'
 import { checkApple, finishApple } from './sign-in'
 import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
-import { forgetPictures } from './stand-ins/next-image'
 import { leave, usePathname, useRouter } from './stand-ins/next-navigation'
 import { createTaps } from './taps'
 import { Trips } from './Trips'
@@ -125,7 +124,7 @@ function followLogin() {
   session.subscribe(() => {
     const now = session.getState(), id = session.id(), before = last
     last = now
-    if (now.user !== before.user || now.phase === 'signedOut') { forgetPages(); forgetPictures() }
+    if (now.user !== before.user || now.phase === 'signedOut') forgetPages()
     if (before.user && now.user !== before.user) linkAsked.forgetAll()
     // Deleted without an answer, and now the login is gone: asking to sign in again would make a new, empty account.
     if (now.phase === 'expired' && deletion.get() === 'sent') { forgetWhatWasTyped(); void session.signOut(); return }

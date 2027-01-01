@@ -17,7 +17,6 @@ export function Members({ data }: { data: AppMembers }) {
         creatorId={data.trip.created_by}
         canManage={data.canManage}
         pendingReceivers={data.pendingReceivers}
-        photos={data.photos}
         bindings={data.bindings}
         share={share}
       />
