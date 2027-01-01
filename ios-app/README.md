@@ -28,11 +28,12 @@ Version 9 of the CLI wants a newer Node than the website uses. The native projec
 |---|---|---|
 | Web files | `dist/trial` | `dist/release` |
 | Settings | `Info-Trial.plist`, allows plain http on the local network | `Info.plist`, https only |
-| Signing in | e-mail and password of the trial | Google |
+| Signing in | e-mail and password of the trial | Apple, Google, or an e-mail and password that exist already |
 | Notices | not offered: it is not signed for them | offered |
 | Server | this Mac, never the real one; `TRIAL_HOST` takes `localhost`, a `.local` name or a private address | the addresses in `wrangler.toml` |
 
 ## Still to be set, by the owner
 
+- Sign in with Apple for `com.tuyucheng.sharemoney` at Apple and in Supabase. Only Release is signed with `App.entitlements`.
 - `GOOGLE_IOS_CLIENT_ID` in the build settings, from an iOS client ID for `com.tuyucheng.sharemoney`. Without it the button says that signing in does not work yet.
 - The signing team. Choose it in Xcode and do not commit it: this repository is public.

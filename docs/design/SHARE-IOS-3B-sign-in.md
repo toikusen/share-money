@@ -1,14 +1,18 @@
-# SHARE-IOS-3B: signing in with Apple, the database and the backend
+# SHARE-IOS-3B: signing in with Apple
 
-The app's screens and the native part come next. The website does not offer Apple.
+The website does not offer Apple.
 
 ## How it works
 
 - **Names** (0038). Somebody new without a name, or with an email address in it, is 「新成員 」 and the first four characters of their id. Names that were there before stay, also addresses; `supabase/scripts/count_email_names.sql` counts them.
-- **What revoking needs.** After signing in with Apple or linking it, the app sends `saveAppleGrant(code, name)`. The website exchanges the code at Apple, checks that the answer is for this app and for an Apple account that Auth has linked to the caller, and keeps the refresh token in `apple_grants`, encrypted (AES-256-GCM, bound to the person, the Apple account and the client). One row per Apple account, always the newest. If this fails the login is fine all the same: the answer is `kept: false`, and the next sign-in with Apple tries again.
+- **What revoking needs.** After signing in with Apple or linking it, the app sends `saveAppleGrant(code, name)`. The website exchanges the code at Apple, checks that the answer is for this app and for an Apple account that Auth has linked to the caller, and keeps the refresh token in `apple_grants`, encrypted (AES-256-GCM, bound to the person, the Apple account and the client). One row per Apple account, always the newest. If this fails the login is fine all the same: the answer is `kept: false`, and the older grant gets `missed_at`. It is still revoked, but never counts as all there was: Apple answers 200 for a token that was revoked before, too.
+- **The app keeps the code** in the Keychain (`apple-unsaved`) from before the login counts until the server has answered, and sends it again at every start and return. `again: true`: the server could not even note the failure. Until it is kept the settings say so and ask to sign in with Apple again.
 - **The name from Apple** comes to the app once and never to Auth. It only replaces 「新成員 xxxx」. `named: true`: the screens must be read again before the person edits the name, otherwise their save is taken for an old one.
-- **Deleting an account** asks Apple first, every Apple account of the person, at the same time. Only status 200 counts. Anything else (no answer, 4xx, 5xx, a missing key, nothing kept, Auth not saying how they sign in) deletes nothing.
-- **People without Apple** take the same path as before: no request to Apple, no new table, no keys needed.
+- **Deleting an account** asks Apple first, every Apple account of the person and every grant that is kept, also of an Apple account that is not linked any more. Only status 200 counts. Anything else (no answer, 4xx, 5xx, a missing key, nothing kept, Auth not saying how they sign in) deletes nothing.
+- Right before the login goes, Auth and `apple_grants` are read **again**: Apple linked on another device meanwhile stops it, and so does no answer.
+- **People without Apple**: no request to Apple and no keys needed, but `apple_grants` has to be readable.
+- **Linking** (`session.replace`): Auth answers with a new login of the same person. It takes the place of the old one, which is signed out. A late answer, after signing out or as somebody else, is signed out instead.
+- **Stopped in the settings of the iPhone**: at every start, return and message from iOS the app asks Apple about who signed in with it, and signs out on `revoked` or `notFound`. Not once this login has asked to delete the account: then our own revoking is the reason, and the person has to be able to finish.
 
 ## `deleteAccount(evenIfAppleStays?)`
 
@@ -28,8 +32,16 @@ The row in `apple_grants` goes in the same moment as the login (foreign key), so
 
 Back: Apple off in the dashboard, the previous website, then the rollback file. It keeps the grants and the hook function. The previous website deletes accounts without revoking.
 
+## Known limits
+
+- The app was ended after Apple's window and before Auth's answer, and the person then signs in with Google: nobody knows that the older grant is not the newest.
+- The same when the app is deleted while it still has an unsent code.
+- The review account for the App Store has to be made with "Create user" in the dashboard. An invitation passes the hook and is refused.
+
 ## To be verified with the real Apple and Supabase
 
 - That revoking the newest refresh token also ends the ones from earlier sign-ins.
+- Whether revoking makes iOS tell the app (Apple's documentation does not say); the app is written as if it does.
+- Signing in, cancelling, linking and `getCredentialState` on an iPhone: the simulator does not stand in for it.
 - The hook with real sign-ups, and that Auth's answer has `identities` with Apple's id for the person in `id`.
 - Accounts deleted by hand (somebody wrote an email) are not revoked: ask them to remove the app on their iPhone first.
