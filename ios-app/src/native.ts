@@ -8,6 +8,8 @@ export type Bar = {
   arrow: boolean
   /** Swiping from the edge goes back */
   swipe: boolean
+  /** Pulling the page down reads it again */
+  pull: boolean
 }
 export type Phone = { version: string; environment: 'sandbox' | 'production'; google: boolean; apple: boolean }
 export type Permission = 'granted' | 'denied' | 'prompt'
@@ -15,6 +17,8 @@ export type Permission = 'granted' | 'denied' | 'prompt'
 /** ios/App/App/ShellPlugin.swift */
 export type Native = {
   setBar(bar: Bar): Promise<void>
+  /** What was pulled down has been read, or not: puts away what turns. */
+  pullDone(): Promise<void>
   /** The Keychain of this device. `value` is missing when there is none; fails when it cannot be read. */
   read(key: { key: string }): Promise<{ value?: string }>
   write(entry: { key: string; value: string }): Promise<void>
@@ -42,6 +46,8 @@ export type Native = {
   /** Opens the share sheet with a link. Resolves once it is open, whatever is chosen there. */
   share(what: { url: string }): Promise<void>
   addListener(event: 'left', then: () => void): Promise<PluginListenerHandle>
+  /** The page was pulled down. It turns until `pullDone`. */
+  addListener(event: 'pulled', then: () => void): Promise<PluginListenerHandle>
   /** Somebody stopped using Apple for this app, in the settings of the iPhone */
   addListener(event: 'appleRevoked', then: () => void): Promise<PluginListenerHandle>
   /** A link of our website was tapped outside of the app */

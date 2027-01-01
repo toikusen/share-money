@@ -34,7 +34,7 @@ if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'tr
 
 /** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
 function bridge() {
-  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share', 'keptNames', 'readKept', 'writeKept', 'eraseKept']
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share', 'keptNames', 'readKept', 'writeKept', 'eraseKept', 'pullDone']
   const then = {}
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
   window.fromSwift = (event, value) => then[event]?.(value)
@@ -53,6 +53,7 @@ async function iphone(browser, { scheme = 'light' } = {}) {
   const token = randomBytes(32).toString('hex')
   const swift = {
     setBar: bar => { phone.bar = bar },
+    pullDone: () => { phone.turning = false },
     read: ({ key }) => { if (phone.locked) throw new Error('Keychain -25308'); return phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {} },
     write: ({ key, value }) => { phone.keychain.set(key, value) },
     erase: ({ key }) => { phone.keychain.delete(key) },
@@ -185,6 +186,9 @@ async function keptLedger(phone, name, who) {
   return id
 }
 const KEPT = /現在連不上。這是 \d+\/\d+ \d\d:\d\d 的資料，只能看，不能記。/
+/** As UIRefreshControl does it: it turns until it is told */
+const pull = phone => { check(phone.bar.pull, 'cannot be pulled'); phone.turning = true; return phone.swift('pulled', {}) }
+const stops = phone => until('it stops turning', () => !phone.turning, 22_000)
 const scrolled = phone => phone.page.evaluate(() => Math.round(window.scrollY))
 /** Scrolls down and answers with where that is */
 async function scroll(phone, y = 200) { await phone.page.evaluate(to => window.scrollTo(0, to), y); const at = await scrolled(phone); check(at > 40, `only ${at} to scroll`); return at }
@@ -1876,7 +1880,7 @@ const TESTS = {
     const phone = await iphone(browser), { page } = phone, { me, names } = await withManyLedgers('回原位')
     const back = async what => { await phone.swift('left', {}); await what.waitFor() }
     const inList = page.getByRole('link', { name: names[7] }), inLedger = page.getByRole('heading', { name: '費用明細' })
-    await page.addStyleTag({ content: '[data-dock] ~ *, main { padding-bottom: 600px !important }' })
+    await page.addStyleTag({ content: 'main { padding-bottom: 600px !important }' })
     await signIn(phone, me)
     await inList.waitFor()
     const list = await scroll(phone, 400)
@@ -1916,6 +1920,60 @@ const TESTS = {
     await phone.swift('left', {})
     await inList.waitFor()
     check(await scrolled(phone) === list, `the list is at ${await scrolled(phone)}, not ${list}`)
+  },
+  async 'pulled down: read once, what was typed stays, and it stops turning without an answer too'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '下拉'
+    const { id } = await managed(name)
+    await until('the bar', () => phone.bar.title !== undefined)
+    check(!phone.bar.pull, 'can be pulled while signing in')
+    await signIn(phone)
+    await openLedger(phone, name)
+    await until('it can be pulled', () => phone.bar.pull)
+    await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT create_expense_once(gen_random_uuid(), '${id}', '別處記的', 100, 'TWD', '${PEOPLE.hua.id}', now(), '${JSON.stringify([{ user_id: PEOPLE.hua.id, amount: 100 }])}', NULL);`)
+    let reads = 0, go
+    phone.onSite = async ({ url }) => { if (url.pathname === `/api/app/trips/${id}`) { reads++; await new Promise(done => { go = done }) } return false }
+    const at = await scroll(phone, 60)
+    await pull(phone); await pull(phone)
+    await until('it is read', () => go)
+    await quiet(300)
+    check(reads === 1 && phone.turning, `read ${reads} times`)
+    go()
+    await stops(phone)
+    await listed(phone, '別處記的')
+    check(await scrolled(phone) === at, 'the page was moved')
+    phone.onSite = null
+    await fill(phone, '還沒送')
+    await until('not under a window', () => phone.bar.pull === false)
+    await phone.swift('left', {})
+    for (const [path, label] of [['/trips/new', '名稱'], [`/trips/${id}/settings`, '名稱'], ['/settings', '顯示名稱']]) {
+      await page.evaluate(to => { window.location.hash = to }, path)
+      const field = page.getByLabel(label).first()
+      await field.fill('打到一半')
+      await pull(phone); await stops(phone)
+      check(await field.inputValue() === '打到一半', `${path}: what was typed is gone`)
+    }
+    phone.onSite = cut
+    await pull(phone); await stops(phone)
+    await page.getByText('資料可能不是最新').waitFor()
+    phone.onSite = () => new Promise(() => {})
+    await pull(phone); await stops(phone)
+  },
+  async 'pulled down without a connection: tries again, and shows the real ones once it is back'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '離線下拉'
+    await managed(name)
+    const id = await keptLedger(phone, name)
+    await openOffline(phone)
+    await page.getByText(KEPT).waitFor()
+    await pull(phone); await stops(phone)
+    await page.getByText(KEPT).waitFor()
+    // What does not count any more is not shown by pulling either.
+    await openLedger(phone, name)
+    phone.files.set(id, JSON.stringify({ ...JSON.parse(phone.files.get(id)), at: Date.now() - 8 * 24 * 60 * 60_000 }))
+    await pull(phone); await stops(phone)
+    await page.getByText('現在連不上，還沒有載入。').waitFor()
+    phone.onSite = null
+    await pull(phone); await stops(phone)
+    await page.getByRole('button', { name: '記一筆' }).waitFor()
   },
 }
 

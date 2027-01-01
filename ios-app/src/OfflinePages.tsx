@@ -18,6 +18,9 @@ export function timeOf(at: number, timeZone = Intl.DateTimeFormat().resolvedOpti
   return `${shortDay(dayKey(time, timeZone))} ${formatExpenseTime(time.toISOString(), timeZone)}`
 }
 
+/** Looks again at what was kept, when that is what is on the screen: it may be too old by now, or the phone is not locked any more. */
+export const lookAgain = async (path: string) => { if (offline.isOpen()) await reading.look(path) }
+
 /** Instead of a page that is not there while the server cannot be reached: what it said the last time, only to look at. */
 export function Offline({ path, place }: { path: string; place?: React.ReactNode }) {
   const found = useSyncExternalStore(reading.subscribe, () => reading.at(path))

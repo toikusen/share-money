@@ -18,9 +18,11 @@ import { native } from './native'
 import { Members } from './Members'
 import { Message } from './Message'
 import { NewTrip } from './NewTrip'
-import { Offline } from './OfflinePages'
+import { lookAgain, Offline } from './OfflinePages'
 import { offline } from './offline'
 import { createPlaces } from './places'
+import { createPull } from './pull'
+import { readNow } from './read-now'
 import { Review } from './Review'
 import { isInApp, type Page } from './routes'
 import { Settings } from './Settings'
@@ -149,7 +151,7 @@ function App() {
 
   return (
     <>
-      <Shell title={inside ? title : ''} back={inside && path !== '/trips' ? goBack : null} />
+      <Shell title={inside ? title : ''} back={inside && path !== '/trips' ? goBack : null} pull={phase === 'signedIn'} />
       {(phase === 'starting') && <Message>載入中…</Message>}
       {phase === 'locked' && <Message action={() => void session.start()}>現在讀不到登入資料。請先把手機解鎖，再試一次。</Message>}
       {inside && <div key={user} className="min-h-dvh"><Pages path={path} /><Notice /><RefreshOnFocus /></div>}
@@ -196,6 +198,12 @@ function followLogin() {
 }
 
 const refresh = () => void pageRefresh.request(showLatest)
+/** Without a connection that is the same as 再試一次 there. */
+const pulled = createPull({
+  read: () => Promise.all([readNow(pageRefresh, showLatest), lookAgain(currentPath())]),
+  mayPull: () => session.getState().phase === 'signedIn' && !document.querySelector(OPEN_WINDOW),
+  done: () => native.pullDone().catch(() => {}),
+})
 const visits = createVisits({
   session,
   busy: isFilling,
@@ -230,11 +238,12 @@ function Root() {
     window.addEventListener('hashchange', visits.moved)
     const revoked = native.addListener('appleRevoked', () => void checkApple())
     const notices = native.addListener('notice', taps.arrived)
+    const pulls = native.addListener('pulled', () => void pulled())
     const tapped = native.addListener('link', links.arrived)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true)
     void session.start()
-    return () => { stop(); ignore(); window.removeEventListener('hashchange', visits.moved); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()); void tapped.then(t => t.remove()); void revoked.then(n => n.remove()) }
+    return () => { stop(); ignore(); window.removeEventListener('hashchange', visits.moved); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()); void tapped.then(t => t.remove()); void pulls.then(p => p.remove()); void revoked.then(n => n.remove()) }
   }, [])
   return ready && <App />
 }

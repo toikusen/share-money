@@ -13,7 +13,7 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     let pluginMethods: [CAPPluginMethod] = [
         "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices", "openSettings",
         "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share",
-        "keptNames", "readKept", "writeKept", "eraseKept"
+        "keptNames", "readKept", "writeKept", "eraseKept", "pullDone"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     struct Bar {
@@ -21,8 +21,10 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
         let left: String
         let arrow: Bool
         let swipe: Bool
+        let pull: Bool
     }
     var show: ((Bar) -> Void)?
+    var endPull: (() -> Void)?
 
     override func load() {
         bridge?.notificationRouter.pushNotificationHandler = self
@@ -36,9 +38,18 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
 
     @objc func setBar(_ call: CAPPluginCall) {
         let bar = Bar(title: call.getString("title") ?? "", left: call.getString("left") ?? "",
-                      arrow: call.getBool("arrow") ?? false, swipe: call.getBool("swipe") ?? false)
+                      arrow: call.getBool("arrow") ?? false, swipe: call.getBool("swipe") ?? false,
+                      pull: call.getBool("pull") ?? false)
         DispatchQueue.main.async {
             self.show?(bar)
+            call.resolve()
+        }
+    }
+
+    /// The page was read again after it was pulled down, or could not be.
+    @objc func pullDone(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.endPull?()
             call.resolve()
         }
     }
