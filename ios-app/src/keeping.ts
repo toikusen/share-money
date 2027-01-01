@@ -17,6 +17,8 @@ type Deps = {
   session: Pick<Session, 'getState' | 'subscribe' | 'id'>
   /** Somebody asked to delete this account, and nobody knows whether it is still there */
   deleting: () => boolean
+  /** What is in the storage for forms that were sent: `sent:` with kind, person and ledger, and what is in it */
+  forms: () => [string, string][]
   now?: () => number
 }
 
@@ -47,6 +49,24 @@ const isUnsure = (reply: object | null) => reply === null || ('unsure' in reply 
 const isRecorded = (name: string, reply: object | null) =>
   reply !== null && (name === 'wasRecorded' ? 'recorded' in reply && reply.recorded === true : !isUnsure(reply) && (!('error' in reply) || 'changed' in reply))
 
+/**
+ * The forms of somebody that were sent and not answered, as lib/submission.ts keeps them, by number
+ * and with the ledger. What cannot be read never goes away, and may be about any ledger.
+ */
+function formsWithoutAnswer(forms: Deps['forms'], user: string): Map<string, string | null> {
+  const found = new Map<string, string | null>()
+  let all: [string, string][]
+  try { all = forms() } catch { return found.set('unreadable', null) }
+  for (const [key, raw] of all) {
+    const [, kind, of, trip] = key.split(':'), ledger = idIn(trip)
+    if (!['expense', 'settlement'].includes(kind) || (of !== user && ledger !== null)) continue
+    let id: unknown
+    try { id = JSON.parse(raw)?.id } catch { /* below */ }
+    found.set(typeof id === 'string' && id ? id : key, ledger)
+  }
+  return found
+}
+
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const idIn = (value: unknown): string | null => (typeof value === 'string' && ID.test(value.toLowerCase()) ? value.toLowerCase() : null)
 /** Whether this page can be there without a connection */
@@ -61,7 +81,7 @@ const worked = (work: Promise<unknown>): Promise<boolean> => work.then(() => tru
  * not be seen any more is made worthless first (another epoch) and erased then, so
  * that it stays unseen when erasing fails. Whatever cannot be told counts as nothing.
  */
-export function createKeeping({ files, epochs, doubt, session, deleting, now = Date.now }: Deps) {
+export function createKeeping({ files, epochs, doubt, forms, session, deleting, now = Date.now }: Deps) {
   const listeners = new Set<() => void>()
   /** Goes up whenever something may have become worthless: what was asked for before is not kept any more. Stands for the epoch too, which may still be being read. */
   let round = 0
@@ -70,6 +90,8 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
   let sending = 0
   /** Sent without a certain answer, by number, and the ledger it may still change; null = it may be any. What the server says about that one may be from before. */
   const unsure = new Map<string, string | null>()
+  /** The same from before the app was opened, of `formsOf` */
+  let unsureBefore = new Map<string, string | null>(), formsOf: string | null = null
   /** Under way: what has to go */
   let removing = 0
   /** What is there is known. Then these three say it. */
@@ -77,7 +99,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
   let epoch: string | null = null
   let mark: string | null = null
   const kept = new Map<string, { at: number; order: number }>()
-  /** The latest question whose answer said what `mark` is */
+  /** How many questions had been asked when `mark` came: the server may have seen any of them before whatever changed it. */
   let marked = 0
   /** One change of the files after the other */
   let turn: Promise<unknown> = Promise.resolve()
@@ -90,8 +112,17 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
 
   const me = () => { const { phase, user } = session.getState(); return phase === 'signedIn' && session.id() !== null ? user : null }
   const expired = (at: number) => at > now() || now() - at > KEPT_FOR_MS
-  const mayStillChange = (name: string) => [...unsure.values()].some(ledger => ledger === null || ledger === name)
+  const mayStillChange = (name: string) => [...unsure.values(), ...unsureBefore.values()].some(ledger => ledger === null || ledger === name)
   const maybeKept = (name: string, ticket: Ticket) => !mayStillChange(name) && ticket.round === round && sending === 0 && ticket.user !== null && ticket.user === me() && !deleting()
+
+  /** Once for everybody who signs in. Not later: what is sent from here on tells by itself how it ended. */
+  function readForms() {
+    const user = me()
+    if (!user || user === formsOf) return
+    formsOf = user
+    unsureBefore = formsWithoutAnswer(forms, user)
+  }
+  readForms()
 
   /** What a file says, as far as it alone can tell; null = it does not count */
   function counted(raw: string | undefined): Kept | null {
@@ -141,7 +172,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
       const marks = new Set<string>()
       for (const name of names) {
         const file = counted(await files.read(name))
-        if (file) { marks.add(file.mark); kept.set(name, { at: file.at, order: 0 }) }
+        if (file && !mayStillChange(name)) { marks.add(file.mark); kept.set(name, { at: file.at, order: 0 }) }
         else await files.erase(name).catch(() => {})
       }
       if (mine !== round || user !== me()) { nothingKnown(); return 'unknown' }
@@ -173,6 +204,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
   let before = session.getState()
   session.subscribe(() => {
     const last = before, { phase, user } = before = session.getState()
+    readForms()
     if (phase === 'signedOut' || phase === 'expired' || (last.user && last.user !== user)) void remove()
   })
 
@@ -189,7 +221,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
 
     /** What the server answered to whoever is signed in. `result` is whole and theirs. */
     async answered(source: string, result: Record<string, unknown>, ticket: Ticket): Promise<void> {
-      const name = fileOf(source)
+      const name = fileOf(source), asked = orders
       if (!name || !ticket.user) return
       await survey()
       if (ticket.user !== me()) return
@@ -197,7 +229,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
       let valid = maybeKept(name, ticket)
       if (!its || !surveyed || (mark !== null && its !== mark)) {
         // Something was hidden or shown again elsewhere, or that cannot be told: everything from before goes, whatever else this answer is good for.
-        const late = ticket.order < marked
+        const late = ticket.order <= marked
         const gone = remove()
         // Both were on their way at the same time, and the server may have seen them in the other order.
         if (!its || late) return gone
@@ -209,7 +241,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
       // Somebody else's answer may have been first, after the files were cleared
       if (mark !== null && its !== mark) return remove()
       mark = its
-      marked = Math.max(marked, ticket.order)
+      marked = Math.max(marked, asked)
       await inTurn(() => store(name, result, ticket, its))
     },
 
@@ -224,11 +256,12 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
     /**
      * Wait for it before something is sent: what it changes is not there any more then.
      * Call what it resolves to with the answer, or with null when none came: without a
-     * certain one that ledger is not kept until it turns out to be recorded, or the app is ended.
+     * certain one that ledger is not kept until it turns out to be recorded. When the app is
+     * ended, only what has a form is still known (`forms`).
      */
     async begins(name: string, args: unknown[]): Promise<(reply: object | null) => void> {
       const number = numberOf(name, args)
-      const settle = (reply: object | null) => { if (isRecorded(name, reply) && unsure.delete(number)) round++ }
+      const settle = (reply: object | null) => { if (isRecorded(name, reply) && [unsure, unsureBefore].filter(sent => sent.delete(number)).length) round++ }
       if (HARMLESS.has(name)) return settle
       const ledger = idIn(ONE_LEDGER.get(name)?.(args))
       sending++
@@ -244,7 +277,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
     /** Everything is asked once more after the files were read: that takes time, and somebody else may be signed in by then. */
     async open(path: string): Promise<Found> {
       const name = fileOf(dataOf(path))
-      if (!name) return null
+      if (!name || mayStillChange(name)) return null
       const mine = round
       const known = await survey()
       if (known !== 'known') return known === 'locked' ? 'locked' : null

@@ -13,7 +13,7 @@ vi.mock('@app/boot', async () => {
   const login = { getState: () => ({ phase: 'signedIn' as const, user: session.user }), id: () => 's1', subscribe: () => () => {}, token: async () => session.answer }
   let epoch: string | undefined, doubted = false
   const open = () => createKeeping({
-    session: login, deleting: () => kept.has('deletion'),
+    session: login, forms: () => [], deleting: () => kept.has('deletion'),
     files: { names: async () => [...disk.keys()], read: async name => disk.get(name), write: async (name, value) => { disk.set(name, value) }, erase: async name => { if (name) disk.delete(name); else disk.clear() } },
     epochs: { read: async () => epoch, write: async value => { epoch = value } }, doubt: { get: () => doubted, set: on => { doubted = on } },
   })

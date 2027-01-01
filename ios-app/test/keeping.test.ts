@@ -7,6 +7,8 @@ const DAY = 24 * 60 * 60_000
 const disk = new Map<string, string>()
 let keychain: string | undefined, doubted: boolean, locked: boolean, stuck: { erase: boolean; epoch: boolean }, clock: number, deleting: boolean
 let state: State, login: string | null, follow: (() => void)[]
+/** What lib/submission.ts has in the storage; null = it cannot be read */
+let forms: Map<string, string> | null
 /** Runs in the middle of reading a file */
 let whileReading: ((name: string) => void) | null
 const files = {
@@ -21,7 +23,7 @@ const be = (phase: State['phase'], user: string | null) => { state = { phase, us
 function start(user = 'me') {
   follow = []; state = { phase: 'signedIn', user }; login = `login of ${user}`
   return createKeeping({
-    files, session, deleting: () => deleting, now: () => clock,
+    files, session, deleting: () => deleting, now: () => clock, forms: () => { if (!forms) throw new Error('storage'); return [...forms] },
     epochs: { read: async () => { if (locked) throw new Error('Keychain'); return keychain }, write: async value => { if (stuck.epoch) throw new Error('Keychain'); keychain = value } },
     doubt: { get: () => doubted, set: on => { doubted = on } },
   })
@@ -40,7 +42,7 @@ const NONE = [false, false, false], ALL = [true, true, true]
 
 beforeEach(() => {
   disk.clear(); vi.clearAllMocks()
-  keychain = undefined; doubted = locked = deleting = false; stuck = { erase: false, epoch: false }; clock = Date.parse('2026-12-31T13:05:00Z'); whileReading = null
+  keychain = undefined; doubted = locked = deleting = false; stuck = { erase: false, epoch: false }; clock = Date.parse('2026-12-31T13:05:00Z'); whileReading = null; forms = new Map()
 })
 
 describe('what was there the last time', () => {
@@ -294,6 +296,14 @@ describe('an answer that comes late', () => {
     await get(app, at(A), ledger(A))
     expect(disk.has(A)).toBe(true)
   })
+  it.each<[string, string, object]>([['a ledger', at(A), ledger(A)], ['the list', '/trips', list()]])('two on their way, and the server saw the later one first: %s from before something was hidden is not kept', async (_, source, old) => {
+    const app = start(), first = app.asks(), second = app.asks()
+    await app.answered('/trips', list([A, B], { hiddenMark: 'm2' }), first)
+    await app.answered(source, old as Record<string, unknown>, second)
+    expect(disk.size).toBe(0)
+    await get(app, '/trips', list([A, B], { hiddenMark: 'm2' })); await get(app, at(A), ledger(A, { hiddenMark: 'm2' }))
+    expect(await seen(app)).toEqual([true, true, false])
+  })
   it('from somebody who left is not kept for whoever came', async () => {
     const app = await filled(), ticket = app.asks()
     be('signedIn', 'other')
@@ -365,6 +375,67 @@ describe('nobody knows whether it was recorded', () => {
     ;(await app.begins('createSettlement', [sent]))({ error: 'x' })
     await get(app, at(A), ledger(A))
     expect(disk.has(A)).toBe(true)
+  })
+})
+
+describe('nobody knew whether it was recorded when the app was ended', () => {
+  const form = (id: string) => JSON.stringify({ id, sent: {} }), EXPENSE = `sent:expense:me:${A}`
+  /** Opened again, and the server still says what was there before */
+  async function again(...kept: [string, string][]) {
+    await filled()
+    forms = new Map(kept)
+    const app = start()
+    return { app, before: await seen(app), after: await seen(await filled(app)) }
+  }
+  it.each([['an expense', EXPENSE], ['a repayment', `sent:settlement:me:${A}:me:mei`]])('%s: that ledger is neither shown nor kept, the others are', async (_, key) => {
+    const { before, after } = await again([key, form('r1')])
+    expect([before, after]).toEqual([[true, false, true], [true, false, true]])
+    expect([...disk.keys()].sort()).toEqual([B, 'trips'])
+  })
+  it('is not shown either when it cannot be erased', async () => {
+    stuck.erase = true
+    const { before } = await again([EXPENSE, form('r1')])
+    expect(before).toEqual([true, false, true])
+  })
+  it.each<[string, string, unknown[], object | null, boolean]>([
+    ['it was recorded', 'wasRecorded', ['r1'], { recorded: true }, true],
+    ['the same again worked', 'createExpense', [{ requestId: 'r1', tripId: A }], { success: true }, true],
+    ['it was not recorded yet', 'wasRecorded', ['r1'], { recorded: false }, false],
+    ['another one worked', 'createExpense', [{ requestId: 'r2', tripId: A }], { success: true }, false],
+    ['the same again was refused', 'createExpense', [{ requestId: 'r1', tripId: A }], { error: 'x' }, false],
+  ])('until it turns out: %s', async (_, name, args, reply, known) => {
+    const { app } = await again([EXPENSE, form('r1')])
+    ;(await app.begins(name, args))(reply)
+    await get(app, at(A), ledger(A))
+    expect(disk.has(A)).toBe(known)
+  })
+  it.each<[string, [string, string], boolean[]]>([
+    ['what is in it', [EXPENSE, '{'], [true, false, true]], ['its number', [EXPENSE, '{"id":1}'], [true, false, true]], ['nothing in it', [EXPENSE, 'null'], [true, false, true]],
+    ['its ledger', ['sent:expense:me:x', form('r1')], NONE], ['whose it is', ['sent:settlement', form('r1')], NONE],
+  ])('when this cannot be read, less is kept: %s', async (_, entry, expected) => {
+    const { before, after } = await again(entry)
+    expect([before, after]).toEqual([expected, expected])
+  })
+  it('two that cannot be read count both', async () => {
+    const { after } = await again([EXPENSE, '{'], [`sent:expense:me:${B}`, '{'])
+    expect(after).toEqual([true, false, false])
+  })
+  it('nothing is kept when the storage cannot be read', async () => {
+    await filled()
+    forms = null
+    expect(await seen(await filled(start()))).toEqual(NONE)
+  })
+  it('only the forms of whoever is signed in, and a new ledger has no amounts yet', async () => {
+    const { after } = await again([`sent:expense:other:${A}`, form('r1')], ['sent:trip:me', form('r2')])
+    expect(after).toEqual(ALL)
+  })
+  it('is found out again for whoever signs in next', async () => {
+    forms = new Map([[`sent:expense:other:${A}`, form('r1')], [`sent:expense:me:${B}`, form('r2')]])
+    const app = start()
+    const as = (user: string) => async () => { be('signedIn', user); for (const [source, result] of [['/trips', list()], [at(A), ledger(A)], [at(B), ledger(B)]] as const) await get(app, source, { ...result, me: user }); return seen(app) }
+    expect(await as('me')()).toEqual([true, true, false])
+    expect(await as('other')()).toEqual([true, false, true])
+    expect(await as('me')()).toEqual([true, true, false])
   })
 })
 

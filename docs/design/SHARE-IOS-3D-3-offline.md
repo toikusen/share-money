@@ -28,7 +28,7 @@ All of this has to be true, and is asked again after the file was read (`src/kee
 | Signed out, the login ended, somebody else signed in | Everything |
 | An expense or a repayment is added, changed or deleted in the app | That ledger, before it is sent |
 | A repayment is confirmed or refused, somebody is blocked, and every other write | Everything, before it is sent. Six writes change nothing that is kept and are listed by name |
-| The answer does not say whether it was recorded | That ledger (or everything, when it may be any) is not kept again until `wasRecorded` or sending the same again says that it was, or the app is closed. Until then the server may still say what was there before |
+| The answer does not say whether it was recorded | That ledger (or everything, when it may be any) is not kept again until `wasRecorded` or sending the same again says that it was. Until then the server may still say what was there before. After the app was closed this is read from the forms that `lib/submission.ts` keeps (`sent:expense`, `sent:settlement`), only those of whoever is signed in; one that cannot be read counts too |
 | An answer has another mark than what is kept, or none | Everything, then that answer is kept |
 | A ledger is not in the new list, or the server does not find it | That ledger |
 
@@ -44,6 +44,8 @@ For as long as the phone is not connected, and for seven days at most, it still 
 - we removed something that was reported
 - a blocked person took over an offline member. This one also stays after connecting, until that ledger is read again: the mark does not change
 
-When the app is closed right after something was sent and opened again at once, the server may not have it yet, and then the old amounts are kept until the next time it is asked.
+Changing or deleting an expense, deleting, confirming or refusing a repayment, and blocking somebody leave no such form. When the app is closed right after one of these was sent and opened again at once, the server may not have it yet, and then what was there before is kept until the next time it is asked. Closed is also when iOS ends the page in the background and loads it again.
+
+A ledger with a form that never turns out to be recorded is not there without a connection: until it is sent again, or given up and the app is opened again. A repayment is only asked about where its button is. When it was recorded and nothing is left to pay, there is no button, and that ledger stays away.
 
 A phone without a passcode has no protection of its files. Not checked on a device yet.

@@ -52,5 +52,6 @@ export const keeping = createKeeping({
     set: on => { if (on) localStorage.setItem(DOUBT, '1'); else localStorage.removeItem(DOUBT) },
   },
   deleting: () => deletion.get() !== null,
+  forms: () => Object.keys(localStorage).filter(key => key.startsWith('sent:')).map(key => [key, localStorage.getItem(key) ?? '']),
 })
 export const permission = createPermission({ native, session, device })
