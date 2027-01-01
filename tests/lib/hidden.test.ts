@@ -103,7 +103,10 @@ describe.each([['the list of ledgers', loadAppTrips], ['one ledger', () => loadA
     const others = rpc.getMockImplementation()!
     let times = 0
     rpc.mockImplementation(async (called: string) => (called === 'my_hidden' ? { data: lists[Math.min(times++, lists.length - 1)], error: null } : others(called)))
+    // Reading a ledger takes things out of the rows it got.
+    const before = structuredClone(rows.current)
     const answer = (await load())!
+    rows.current = before
     expect(answer.hiddenMark).toMatch(/^[\w-]{43}$/)
     return { mark: answer.hiddenMark, text: JSON.stringify(answer) }
   }

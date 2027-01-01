@@ -196,16 +196,16 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
       if (!its || !surveyed || (mark !== null && its !== mark)) {
         // Something was hidden or shown again elsewhere, or that cannot be told: everything from before goes, whatever else this answer is good for.
         const late = ticket.order < marked
-        void remove()
+        const gone = remove()
         // Both were on their way at the same time, and the server may have seen them in the other order.
-        if (!its || late) return
+        if (!its || late) return gone
         ticket = { ...ticket, round }
         await survey()
         valid &&= maybeKept(name, ticket)
       }
       if (!valid || !surveyed) return
       // Somebody else's answer may have been first, after the files were cleared
-      if (mark !== null && its !== mark) { void remove(); return }
+      if (mark !== null && its !== mark) return remove()
       mark = its
       marked = Math.max(marked, ticket.order)
       await inTurn(() => store(name, result, ticket, its))
