@@ -13,20 +13,32 @@ vi.mock('@/lib/supabase/server', () => {
   return { createClient: async () => ({ rpc, from: query }), getAuthUser: async () => ({ id: 'me' }) }
 })
 
-import { unbindMemberAction } from '@/lib/actions/members'
-import { loadAppActivity, loadAppTrips } from '@/lib/app-ledger'
+import ActivityPage from '@/app/(app)/trips/[id]/activity/page'
+import TripPage from '@/app/(app)/trips/[id]/page'
+import TripsPage from '@/app/(app)/trips/page'
+import { updateExpenseAction } from '@/lib/actions/expenses'
+import { previewMemberMergeAction, unbindMemberAction } from '@/lib/actions/members'
+import { loadAppActivity, loadAppMembers, loadAppTrips } from '@/lib/app-ledger'
 import { loadTripPhotos } from '@/lib/avatars'
 import { readLedger } from '@/lib/ledger'
 import { getPendingSettlements } from '@/lib/reviews'
 import { createClient } from '@/lib/supabase/server'
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({}), notFound: () => { throw new Error('404') }, redirect: (to: string) => { throw new Error(to) } }))
 vi.mock('@/lib/background', () => ({ inBackground: () => {} }))
+vi.mock('@/lib/site-url', () => ({ getRequestSiteUrl: async () => 'https://example.com' }))
+vi.mock('@/lib/actions/trips', () => ({ fetchForeignRates: async () => ({}) }))
 
 const TRIP = '11111111-0000-4000-8000-000000000001'
 const LIST = { blocked: [{ id: 'bad', since: '' }], members: ['bad'], expenses: [], trips: [], entries: [] }
 const answers = (over: Record<string, unknown>) => rpc.mockImplementation(async (name: string) => over[name] ?? { data: null, error: null })
 const trip = { id: TRIP, name: '壞帳本', created_by: 'bad' }
-const expense = { id: 'e1', title: '壞標題', note: '壞備註', created_by: 'bad', paid_by: 'bad', payer: { display_name: '壞名字' }, expense_splits: [], split_count: [{ count: 0 }] }
+const expense = { id: 'e1', title: '壞標題', note: '壞備註', created_by: 'bad', paid_by: 'bad', kind: 'expense', amount: 0, currency: 'TWD', payer: { display_name: '壞名字' }, expense_splits: [], split_count: [{ count: 0 }] }
+
+const page = { params: Promise.resolve({ id: TRIP }) }
+const change = () => updateExpenseAction({
+  requestId: 'q', version: 1, earlier: [], expenseId: 'mine', tripId: TRIP, title: '午餐', amount: 10, currency: 'TWD', paidBy: 'me', paidAt: '2026-01-01T00:00:00Z', splits: [{ user_id: 'me', amount: 10 }],
+})
 
 const READS: [string, () => Promise<unknown>][] = [
   ['a ledger', async () => readLedger(await createClient(), TRIP, { trip: '', members: '', expenses: '' })],
@@ -35,14 +47,19 @@ const READS: [string, () => Promise<unknown>][] = [
   ['the list of ledgers', loadAppTrips],
   ['the activity', () => loadAppActivity(TRIP)],
   ['undoing a merge', () => unbindMemberAction(TRIP, 'bad')],
+  ['the preview of a merge', () => previewMemberMergeAction(TRIP, 'guest', 'bad', {})],
+  ['the members in the app', () => loadAppMembers(TRIP)],
+  ['the page of a ledger', () => TripPage(page)],
+  ['the page of the activity', () => ActivityPage(page)],
+  ['the page with the list of ledgers', TripsPage],
 ]
 beforeEach(() => {
   rpc.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  const ledger = { ...trip, members_count: [{ count: 1 }], members_0: [{ user_id: 'bad', profiles: { id: 'bad', display_name: '壞名字' } }], expenses_count: [{ count: 1 }], expenses_0: [expense] }
+  const ledger = { ...trip, invite_token: 'x', members_count: [{ count: 2 }], members_0: [{ user_id: 'bad', profiles: { id: 'bad', display_name: '壞名字' } }, { user_id: 'me', is_manager: true, profiles: { id: 'me', display_name: '我' } }], expenses_count: [{ count: 1 }], expenses_0: [{ ...expense }] }
   rows.current = {
     trips: { data: ledger, error: null },
-    trip_members: { data: [{ user_id: 'me', profiles: { display_name: '我' } }, { user_id: 'bad', profiles: { display_name: '壞名字' } }], count: 2, error: null },
+    trip_members: { data: [{ user_id: 'me', profiles: { id: 'me', display_name: '我' } }, { user_id: 'bad', profiles: { id: 'bad', display_name: '壞名字' } }], count: 2, error: null },
     activity_logs: { data: [{ id: 'l1', action: 'expense.created', actor_id: 'bad', actor: { display_name: '壞名字' }, details: { title: '壞標題' } }], error: null },
     expense_splits: { data: [{ expense_id: 'e1', settlement: { id: 'e1', amount: 1, currency: 'TWD', paid_at: '', trip_id: TRIP, paid_by: 'bad', trip, payer: { display_name: '壞名字' } } }], count: 1, error: null },
     profiles: { data: [], error: null },
@@ -53,14 +70,19 @@ const OTHERS = {
   get_trip_avatars: { data: [{ user_id: 'bad', google_url: 'https://壞照片', version: null }], error: null },
   get_pending_review_count: { data: 1, error: null },
   unbind_member: { data: { merged: true, restored: 1, deleted: 0, changed: [{ expense_id: 'e1', title: '壞標題' }] }, error: null },
+  trip_member_bindings: { data: [{ user_id: 'bad', offline_name: '壞舊名', merged: true, can_undo: true }], error: null },
+  preview_member_merge: { data: { version: 'v', choices: {}, expenses: [{ expense_id: 'e1', title: '壞標題', shares: [] }], settlements: [], expense_count: 1 }, error: null },
   known_texts: { data: { titles: [], names: [] }, error: null },
 }
-const asked = (name: string) => { if (name === 'the list of ledgers') rows.current.trips = { data: [trip], count: 1, error: null } }
+const asked = (name: string) => { if (name.endsWith('the list of ledgers')) rows.current.trips = { data: [trip], count: 1, error: null } }
 
 describe.each(READS)('%s', (name, read) => {
   it('has nothing of whom I blocked', async () => {
     asked(name); answers({ ...OTHERS, my_hidden: { data: LIST, error: null } })
-    const text = JSON.stringify(await read())
+    const answer = await read()
+    expect(answer).not.toHaveProperty('error')
+    // A page is asked for what it hands to its parts, without the parts themselves
+    const text = JSON.stringify(answer, (key, value) => (key === 'type' ? undefined : key === 'nameOf' ? value('bad') : value))
     expect(text.length).toBeGreaterThan(1)
     expect(text).not.toContain('壞')
   })
@@ -76,4 +98,17 @@ describe.each(READS)('%s', (name, read) => {
 it('the error about a later merge does not name it', async () => {
   answers({ my_hidden: { data: LIST, error: null }, unbind_member: { data: null, error: { code: 'P0001', message: 'UNDO_LATER_MERGE_FIRST:壞名字' } } })
   expect(await unbindMemberAction(TRIP, 'bad')).toMatchObject({ code: 'UNDO_LATER_MERGE_FIRST', error: expect.not.stringContaining('壞') })
+})
+
+describe('an expense of mine that was changed meanwhile', () => {
+  const current = { id: 'mine', trip_id: TRIP, created_by: 'me', title: '晚餐', amount: 20, currency: 'TWD', paid_by: 'bad', paid_at: '2026-01-01T00:00:00Z', note: null, version: 2, expense_splits: [{ user_id: 'bad', amount: 20 }] }
+  const conflict = { save_expense: { data: { status: 'conflict', current }, error: null } }
+  it('says who pays and shares it, but not by the name of whom I blocked', async () => {
+    answers({ ...conflict, my_hidden: { data: LIST, error: null } })
+    expect(await change()).toMatchObject({ changed: true, error: expect.stringMatching(/^(?!.*壞).*付款人是已封鎖的成員 bad，分擔是已封鎖的成員 bad/) })
+  })
+  it('the list cannot be read: names nobody', async () => {
+    answers({ ...conflict, my_hidden: { data: null, error: { message: 'down' } } })
+    expect(await change()).toMatchObject({ changed: true, error: expect.not.stringMatching(/壞|付款人是/) })
+  })
 })
