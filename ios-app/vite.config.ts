@@ -52,6 +52,7 @@ export default function config({ mode }: { mode: string }): UserConfig {
         { find: '@/components/balance/RecipientAccountNote', replacement: here('src/stand-ins/recipient-account-note.ts') },
         { find: '@/lib/app-update', replacement: here('src/stand-ins/app-update.ts') },
         { find: '@/lib/push-client', replacement: here('src/stand-ins/push-client.ts') },
+        { find: '@/lib/recorded', replacement: here('src/stand-ins/recorded.ts') },
         { find: '@/lib/words', replacement: here('src/stand-ins/words.ts') },
         { find: '@/lib/site-fetch', replacement: here('src/stand-ins/site-fetch.ts') },
         { find: /^@app\//, replacement: here('src/') },

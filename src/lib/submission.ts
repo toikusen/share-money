@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { NO_CONNECTION, useShowDone } from '@/lib/use-write'
+import { recorded } from '@/lib/recorded'
 import { sendingForm } from '@/lib/unsent'
 import { stillHere } from '@/lib/still-here'
 import { UNSURE } from '@/lib/utils/rpc-outcome'
@@ -90,6 +91,7 @@ export function useSubmission<Values>(
     if (isTrouble(reply)) notSent()
     if (!isTrouble(reply)) {
       settle()
+      recorded(storageKey, id.current)
       if (!leave) await showDone(onDone)
       else if (here()) leave(reply)
       else await showDone(() => {})
@@ -120,7 +122,11 @@ export function useSubmission<Values>(
     if (!reply.recorded) return { error: NOT_YET, unsure: true }
     const { mixed } = kept.current
     settle()
-    if (!mixed && !edited) { await showDone(onDone); return null }
+    if (!mixed && !edited) {
+      recorded(storageKey, id.current)
+      await showDone(onDone)
+      return null
+    }
     await showDone(() => {}, 'notSaved')
     return { error: mixed ? RECORDED_ONE : RECORDED_BEFORE_EDIT }
   }

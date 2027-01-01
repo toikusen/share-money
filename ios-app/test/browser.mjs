@@ -34,7 +34,7 @@ if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'tr
 
 /** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
 function bridge() {
-  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share', 'keptNames', 'readKept', 'writeKept', 'eraseKept', 'pullDone']
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'openSettings', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share', 'keptNames', 'readKept', 'writeKept', 'eraseKept', 'pullDone', 'vibrate']
   const then = {}
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
   window.fromSwift = (event, value) => then[event]?.(value)
@@ -48,12 +48,13 @@ function bridge() {
 /** One iPhone. Its Keychain, files and storage outlive the app, as they do there. */
 async function iphone(browser, { scheme = 'light' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
-  const phone = { keychain: new Map(), files: new Map(), filesLocked: false, bar: {}, permission: 'prompt', registered: false, tapped: null, linked: null, locked: false, shared: [], mayShare: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
+  const phone = { keychain: new Map(), files: new Map(), filesLocked: false, bar: {}, permission: 'prompt', registered: false, tapped: null, linked: null, locked: false, shared: [], mayShare: true, mayVibrate: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
   // Its own: the server gives a phone to the login that came last.
   const token = randomBytes(32).toString('hex')
   const swift = {
     setBar: bar => { phone.bar = bar },
     pullDone: () => { phone.turning = false },
+    vibrate: () => { if (!phone.mayVibrate) throw new Error('no') },
     read: ({ key }) => { if (phone.locked) throw new Error('Keychain -25308'); return phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {} },
     write: ({ key, value }) => { phone.keychain.set(key, value) },
     erase: ({ key }) => { phone.keychain.delete(key) },

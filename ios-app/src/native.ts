@@ -19,6 +19,8 @@ export type Native = {
   setBar(bar: Bar): Promise<void>
   /** What was pulled down has been read, or not: puts away what turns. */
   pullDone(): Promise<void>
+  /** The short vibration of iOS for something that worked. None when it is turned off on the iPhone. */
+  vibrate(): Promise<void>
   /** The Keychain of this device. `value` is missing when there is none; fails when it cannot be read. */
   read(key: { key: string }): Promise<{ value?: string }>
   write(entry: { key: string; value: string }): Promise<void>

@@ -13,7 +13,7 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     let pluginMethods: [CAPPluginMethod] = [
         "setBar", "read", "write", "erase", "phone", "noticePermission", "askForNotices", "openSettings",
         "registerForNotices", "unregisterForNotices", "signInWithGoogle", "signInWithApple", "appleState", "share",
-        "keptNames", "readKept", "writeKept", "eraseKept", "pullDone"
+        "keptNames", "readKept", "writeKept", "eraseKept", "pullDone", "vibrate"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     struct Bar {
@@ -50,6 +50,14 @@ class ShellPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerProtocol {
     @objc func pullDone(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.endPull?()
+            call.resolve()
+        }
+    }
+
+    /// What somebody sent is recorded.
+    @objc func vibrate(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             call.resolve()
         }
     }
