@@ -9,7 +9,11 @@ type Deps = {
   refresh: () => void
   /** What the user is looking at. Once that is something else, a tap from before may not take its place. */
   view: () => string
+  now?: () => number
 }
+
+/** Later than this nobody expects the page to change any more. */
+const LIMIT_MS = 15_000
 
 /**
  * What to do with a notice. One may be meant for whoever had this phone before,
@@ -17,10 +21,10 @@ type Deps = {
  *
  * A tap that starts the app arrives before the login was read. It waits until
  * the login is known and the phone is certain to be its; it is dropped when
- * that turns out not to be so, and when that login ends.
+ * that turns out not to be so, when that login ends, and when it took too long.
  */
-export function createTaps({ session, device, open, refresh, view }: Deps) {
-  let waiting: { url: string; login: string | null; view: string } | null = null
+export function createTaps({ session, device, open, refresh, view, now = Date.now }: Deps) {
+  let waiting: { url: string; login: string | null; view: string; at: number } | null = null
 
   function settle() {
     if (!waiting) return
@@ -29,9 +33,10 @@ export function createTaps({ session, device, open, refresh, view }: Deps) {
     waiting.login ??= id
     if (phase !== 'signedIn' || !id || waiting.login !== id || device.getState() === 'refused' || view() !== waiting.view) { waiting = null; return }
     if (!device.belongsTo(id)) return
-    const { url } = waiting
+    const { url, at } = waiting, took = now() - at
     waiting = null
-    open(url)
+    // Compared, not timed: a timer stands still while the app is in the background. Below zero the clock was set back.
+    if (took >= 0 && took <= LIMIT_MS) open(url)
   }
   session.subscribe(settle)
   device.subscribe(settle)
@@ -39,7 +44,7 @@ export function createTaps({ session, device, open, refresh, view }: Deps) {
   return {
     arrived({ url, opened }: Notice) {
       const { phase } = session.getState()
-      if (phase === 'starting' || phase === 'locked') { if (opened) waiting = { url, login: null, view: view() }; return }
+      if (phase === 'starting' || phase === 'locked') { if (opened) waiting = { url, login: null, view: view(), at: now() }; return }
       if (!device.belongsTo(session.id())) return
       if (opened) open(url)
       else refresh()
