@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { TroubleNote } from '@/components/TroubleNote'
+import { linkAsked } from '@/lib/link-asked'
 import { newAttempt } from '@/lib/use-attempt'
 import { useWrite } from '@/lib/use-write'
-import { write } from '@/lib/write'
+import { isTrouble, write } from '@/lib/write'
 import { MemberAvatar } from '@/components/MemberAvatar'
 import { AvatarEditor } from '@/components/avatar/AvatarEditor'
 import { BoundMember, type Binding } from './BoundMember'
@@ -129,19 +130,38 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
     void send(action, () => setDialog(current => current === mine ? null : current))
   }
 
-  /** The app only: for whom a link was asked without an answer. What became of it has to be looked at before there is another one. */
-  const [lookFirst, setLookFirst] = useState<string | null>(null)
+  /** The dialog as it is when an answer comes; null = closed, or the page was left */
+  const shown = useRef<Dialog>(null)
+  useEffect(() => { shown.current = dialog; return () => { shown.current = null } }, [dialog])
+
+  /** The app only: for whom a link was asked without seeing the answer. What became of it has to be looked at before there is another one. */
+  const [lookFirst, setLookFirst] = useState(() => guests.filter(m => linkAsked.has(currentUserId, m.id)).map(m => m.id))
   const [looked, setLooked] = useState(false)
   const [inviteStuck, setInviteStuck] = useState(false)
 
+  function asked(offlineId: string, open: boolean) {
+    linkAsked[open ? 'add' : 'drop'](currentUserId, offlineId)
+    setLookFirst(now => [...now.filter(id => id !== offlineId), ...(open ? [offlineId] : [])])
+  }
+
   function issueClaim(offlineId: string) {
-    setAskedFrom(dialog)
+    const mine = dialog
+    setAskedFrom(mine)
     setLooked(false)
+    if (share) asked(offlineId, true)
     void send(async () => {
       const reply = await write('createMemberClaim', offlineId)
-      if (share && 'unsure' in reply && reply.unsure) { setLookFirst(offlineId); setClaim(null) }
+      if (share && isTrouble(reply)) {
+        if (reply.unsure) setClaim(null)
+        else asked(offlineId, false)
+      }
       return reply
     }, async ({ url }) => {
+      if (share) {
+        // Made, but nobody saw it: no share sheet out of nowhere, and the next time it is to be looked at first.
+        if (shown.current !== mine) return
+        asked(offlineId, false)
+      }
       const copied = await (share ? share(url) : copy(url).then(() => true, () => false))
       setClaim({ url, copied })
     }, false)
@@ -149,7 +169,8 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
 
   const member = dialog?.kind === 'member' ? dialog.member : null
   const own = askedFrom === dialog ? trouble : null
-  const mustLook = !!member && lookFirst === member.id
+  // Not while this very card waits for the answer
+  const mustLook = !!member && lookFirst.includes(member.id) && !(isPending && askedFrom === dialog)
   const isGuest = guests.some(m => m.id === member?.id)
   const list = (
     <ul className="flex flex-col gap-1">
@@ -361,7 +382,7 @@ export function TripMembers({ tripId, members, currentUserId, inviteUrl, creator
             <TroubleNote
               trouble={own ?? (looked ? { error: isGuest ? MAYBE_NEW_LINK : NOT_A_GUEST } : mustLook ? { error: UNSURE, unsure: true } : null)}
               onChange={left => {
-                if (mustLook && !left) { setLookFirst(null); setLooked(true) }
+                if (mustLook && !left) { asked(member.id, false); setLooked(true) }
                 setAskedFrom(dialog)
                 setTrouble(left)
               }}

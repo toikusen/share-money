@@ -925,6 +925,71 @@ const TESTS = {
       check(phone.errors.length === 0, phone.errors.join())
     }
   },
+  async 'a link of one member: no share sheet after leaving, and each unseen answer is remembered'(browser) {
+    const phone = await iphone(browser), { page } = phone, name = '連結離開', { id, mom } = await managed(name)
+    const count = member => one(`SELECT count(*) FROM member_claims WHERE offline_id = '${member}';`)
+    await sql(`SELECT set_config('request.jwt.claims', '{"sub":"${PEOPLE.hua.id}"}', false); SELECT add_offline_member('${id}', '爸爸'); SELECT add_offline_member('${id}', '阿姨'); SELECT add_offline_member('${id}', '阿伯');`)
+    const make = page.getByRole('button', { name: /產生專屬綁定連結/ }), card = who => page.getByRole('button', { name: `${who}（臨時成員）` })
+    await signIn(phone)
+    await openPart(phone, name, '6 人含 4 位臨時成員', '成員')
+    // Before the answer the card is closed, or another one is open by then, or the page is left
+    const openAnother = async () => { await card('阿姨').click(); await until('the other card', () => phone.bar.title === '阿姨') }
+    for (const [who, leave] of [['媽媽', async () => {}], ['阿伯', openAnother], ['爸爸', async () => { await phone.swift('left', {}); await page.getByRole('heading', { name: '費用明細' }).waitFor() }]]) {
+      const held = hold(phone, 'createMemberClaim')
+      await card(who).click()
+      await make.click()
+      await until('it is on its way', () => held.go)
+      await phone.swift('left', {})
+      await card(who).waitFor()
+      await leave()
+      await held.go()
+      await until('the answer', () => held.done)
+      await quiet(500)
+      check(phone.shared.length === 0, `${who}: a share sheet out of nowhere`)
+      if (leave === openAnother) {
+        check(phone.bar.title === '阿姨' && await page.getByLabel('專屬綁定連結').count() === 0 && await make.isEnabled(), 'the link of 阿伯 with 阿姨')
+        await phone.swift('left', {})
+        await card(who).waitFor()
+      }
+      phone.onSite = null
+    }
+    check(await count(mom) === 1, 'the link was made')
+    await page.getByRole('link', { name: '6 人含 4 位臨時成員' }).click()
+    for (const who of ['媽媽', '阿伯', '爸爸']) {
+      await card(who).click()
+      await page.getByText(UNSURE).waitFor()
+      check(await make.isDisabled(), `${who}: another one without looking`)
+      await phone.swift('left', {})
+    }
+    await card('阿姨').click()
+    await make.waitFor()
+    check(await page.getByText(UNSURE).count() === 0 && await make.isEnabled(), '阿姨: nothing was asked for her')
+    await phone.swift('left', {})
+    // iOS ends the app
+    await phone.kill()
+    const again = await phone.open(), made = again.getByRole('button', { name: /產生專屬綁定連結/ }), its = who => again.getByRole('button', { name: `${who}（臨時成員）` })
+    await openPart(phone, name, '6 人含 4 位臨時成員', '成員')
+    await its('媽媽').click()
+    await again.getByText(UNSURE).waitFor()
+    await again.getByRole('button', { name: '重新載入' }).click()
+    await again.getByText('之前給過的連結可能失效了').waitFor()
+    check(await made.isEnabled(), '媽媽: looked, and still not allowed')
+    await phone.swift('left', {})
+    await its('媽媽').click()
+    await made.waitFor()
+    check(await again.getByText(UNSURE).count() === 0, '媽媽: looked already')
+    await phone.swift('left', {})
+    await its('爸爸').click()
+    await again.getByText(UNSURE).waitFor()
+    // Somebody else signs in, and then the first one again
+    await again.evaluate(() => { window.location.hash = '/trips' })
+    await again.getByText('京都五天').waitFor()
+    await signOut(phone)
+    await signIn(phone, PEOPLE.mei)
+    await again.getByText('京都五天').waitFor()
+    check(await again.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('link-asked')).length) === 0, 'kept for somebody else')
+    check(phone.errors.length === 0, phone.errors.join())
+  },
   async 'an account deleted halfway: only the rest of it can be done'(browser) {
     const phone = await iphone(browser), me = await somebody('小半', '週五聚餐'), { page } = phone
     await sql(`UPDATE profiles SET display_name = '已刪除使用者', deleted_at = now() WHERE id = :'id';`, me)

@@ -2,6 +2,7 @@ import { Component, useCallback, useEffect, useState, useSyncExternalStore } fro
 import { createRoot } from 'react-dom/client'
 import { StaleText, useDataState, useSavedUnseen } from '@/components/pwa/StaleNote'
 import { RefreshOnFocus } from '@/components/realtime/RefreshOnFocus'
+import { linkAsked } from '@/lib/link-asked'
 import { pageRefresh } from '@/lib/utils/refresh'
 import { Activity } from './Activity'
 import { Balance } from './Balance'
@@ -124,6 +125,7 @@ function followLogin() {
     const now = session.getState(), id = session.id(), before = last
     last = now
     if (now.user !== before.user || now.phase === 'signedOut') { forgetPages(); forgetPictures() }
+    if (before.user && now.user !== before.user) linkAsked.forgetAll()
     // Deleted without an answer, and now the login is gone: asking to sign in again would make a new, empty account.
     if (now.phase === 'expired' && deletion.get() === 'sent') { forgetWhatWasTyped(); void session.signOut(); return }
     if (now.phase === 'signedIn' && (before.phase === 'signedOut' || before.phase === 'expired')) deletion.set(null)
