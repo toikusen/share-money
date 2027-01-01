@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { webkit } from 'playwright-core'
-import { AUTH_PORT, PEOPLE, SITE_PORT, openSession, sql, start, stop } from '../trial/server.mjs'
+import { AUTH_PORT, PEOPLE, SITE_PORT, idToken, openSession, sql, start, stop } from '../trial/server.mjs'
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PAGE = 'http://localhost:3399'
@@ -32,13 +32,13 @@ if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build', '--mode', 'tr
 
 /** Runs in the page: what Capacitor's bridge gives it, answered by `phone` below. */
 function bridge() {
-  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'share']
+  const methods = ['setBar', 'read', 'write', 'erase', 'phone', 'noticePermission', 'askForNotices', 'registerForNotices', 'unregisterForNotices', 'signInWithGoogle', 'signInWithApple', 'appleState', 'share']
   const then = {}
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } }
   window.fromSwift = (event, value) => then[event]?.(value)
   window.Capacitor = {
     PluginHeaders: [{ name: 'Shell', methods: [...methods.map(name => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] }],
-    nativePromise: (_, method, options) => window.toSwift(method, options ?? {}),
+    nativePromise: (_, method, options) => window.toSwift(method, options ?? {}).then(answer => { if (answer.failed) throw Object.assign(new Error('native'), { code: answer.failed }); return answer }),
     nativeCallback: (_, method, options, callback) => { if (method === 'addListener') { then[options.eventName] = callback; void window.toSwift('listening', options).then(kept => { if (kept.url) callback(kept) }) } return Promise.resolve('1') },
   }
 }
@@ -46,7 +46,7 @@ function bridge() {
 /** One iPhone. Its Keychain and storage outlive the app, as they do there. */
 async function iphone(browser, { scheme = 'light' } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 746 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true, isMobile: true })
-  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, shared: [], mayShare: true, calls: [], onSite: null, errors: [] }
+  const phone = { keychain: new Map(), bar: {}, permission: 'prompt', registered: false, tapped: null, shared: [], mayShare: true, calls: [], onSite: null, errors: [], providers: false, apple: null, google: null, appleSays: 'authorized' }
   // Its own: the server gives a phone to the login that came last.
   const token = randomBytes(32).toString('hex')
   const swift = {
@@ -54,7 +54,10 @@ async function iphone(browser, { scheme = 'light' } = {}) {
     read: ({ key }) => phone.keychain.has(key) ? { value: phone.keychain.get(key) } : {},
     write: ({ key, value }) => { phone.keychain.set(key, value) },
     erase: ({ key }) => { phone.keychain.delete(key) },
-    phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: false }),
+    phone: () => ({ version: '0.1.0 (1)', environment: 'sandbox', google: phone.providers, apple: phone.providers }),
+    signInWithApple: ({ nonce }) => { if (!phone.apple) throw Object.assign(new Error('closed'), { code: 'CANCELLED' }); return { idToken: idToken({ ...phone.apple, nonce }), code: 'c1', name: phone.apple.toApp ?? '', user: phone.apple.sub } },
+    signInWithGoogle: ({ nonce }) => ({ idToken: idToken({ ...phone.google, nonce }) }),
+    appleState: () => ({ state: phone.appleSays }),
     noticePermission: () => ({ state: phone.permission }),
     askForNotices: () => ({ state: (phone.permission = 'granted') }),
     registerForNotices: () => { phone.registered = true; return { token } },
@@ -63,7 +66,7 @@ async function iphone(browser, { scheme = 'light' } = {}) {
     // A tap that started the app is kept until the page listens, and handed over right then.
     listening: ({ eventName }) => { if (eventName !== 'notice') return; const kept = phone.tapped; phone.tapped = null; return kept },
   }
-  await context.exposeFunction('toSwift', (method, options) => { phone.calls.push(method); return swift[method](options) ?? {} })
+  await context.exposeFunction('toSwift', (method, options) => { phone.calls.push(method); try { return swift[method](options) ?? {} } catch (error) { if (error.code) return { failed: error.code }; throw error } })
   await context.addInitScript(bridge)
   await context.route(`${PAGE}/**`, route => {
     const file = new URL(route.request().url()).pathname
@@ -1238,6 +1241,116 @@ const TESTS = {
     await page.getByRole('button', { name: '媽媽（臨時成員）' }).click()
     await page.getByLabel('名字').waitFor()
     check(await page.getByRole('dialog').getByRole('button', { name: /專屬綁定連結|自己的帳號加入了/ }).count() === 0, 'a link of one member')
+  },
+  async 'Apple, new and without a name: asked to choose one, and never shown by address'(browser) {
+    await Promise.all(['light', 'dark'].map(async scheme => {
+      const phone = await iphone(browser, { scheme }), { page } = phone, apple = { sub: `new-${scheme}`, email: `${scheme}@privaterelay.appleid.com` }
+      phone.providers = true
+      await page.reload()
+      await phone.shot('sign-in')
+      await page.getByRole('button', { name: '使用 Apple 登入' }).click()
+      await until('the window was closed', () => phone.calls.includes('signInWithApple'))
+      check(await page.getByRole('alert').count() === 0 && !phone.keychain.has('login'), 'closing the window is no error')
+      phone.apple = apple
+      await page.getByRole('button', { name: '使用 Apple 登入' }).click()
+      await page.getByText(/朋友現在看到的你是「新成員 \w{4}」/).waitFor()
+      await phone.shot('unnamed')
+      await page.getByRole('link', { name: /改成你的名字/ }).click()
+      await page.getByText('還沒有名稱').waitFor()
+      check(!(await page.getByRole('region', { name: '顯示名稱' }).innerText()).includes('@'), 'an address')
+      // This trial has no keys for Apple, so nothing could be kept
+      await page.getByText('Apple 登入的資料還沒有存好').waitFor()
+      await phone.shot('settings-apple')
+      await page.getByLabel('顯示名稱', { exact: true }).last().fill('小安')
+      await page.getByRole('button', { name: '儲存' }).click()
+      await page.getByText('已更新').waitFor()
+      await page.getByText('還沒有名稱').waitFor({ state: 'detached' })
+      check(phone.errors.length === 0, phone.errors.join())
+    }))
+  },
+  async 'Apple, with a name: it is taken over, and nobody is asked'(browser) {
+    const phone = await iphone(browser), { page } = phone
+    phone.providers = true
+    phone.apple = { sub: 'named', email: 'named@trial.test', toApp: '王小明' }
+    await page.reload()
+    const held = hold(phone, 'saveAppleGrant')
+    await page.getByRole('button', { name: '使用 Apple 登入' }).click()
+    await page.getByText('還沒有帳本').waitFor()
+    await until('the name is sent', () => held.go)
+    check(await page.getByText('朋友現在看到的你').count() === 0, 'asked while it is on its way')
+    await held.go()
+    await openSettings(phone)
+    await until('the name', async () => await page.locator('#display_name').inputValue() === '王小明')
+    // The version came along: saving right away is not taken for an old page
+    await page.locator('#display_name').fill('小明')
+    await page.getByRole('button', { name: '儲存' }).click()
+    await page.getByText('已更新').waitFor()
+  },
+  async 'Apple is linked: the same ledgers with it, the phone keeps its notices, and another account is not merged'(browser) {
+    const me = await somebody('小連', '週五聚餐'), phone = await iphone(browser), { page } = phone
+    phone.providers = true
+    phone.permission = 'granted'
+    await page.reload()
+    await signIn(phone, me)
+    await openSettings(phone)
+    const before = phone.session()
+    await page.getByRole('button', { name: '連結 Apple' }).click()
+    await until('the window was closed', () => phone.calls.includes('signInWithApple'))
+    check(await page.getByRole('region', { name: '登入帳號' }).getByRole('alert').count() === 0, 'closing the window is no error')
+    phone.apple = { sub: 'linked', email: 'hidden@privaterelay.appleid.com' }
+    await page.getByRole('button', { name: '連結 Apple' }).click()
+    await page.getByText('已連結').waitFor()
+    await phone.shot('linked')
+    check(phone.session() !== before, 'the same login')
+    await until('the old login is signed out', async () => await one(`SELECT count(*) FROM auth.sessions WHERE id = '${before}';`) === 0)
+    await phone.belongs()
+    await page.getByRole('button', { name: '登出' }).click()
+    await page.getByRole('button', { name: '使用 Apple 登入' }).click()
+    await page.getByText('週五聚餐').waitFor()
+    await signOut(phone)
+    await page.getByLabel('信箱').waitFor()
+    await signIn(phone, PEOPLE.mei)
+    await openSettings(phone)
+    await page.getByRole('button', { name: '連結 Apple' }).click()
+    await page.getByText('已經用在另一個 ShareMoney 帳號').waitFor()
+    await phone.shot('link-taken')
+  },
+  async 'Apple cannot be revoked: nothing is deleted, then deleted all the same, and told what is left'(browser) {
+    for (const scheme of ['light', 'dark']) {
+      const me = await somebody(`小蘋${scheme}`, '週五聚餐'), phone = await iphone(browser, { scheme }), { page } = phone
+      phone.providers = true
+      phone.apple = { sub: `leaves-${scheme}`, email: me.email }
+      await page.reload()
+      await page.getByRole('button', { name: '使用 Apple 登入' }).click()
+      await openSettings(phone)
+      await page.getByRole('button', { name: '刪除帳號' }).click()
+      check(await page.getByRole('button', { name: '還是要刪除' }).count() === 0, 'offered before it was tried')
+      await page.getByRole('button', { name: '確認永久刪除' }).click()
+      await page.getByText('所以帳號沒有刪除').waitFor()
+      await phone.shot('apple-kept')
+      // Our own try may have revoked it: the iPhone says so, and the person still has to finish
+      phone.appleSays = 'revoked'
+      await phone.swift('appleRevoked', {})
+      await quiet(300)
+      check(await exists(me) && phone.keychain.has('login'), 'deleted or signed out')
+      await page.getByRole('button', { name: '還是要刪除' }).click()
+      await page.getByText('Apple 那邊還留著授權').waitFor()
+      await phone.shot('apple-left')
+      check(!await exists(me), 'not deleted')
+      await until('nothing of it stays', () => !phone.keychain.has('login') && !phone.keychain.has('apple-unsaved'))
+    }
+  },
+  async 'stopped using Apple on the iPhone: signed out, and told why'(browser) {
+    const phone = await iphone(browser), { page } = phone
+    phone.providers = true
+    phone.apple = { sub: 'stops', email: 'stops@trial.test' }
+    await page.reload()
+    await page.getByRole('button', { name: '使用 Apple 登入' }).click()
+    await page.getByText('還沒有帳本').waitFor()
+    phone.appleSays = 'revoked'
+    await phone.swift('appleRevoked', {})
+    await page.getByText('停用了 Apple 登入').waitFor()
+    check(!phone.keychain.has('login'), 'still signed in')
   },
   async 'without a connection from the start: words and a way on, no white page'(browser) {
     const phone = await iphone(browser)

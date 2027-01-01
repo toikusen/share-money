@@ -310,3 +310,63 @@ describe('signing out', () => {
     expect(kept.size).toBe(0)
   })
 })
+
+describe('another way to sign in is linked', () => {
+  const signedIn = async () => { const session = setUp(); await session.begin(answerFor('hua', 's1')); return session }
+  it('the new login takes the place of the old one, which is signed out', async () => {
+    const session = await signedIn(), old = await session.token()
+    expect(await session.replace('s1', answerFor('hua', 's2'))).toBe(true)
+    await session.finishLeaving()
+    expect([session.id(), session.getState()]).toEqual(['s2', { phase: 'signedIn', user: 'hua' }])
+    expect(JSON.parse(kept.get('login')!).id).toBe('s2')
+    expect(ask.mock.calls).toEqual([['/logout?scope=local', expect.objectContaining({ headers: { authorization: `Bearer ${old}` } })]])
+    expect(kept.has('leaving')).toBe(false)
+  })
+  it('what was asked for before goes on as the same person', async () => {
+    const session = await signedIn()
+    await session.replace('s1', answerFor('hua', 's2'))
+    expect(typeof await session.token(undefined, 's1')).toBe('string')
+    await session.begin(answerFor('mei', 's3'))
+    expect(await session.token(undefined, 's1')).toEqual({ access: 'login' })
+  })
+  it.each([
+    ['signed out meanwhile', async (session: ReturnType<typeof setUp>) => { await session.signOut() }, null],
+    ['somebody else came', async (session: ReturnType<typeof setUp>) => { await session.begin(answerFor('mei', 's9')) }, 's9'],
+  ])('%s: the late answer changes nothing and is signed out', async (_, meanwhile, id) => {
+    const session = await signedIn()
+    await meanwhile(session)
+    ask.mockClear()
+    const late = answerFor('hua', 's2')
+    expect(await session.replace('s1', late)).toBe(false)
+    await session.finishLeaving()
+    expect(session.id()).toBe(id)
+    expect(ask.mock.calls.map(([, init]) => init.headers)).toEqual([{ authorization: `Bearer ${late.access_token}` }])
+    expect(kept.get('login') ?? '').not.toContain('s2')
+  })
+  it('signed out while it is being stored: nobody is signed in the next time', async () => {
+    const session = await signedIn(), replacing = session.replace('s1', answerFor('hua', 's2'))
+    await session.signOut()
+    expect(await replacing).toBe(false)
+    expect([session.id(), kept.has('login')]).toEqual([null, false])
+  })
+  it('for somebody else: not taken', async () => {
+    const session = await signedIn()
+    await session.replace('s1', answerFor('mei', 's2'))
+    expect([session.id(), session.getState().user]).toEqual(['s1', 'hua'])
+  })
+  it('an answer that is no login: nothing changes', async () => {
+    const session = await signedIn()
+    await expect(session.replace('s1', {})).rejects.toThrow()
+    expect(session.id()).toBe('s1')
+  })
+})
+
+it('who signed in with Apple is remembered when the token is renewed', async () => {
+  const session = setUp()
+  await session.begin(answerFor('hua', 's1', 1), 'apple-1')
+  ask.mockResolvedValue(reply(answerFor('hua', 's1')))
+  await session.token()
+  expect([session.apple(), JSON.parse(kept.get('login')!).apple]).toEqual(['apple-1', 'apple-1'])
+  await session.begin(answerFor('hua', 's2'))
+  expect(session.apple()).toBeNull()
+})

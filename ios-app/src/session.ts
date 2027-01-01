@@ -1,7 +1,11 @@
 import { isSignedOut } from '@/lib/utils/access'
 
 /** One login. `id` stays the same when its token is renewed. */
-export type Login = { access: string; refresh: string; expiresAt: number; user: string; id: string }
+export type Login = {
+  access: string; refresh: string; expiresAt: number; user: string; id: string
+  /** Apple's id for the person, when this login came from signing in with Apple */
+  apple?: string
+}
 /**
  * `locked`: the Keychain could not be read, so nobody knows whether somebody is
  * signed in. `expired`: the login ended without the user asking for it.
@@ -71,6 +75,8 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
   const listeners = new Set<() => void>()
   let state: State = { phase: 'starting', user: null }
   let login: Login | null = null
+  /** Ids of logins that this one took the place of (`replace`): what they asked for is still asked by the same person */
+  const replaced = new Set<string>()
   /** Under way, and for which login: nobody waits for the renewal of somebody else's */
   let renewing: { old: Login; result: Promise<Login | Refused> } | null = null
   /** What LEAVING says, once it was read. This is what counts: writing it may fail. */
@@ -125,7 +131,7 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
       })(), null)
       if (!answer) return { access: 'unknown' }
       const { response, body } = answer
-      if (response.ok) return toLogin(body, now())
+      if (response.ok) return { ...toLogin(body, now()), ...(old.apple && { apple: old.apple }) }
       const code = body?.error_code ?? (typeof body?.code === 'string' ? body.code : undefined)
       return { access: isSignedOut({ status: response.status, code }) ? 'login' : 'unknown' }
     } catch {
@@ -207,6 +213,7 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
     },
     /** Which login this is, or null */
     id: () => login?.id ?? null,
+    apple: () => login?.apple ?? null,
 
     async start() {
       let kept: Login | undefined
@@ -227,7 +234,7 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
     async token(not?: string, of?: string | null): Promise<string | Refused> {
       const mine = login
       if (!mine) return { access: state.phase === 'starting' || state.phase === 'locked' ? 'unknown' : 'login' }
-      if (of && mine.id !== of) return { access: 'login' }
+      if (of && mine.id !== of && !replaced.has(of)) return { access: 'login' }
       if (mine.access !== not && mine.expiresAt - now() > EARLY_MS) return mine.access
       const result = await renew(mine)
       // Also when that happened while the new token was being kept
@@ -235,14 +242,40 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
       return 'refresh' in result ? result.access : result
     },
 
-    /** After signing in, with what Auth answered. */
-    async begin(body: unknown) {
-      const next = toLogin(body, now())
+    /** After signing in, with what Auth answered. `apple`: who it is for Apple. */
+    async begin(body: unknown, apple?: string) {
+      const next = { ...toLogin(body, now()), ...(apple && { apple }) }
       // Before anybody else uses this phone. Whoever was here before gets nothing more.
       await finishLeaving()
       await keep(next)
+      replaced.clear()
       login = next
       set('signedIn', next.user)
+    },
+
+    /**
+     * Linking another way to sign in gives a new login of the same person, and it takes
+     * the place of `of`, which is signed out. False when `of` is not the login any more
+     * (signed out, or somebody else came): then the new one is signed out instead.
+     */
+    async replace(of: string, body: unknown): Promise<boolean> {
+      const next = toLogin(body, now())
+      const fits = () => login?.id === of && login.user === next.user
+      let unused = next
+      if (fits()) {
+        const stored = await keep(next).then(() => true, () => false)
+        // Not stored: the old one goes on, or nobody would be signed in after the app was closed
+        if (stored && login && fits()) {
+          unused = login
+          replaced.add(of)
+          login = next
+          set('signedIn', next.user)
+        } else if (stored) await drop(next.id).catch(() => {})
+      }
+      leaving = [...leaving, unused]
+      await keepLeaving()
+      void finishLeaving()
+      return login?.id === of || login?.id === next.id
     },
 
     /** Always ends with nobody signed in here, also without a connection. */

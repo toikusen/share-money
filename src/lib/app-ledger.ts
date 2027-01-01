@@ -28,7 +28,8 @@ type AppTrip = Omit<Trip, 'invite_token' | 'setting_versions'>
 type Member = { id: string; display_name: string; created_at: string; offline_trip_id: string | null; deleted_at: string | null }
 
 /** `pending`: repayments waiting for me to confirm */
-export type AppTrips = { me: string; pending: number; trips: (AppTrip & { members: { count: number }[] })[] }
+/** `name`: how the others see the caller; null = could not be read */
+export type AppTrips = { me: string; name: string | null; pending: number; trips: (AppTrip & { members: { count: number }[] })[] }
 export type AppReview = { me: string; settlements: PendingSettlement[] }
 /** `names`: of everybody in the ledger, by user id */
 export type AppActivity = { me: string; trip: { id: string; name: string }; names: Record<string, string>; rows: ActivityRow[] }
@@ -93,16 +94,19 @@ function allRows<Row>(what: string, rows: Row[] | null, count: number | null | u
 export async function loadAppTrips(): Promise<AppTrips> {
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
-  const [pending, { data, error, count }] = await Promise.all([getPendingSettlementCount(), supabase
+  const [pending, { data, error, count }, profile] = await Promise.all([getPendingSettlementCount(), supabase
     .from('trips')
     .select(`${TRIP}, mine:trip_members!inner(user_id), members:trip_members(count)`, { count: 'exact' })
     .eq('mine.user_id', user.id)
-    .order('created_at', { ascending: false })])
+    .order('created_at', { ascending: false }),
+  supabase.from('profiles').select('display_name').eq('id', user.id)])
   if (error) throw error
   if (!Number.isInteger(pending)) throw new Error('Got no number of pending repayments')
   const rows = allRows('ledgers', data as unknown as (AppTrips['trips'][number] & { mine?: unknown })[] | null, count)
   rows.forEach(row => { delete row.mine })
-  return { me: user.id, pending, trips: rows }
+  // Only for the reminder to choose a name: the list works without it
+  const name = (profile.data as { display_name?: string }[] | null)?.[0]?.display_name ?? null
+  return { me: user.id, name, pending, trips: rows }
 }
 
 /** Repayments waiting for the caller, and nobody else's. */

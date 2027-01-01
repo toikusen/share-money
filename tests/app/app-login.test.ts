@@ -331,7 +331,8 @@ describe('the ledger for the app', () => {
   })
   it('asks for no bank account and no invite link', async () => {
     await readTrips(bearer(B)); await readLedger(bearer(B))
-    expect(selects).toHaveLength(2)
+    // The ledgers, the caller's own name, and the ledger
+    expect(selects).toHaveLength(3)
     expect(calls.map(c => c.path).join()).not.toMatch(/payment/)
     expect(selects.join()).not.toMatch(/payment|account|bank|invite_token|\*/)
   })
@@ -575,7 +576,7 @@ describe('the settings', () => {
   it('deletes the owner of the token, not of the cookie, and never says so when it stopped halfway', async () => {
     const touched: unknown[] = [], deleteUser = vi.fn().mockResolvedValue({ error: null })
     const only = (column: string, id: string) => { touched.push([column, id]); return Promise.resolve({ error: null }) }
-    vi.mocked(createAdminClient).mockReturnValue({ from: () => ({ delete: () => ({ eq: only }), update: () => ({ eq: only }) }), auth: { admin: { deleteUser } } } as never)
+    vi.mocked(createAdminClient).mockReturnValue({ from: () => ({ delete: () => ({ eq: only }), update: () => ({ eq: only }), select: () => ({ eq: () => ({ abortSignal: async () => ({ data: [], error: null }) }) }) }), auth: { admin: { deleteUser } } } as never)
     expect(await result(await post('deleteAccount', [], bearer(B)))).toEqual({ success: true })
     expect(touched).toEqual([['user_id', 'user-b'], ['user_id', 'user-b'], ['id', 'user-b']])
     expect(deleteUser).toHaveBeenCalledExactlyOnceWith('user-b')

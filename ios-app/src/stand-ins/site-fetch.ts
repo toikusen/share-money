@@ -31,7 +31,7 @@ async function ask(path: string, init: RequestInit): Promise<Response> {
   const send = async (token: string) => {
     if (init.signal?.aborted) throw new DOMException('Given up', 'AbortError')
     // From here on nobody knows. Not earlier: without a token nothing was sent, and the account is still there.
-    if (init.body instanceof FormData && init.body.get('$name') === 'deleteAccount') deletion.set('sent')
+    if (init.body instanceof FormData && init.body.get('$name') === 'deleteAccount') { deletion.set('sent'); deletion.setTried(true) }
     return fetch(__SITE__ + path, { ...init, credentials: 'omit', headers: { ...init.headers, authorization: `Bearer ${token}` } })
   }
   const token = await Promise.race([session.token(undefined, mine), stopped(init.signal)])

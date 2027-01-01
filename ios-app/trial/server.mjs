@@ -1,7 +1,7 @@
 /**
  * Everything the trial app talks to, on this Mac: a Postgres of its own with all
- * migrations, PostgREST, a small stand-in for Supabase Auth (sign in, renew, sign
- * out, delete an account) and the website. Made-up people and ledgers; nothing here reaches the real ones.
+ * migrations, PostgREST, a small stand-in for Supabase Auth (sign in, link, renew,
+ * sign out, delete an account) and the website. Made-up people and ledgers; nothing here reaches the real ones.
  *
  *   npm run trial             # in ios-app; Ctrl-C stops all of it
  *   npm run trial -- --fresh  # the same with new data
@@ -53,12 +53,15 @@ export async function sql(statement, values = {}) {
 }
 const as = (who, statement) => `SELECT set_config('request.jwt.claims', '{"sub":"${who.id}"}', false);\n${statement}\n`
 
+/** With what somebody signs in, next to the password everybody has here */
+const IDENTITIES = `SET client_min_messages = warning; CREATE TABLE IF NOT EXISTS trial.identities (provider text, sub text, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, PRIMARY KEY (provider, sub));`
+
 async function database() {
   const dir = path.join(HOME, 'db'), fresh = !existsSync(dir)
   if (fresh) execFileSync('initdb', ['-D', dir, '-U', 'postgres', '--auth=trust', '-E', 'UTF8'], { stdio: 'ignore' })
   execFileSync('pg_ctl', ['-D', dir, '-o', `-p ${DB_PORT} -k /tmp -c listen_addresses=127.0.0.1`, '-l', path.join(HOME, 'db.log'), '-w', 'start'], { stdio: 'ignore' })
   ends.push(() => execFileSync('pg_ctl', ['-D', dir, '-m', 'fast', '-w', 'stop'], { stdio: 'ignore' }))
-  if (!fresh) return
+  if (!fresh) return sql(IDENTITIES)
   // The same small slice of Supabase the database tests use
   const slice = /<<'SQL'\n([\s\S]*?)\nSQL\n/.exec(readFileSync(path.join(ROOT, 'supabase/tests/run_local.sh'), 'utf8'))[1]
   await sql(slice)
@@ -67,6 +70,7 @@ async function database() {
     await run('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-f', path.join(migrations, file)], { env }).catch(error => { throw new Error(`${file}: ${error.stderr}`) })
   }
   await sql(`CREATE SCHEMA trial; CREATE TABLE trial.renewals (token text PRIMARY KEY, session_id uuid NOT NULL REFERENCES auth.sessions(id) ON DELETE CASCADE);`)
+  await sql(IDENTITIES)
   await seed()
 }
 
@@ -133,6 +137,10 @@ async function loginOf(user, session, { secret, seconds }) {
   return { access_token: tokenFor(user, session, secret, seconds), refresh_token: renewal, expires_in: seconds, expires_at: Math.floor(Date.now() / 1000) + seconds, token_type: 'bearer', user: { id: user } }
 }
 
+/** Stands in for what Apple and Google sign; the tests make them (test/browser.mjs). */
+export const idToken = claims => `trial.${encode(claims)}.x`
+function idTokenOf(token) { try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url')) ?? {} } catch { return {} } }
+
 const ALLOW = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type', 'access-control-allow-methods': 'GET, POST' }
 
 function gateway({ secret, password, settings }) {
@@ -141,7 +149,7 @@ function gateway({ secret, password, settings }) {
   async function auth(req, res, url) {
     const claims = claimsOf(req.headers.authorization, secret)
     const exists = claims?.session_id && await sql(`SELECT 1 FROM auth.sessions WHERE id = :'id';`, { id: claims.session_id })
-    if (url.pathname === '/auth/v1/user') return exists ? answer(res, { id: claims.sub, aud: 'authenticated', role: 'authenticated', email: await sql(`SELECT email FROM auth.users WHERE id = :'id';`, { id: claims.sub }), identities: [] }) : refused(res, 403, 'session_not_found')
+    if (url.pathname === '/auth/v1/user') return exists ? answer(res, { id: claims.sub, aud: 'authenticated', role: 'authenticated', email: await sql(`SELECT email FROM auth.users WHERE id = :'id';`, { id: claims.sub }), identities: JSON.parse(await sql(`SELECT coalesce(json_agg(json_build_object('provider', provider, 'id', sub)), '[]') FROM trial.identities WHERE user_id = :'id';`, { id: claims.sub })) }) : refused(res, 403, 'session_not_found')
     if (url.pathname === '/auth/v1/logout') {
       if (!exists) return refused(res, 403, 'session_not_found')
       await sql(`DELETE FROM auth.sessions WHERE id = :'id';`, { id: claims.session_id })
@@ -159,6 +167,18 @@ function gateway({ secret, password, settings }) {
     if (url.searchParams.get('grant_type') === 'password') {
       const person = await sql(`SELECT id FROM auth.users WHERE email = :'email';`, { email: String(body.email) })
       return person && body.password === password ? answer(res, await openSession(person, { secret, seconds: settings.seconds })) : refused(res, 400, 'invalid_credentials')
+    }
+    if (url.searchParams.get('grant_type') === 'id_token') {
+      const { sub, email, name, nonce } = idTokenOf(body.id_token), { provider } = body
+      if (!sub || nonce !== createHash('sha256').update(String(body.nonce)).digest('hex')) return refused(res, 400, 'bad_id_token')
+      const whose = await sql(`SELECT user_id FROM trial.identities WHERE provider = :'provider' AND sub = :'sub';`, { provider, sub })
+      if (body.link_identity && !exists) return refused(res, 403, 'session_not_found')
+      if (body.link_identity && whose) return refused(res, 422, 'identity_already_exists')
+      // As Supabase does: the same address, which both have checked, is the same person
+      let person = body.link_identity ? claims.sub : whose || await sql(`SELECT id FROM auth.users WHERE email = :'email';`, { email })
+      if (!person) await sql(`INSERT INTO auth.users VALUES (:'person', :'email', jsonb_strip_nulls(jsonb_build_object('name', nullif(:'name', ''))));`, { person: person = randomUUID(), email, name: name ?? '' })
+      if (!whose) await sql(`INSERT INTO trial.identities VALUES (:'provider', :'sub', :'person');`, { provider, sub, person })
+      return answer(res, await openSession(person, { secret, seconds: settings.seconds }))
     }
     if (url.searchParams.get('grant_type') !== 'refresh_token') return refused(res, 400, 'validation_failed')
     const found = await sql(`DELETE FROM trial.renewals r USING auth.sessions s WHERE r.token = :'token' AND s.id = r.session_id RETURNING s.user_id || ' ' || s.id;`, { token: String(body.refresh_token) })

@@ -9,7 +9,7 @@ export type Bar = {
   /** Swiping from the edge goes back */
   swipe: boolean
 }
-export type Phone = { version: string; environment: 'sandbox' | 'production'; google: boolean }
+export type Phone = { version: string; environment: 'sandbox' | 'production'; google: boolean; apple: boolean }
 export type Permission = 'granted' | 'denied' | 'prompt'
 
 /** ios/App/App/ShellPlugin.swift */
@@ -26,9 +26,15 @@ export type Native = {
   registerForNotices(): Promise<{ token: string }>
   unregisterForNotices(): Promise<void>
   signInWithGoogle(options: { nonce: string }): Promise<{ idToken: string }>
+  /** `code` and `name` are empty when Apple gave none; the name comes only the first time. `user`: Apple's id for the person. */
+  signInWithApple(options: { nonce: string }): Promise<{ idToken: string; code: string; name: string; user: string }>
+  /** Whether that person still lets this app sign them in. Fails when Apple cannot say. */
+  appleState(options: { user: string }): Promise<{ state: 'authorized' | 'revoked' | 'notFound' | 'unknown' }>
   /** Opens the share sheet with a link. Resolves once it is open, whatever is chosen there. */
   share(what: { url: string }): Promise<void>
   addListener(event: 'left', then: () => void): Promise<PluginListenerHandle>
+  /** Somebody stopped using Apple for this app, in the settings of the iPhone */
+  addListener(event: 'appleRevoked', then: () => void): Promise<PluginListenerHandle>
   /** `opened`: tapped. Otherwise it came while the app was open, and nothing was shown. */
   addListener(event: 'notice', then: (notice: { url: string; opened: boolean }) => void): Promise<PluginListenerHandle>
 }

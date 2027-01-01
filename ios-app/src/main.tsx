@@ -18,6 +18,7 @@ import { isInApp } from './routes'
 import { Settings } from './Settings'
 import { OPEN_WINDOW, Shell } from './Shell'
 import { SignIn } from './SignIn'
+import { checkApple, finishApple } from './sign-in'
 import { pageAt, showLatest, subscribePages, forgetPages } from './stand-ins/app-update'
 import { forgetPictures } from './stand-ins/next-image'
 import { leave, usePathname, useRouter } from './stand-ins/next-navigation'
@@ -130,9 +131,11 @@ function followLogin() {
     if (now.phase === 'expired' && deletion.get() === 'sent') { forgetWhatWasTyped(); void session.signOut(); return }
     if (now.phase === 'signedIn' && (before.phase === 'signedOut' || before.phase === 'expired')) deletion.set(null)
     if (now.phase === 'signedOut' && window.location.hash) window.history.replaceState('first', '', '#/trips')
-    if (now.phase === 'signedOut' || now.phase === 'expired') { lastId = null; void device.stop(); return }
+    if (now.phase === 'signedOut' || now.phase === 'expired') { lastId = null; deletion.setTried(false); void device.stop(); return }
     if (now.phase !== 'signedIn' || !id || id === lastId) return
     lastId = id
+    void finishApple()
+    void checkApple()
     if (before.phase === 'expired' && before.user === now.user) void pageRefresh.request(showLatest)
     void native.noticePermission().then(({ state }) => {
       if (session.id() !== id) return
@@ -162,14 +165,15 @@ function Root() {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     const stop = pageRefresh.watch()
-    const again = () => { if (document.visibilityState === 'visible') { device.retry(); void session.finishLeaving() } }
+    const again = () => { if (document.visibilityState === 'visible') { device.retry(); void session.finishLeaving(); void finishApple(); void checkApple() } }
     document.addEventListener('visibilitychange', again)
     window.addEventListener('online', again)
+    const revoked = native.addListener('appleRevoked', () => void checkApple())
     const notices = native.addListener('notice', taps.arrived)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true)
     void session.start()
-    return () => { stop(); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()) }
+    return () => { stop(); document.removeEventListener('visibilitychange', again); window.removeEventListener('online', again); void notices.then(n => n.remove()); void revoked.then(n => n.remove()) }
   }, [])
   return ready && <App />
 }
