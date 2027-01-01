@@ -2,14 +2,15 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { getRequestSiteUrl, safeRedirectPath } from '@/lib/site-url'
+import { REMOVE_FROM_APPLE } from '@/lib/utils/apple-left'
 import { redirect } from 'next/navigation'
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>
+  searchParams: Promise<{ next?: string; apple?: string }>
 }) {
-  const { next } = await searchParams
+  const { next, apple } = await searchParams
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (user) redirect(safeRedirectPath(next))
@@ -46,6 +47,13 @@ export default async function LoginPage({
         </h1>
         <p className="text-sm text-ink-3">分帳記帳，輕鬆不傷感情</p>
       </div>
+
+      {/* After deleting an account whose authorization at Apple could not be revoked */}
+      {apple === 'left' && (
+        <p role="status" className="mb-6 w-full max-w-sm rounded-2xl bg-white p-5 text-base text-ink text-pretty shadow-card">
+          帳號已經刪除，但 Apple 那邊還留著授權，要請你自己移除：{REMOVE_FROM_APPLE}
+        </p>
+      )}
 
       {/* Login card */}
       <div className="bg-white rounded-2xl shadow-card p-8 w-full max-w-sm">

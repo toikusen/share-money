@@ -58,20 +58,23 @@ export async function enablePush(): Promise<'enabled' | 'denied' | 'unsupported'
   return 'enabled'
 }
 
-/** Before signing out or deleting the account: tries, but never keeps the user waiting. */
-export async function leavePush(): Promise<void> {
+/**
+ * Before signing out, or after the account was deleted (`serverKnows`: nobody is signed
+ * in then, and the server has deleted it already). Tries, but never keeps the user waiting.
+ */
+export async function leavePush(serverKnows = false): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const enough = new Promise<void>(resolve => { timer = setTimeout(resolve, LEAVE_WITHIN_MS) })
-  await Promise.race([disablePush().catch(() => {}), enough])
+  await Promise.race([disablePush(serverKnows).catch(() => {}), enough])
   clearTimeout(timer)
 }
 
-export async function disablePush(): Promise<void> {
+export async function disablePush(serverKnows = false): Promise<void> {
   if (!isPushSupported()) return
   const reg = await navigator.serviceWorker.getRegistration('/sw.js')
   const sub = await reg?.pushManager.getSubscription()
   if (sub) {
-    await deleteSubscriptionAction(sub.endpoint)
+    if (!serverKnows) await deleteSubscriptionAction(sub.endpoint)
     await sub.unsubscribe()
   }
 }
