@@ -50,7 +50,7 @@ export default function PrivacyPage() {
             <strong className="text-ink">你輸入的內容</strong>：帳本名稱、費用紀錄、分帳明細與相關備註。
           </li>
           <li>
-            <strong className="text-ink">推播訂閱資訊</strong>：若你開啟通知，我們會儲存瀏覽器產生的推播訂閱端點，用於傳送費用相關通知。
+            <strong className="text-ink">推播訂閱資訊</strong>：若你開啟通知，我們會儲存瀏覽器產生的推播訂閱端點；在 iPhone App 則是 Apple 發給這支手機的裝置代碼、代碼屬於正式或測試環境、App 版本和儲存時間。這些只用來傳送費用相關通知，iPhone 的通知會經由 Apple 送出。
           </li>
           <li>
             <strong className="text-ink">收款帳戶（選填）</strong>：你可以在設定中儲存銀行代碼、帳號與戶名，僅用於在結算時向與你同帳本的成員顯示收款方式，方便對方轉帳給你。此資料只有同帳本成員可見，可隨時在設定中刪除；刪除帳號時也會一併永久刪除。我們不會蒐集網路銀行帳號密碼、OTP 或金融卡資訊。
@@ -73,6 +73,7 @@ export default function PrivacyPage() {
       <Section title="資料儲存與委託處理">
         <p>
           資料儲存於 Supabase（資料庫與登入驗證）並透過 Cloudflare 提供服務。登入由 Google 或 Apple 驗證（Apple 登入只在 iPhone App），我們不會取得或儲存你的 Google 或 Apple 密碼。
+          已經有信箱帳號的人，也可以在 iPhone App 用信箱和密碼登入，由 Supabase 驗證。
         </p>
       </Section>
 
@@ -116,11 +117,11 @@ export default function PrivacyPage() {
 
       <Section title="資料保留與刪除" id="account-deletion">
         <p>
-          你可以隨時刪除帳號：在 app 內前往「<strong className="text-ink">設定 → 危險區域 → 刪除帳號</strong>」，確認後立即生效。
+          你可以隨時刪除帳號：在 app 內前往「<strong className="text-ink">設定 → 危險區域 → 刪除帳號</strong>」，確認後就會開始刪除。
         </p>
         <p>刪除帳號時：</p>
         <ul className="list-disc pl-5 flex flex-col gap-1.5">
-          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶與推播訂閱會被永久刪除。</li>
+          <li>你的登入帳號、電子郵件、顯示名稱、頭像、收款帳戶、推播訂閱與裝置代碼會被永久刪除。</li>
           <li>
             你在共同帳本中的費用與分帳紀錄屬於帳本成員共有，會以匿名形式（顯示為「已刪除使用者」）保留，讓其他成員仍能正確結算；這些紀錄不再包含任何可識別你的資訊。
           </li>
