@@ -315,7 +315,7 @@ describe('another way to sign in is linked', () => {
   const signedIn = async () => { const session = setUp(); await session.begin(answerFor('hua', 's1')); return session }
   it('the new login takes the place of the old one, which is signed out', async () => {
     const session = await signedIn(), old = await session.token()
-    expect(await session.replace('s1', answerFor('hua', 's2'))).toBe(true)
+    expect(await session.replace('s1', answerFor('hua', 's2'))).toBe('linked')
     await session.finishLeaving()
     expect([session.id(), session.getState()]).toEqual(['s2', { phase: 'signedIn', user: 'hua' }])
     expect(JSON.parse(kept.get('login')!).id).toBe('s2')
@@ -337,7 +337,7 @@ describe('another way to sign in is linked', () => {
     await meanwhile(session)
     ask.mockClear()
     const late = answerFor('hua', 's2')
-    expect(await session.replace('s1', late)).toBe(false)
+    expect(await session.replace('s1', late)).toBe('gone')
     await session.finishLeaving()
     expect(session.id()).toBe(id)
     expect(ask.mock.calls.map(([, init]) => init.headers)).toEqual([{ authorization: `Bearer ${late.access_token}` }])
@@ -346,13 +346,30 @@ describe('another way to sign in is linked', () => {
   it('signed out while it is being stored: nobody is signed in the next time', async () => {
     const session = await signedIn(), replacing = session.replace('s1', answerFor('hua', 's2'))
     await session.signOut()
-    expect(await replacing).toBe(false)
+    expect(await replacing).toBe('gone')
     expect([session.id(), kept.has('login')]).toEqual([null, false])
   })
   it('for somebody else: not taken', async () => {
     const session = await signedIn()
-    await session.replace('s1', answerFor('mei', 's2'))
+    const other = answerFor('mei', 's2')
+    expect(await session.replace('s1', other)).toBe('other')
+    await session.finishLeaving()
     expect([session.id(), session.getState().user]).toEqual(['s1', 'hua'])
+    expect(ask.mock.calls.map(([, init]) => init.headers)).toEqual([{ authorization: `Bearer ${other.access_token}` }])
+  })
+  it('the Keychain does not take the new login: linked all the same, and the old one goes on', async () => {
+    let full = false
+    const session = createSession({ store: { ...store, write: async (key, value) => { if (full && key === 'login') throw new Error('Keychain'); kept.set(key, value) } }, ask, leave })
+    await session.begin(answerFor('hua', 's1'))
+    full = true
+    expect(await session.replace('s1', answerFor('hua', 's2'))).toBe('linked')
+    expect(session.id()).toBe('s1')
+  })
+  it('who came in with Apple still did, also after the app was closed', async () => {
+    const session = setUp()
+    await session.begin(answerFor('hua', 's1'), 'apple-1')
+    await session.replace('s1', answerFor('hua', 's2'))
+    expect([session.id(), session.apple(), JSON.parse(kept.get('login')!).apple]).toEqual(['s2', 'apple-1', 'apple-1'])
   })
   it('an answer that is no login: nothing changes', async () => {
     const session = await signedIn()

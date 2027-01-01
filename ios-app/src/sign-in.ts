@@ -146,7 +146,8 @@ export async function link(provider: Provider): Promise<Linked> {
       method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ ...proof.body, link_identity: true }), signal: AbortSignal.timeout(LIMIT_MS),
     })
     if (response.ok) {
-      return await session.replace(mine, await response.json()) ? { linked: true, text: null } : no(null)
+      const became = await session.replace(mine, await response.json())
+      return became === 'linked' ? { linked: true, text: null } : no(became === 'other' ? failed : null)
     }
     const code = (await response.json().catch(() => null))?.error_code
     if (code === 'identity_already_exists') {

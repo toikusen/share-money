@@ -117,6 +117,15 @@ describe('what Apple gave', () => {
     await signInWithProvider('apple'); await finishApple()
     expect(write).toHaveBeenCalledExactlyOnceWith('saveAppleGrant', 'none', null)
   })
+  it('linking Google in between: still sent, and still said', async () => {
+    write.mockResolvedValue({ error: 'x', unsure: true })
+    await signInWithProvider('apple'); await finishApple()
+    await link('google'); await finishApple()
+    expect([write.mock.lastCall?.[1], appleState.get().unsaved]).toEqual(['c1', true])
+    write.mockClear().mockResolvedValue({ success: true, kept: true, named: false })
+    await finishApple()
+    expect([write.mock.calls.length, unsaved(), appleState.get().unsaved]).toEqual([1, null, false])
+  })
   it('is never sent as somebody else', async () => {
     write.mockResolvedValue({ error: 'x', unsure: true })
     await signInWithProvider('apple'); await finishApple()
@@ -175,6 +184,11 @@ describe('linking', () => {
     expect(await link('apple')).toEqual({ linked: false, text: null })
     expect(session.getState().user).toBe('mei')
   })
+  it.each(['apple', 'google'] as const)('Auth answers with somebody else, %s: not linked, and says so', async provider => {
+    auth['/token'] = () => reply(login('mei'))
+    expect(await link(provider)).toEqual({ linked: false, text: expect.stringContaining('沒有連結') })
+    expect([session.id(), session.getState().user]).toEqual(['old', 'hua'])
+  })
   it.each([['a 500', () => reply({}, 500)], ['no list', () => reply({})]])('how they sign in cannot be read, %s: not an empty list', async (_, answer) => {
     auth['/user'] = answer
     expect(await waysToSignIn()).toBeNull()
@@ -200,6 +214,13 @@ describe('stopped using Apple in the settings of the iPhone', () => {
   it('signed in with Google: Apple is not asked', async () => {
     await signInWithProvider('google'); await checkApple()
     expect(native.appleState).not.toHaveBeenCalled()
+  })
+  it('signed in with Apple and linked Google since: signed out as well', async () => {
+    await signInWithProvider('apple')
+    expect((await link('google')).linked).toBe(true)
+    native.appleState.mockResolvedValue({ state: 'revoked' })
+    await checkApple()
+    expect([native.appleState.mock.calls, session.id()]).toEqual([[[{ user: 'apple-1' }]], null])
   })
   it('because the account is being deleted, also when that then failed: stays signed in to finish it', async () => {
     await signInWithProvider('apple')

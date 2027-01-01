@@ -255,11 +255,14 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
 
     /**
      * Linking another way to sign in gives a new login of the same person, and it takes
-     * the place of `of`, which is signed out. False when `of` is not the login any more
-     * (signed out, or somebody else came): then the new one is signed out instead.
+     * the place of `of`, which is signed out. Otherwise the new one is signed out:
+     * `gone`: `of` is not the login any more (signed out, or somebody else came).
+     * `other`: Auth answered with somebody else, so nothing was linked.
      */
-    async replace(of: string, body: unknown): Promise<boolean> {
-      const next = toLogin(body, now())
+    async replace(of: string, body: unknown): Promise<'linked' | 'gone' | 'other'> {
+      // Who came in with Apple still did
+      const next = { ...toLogin(body, now()), ...(login?.id === of && login.apple && { apple: login.apple }) }
+      const other = login?.id === of && login.user !== next.user
       const fits = () => login?.id === of && login.user === next.user
       let unused = next
       if (fits()) {
@@ -275,7 +278,9 @@ export function createSession({ store, ask, now = Date.now, leave = async () => 
       leaving = [...leaving, unused]
       await keepLeaving()
       void finishLeaving()
-      return login?.id === of || login?.id === next.id
+      if (login?.id !== of && login?.id !== next.id) return 'gone'
+      // Also when it could not be stored: Auth has linked it all the same
+      return other ? 'other' : 'linked'
     },
 
     /** Always ends with nobody signed in here, also without a connection. */

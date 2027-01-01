@@ -11,7 +11,7 @@ The website does not offer Apple.
 - **Deleting an account** asks Apple first, every Apple account of the person and every grant that is kept, also of an Apple account that is not linked any more. Only status 200 counts. Anything else (no answer, 4xx, 5xx, a missing key, nothing kept, Auth not saying how they sign in) deletes nothing.
 - Right before the login goes, Auth and `apple_grants` are read **again**: Apple linked on another device meanwhile stops it, and so does no answer.
 - **People without Apple**: no request to Apple and no keys needed, but `apple_grants` has to be readable. If it is not, nothing is deleted, the answer does not blame Apple, and 「還是要刪除」 is not offered.
-- **Linking** (`session.replace`): Auth answers with a new login of the same person. It takes the place of the old one, which is signed out. A late answer, after signing out or as somebody else, is signed out instead.
+- **Linking** (`session.replace`): Auth answers with a new login of the same person. It takes the place of the old one, which is signed out, and keeps its Apple id: who came in with Apple and links Google still did. Should Auth answer with somebody else, nothing was linked, and the app says so. A late answer, after signing out or as somebody else, is signed out instead.
 - **Stopped in the settings of the iPhone**: at every start, return and message from iOS the app asks Apple about who signed in with it, and signs out on `revoked` or `notFound`. Not once this login has asked to delete the account: then our own revoking is the reason, and the person has to be able to finish.
 
 ## `deleteAccount(evenIfAppleStays?)`
