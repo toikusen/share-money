@@ -19,6 +19,8 @@ input:not([type="checkbox"]), select, textarea { font-size: 16px !important; }
 input[type="datetime-local"], select { -webkit-appearance: none; min-height: 2.75rem; text-align: left; }
 select { padding-inline: .75rem; }
 button, a { touch-action: manipulation; }
+/* Without a connection there is a line on top that stays (OfflinePages.tsx). */
+[data-kept] h2.sticky { top: var(--line-height); }
 
 /*
  * What is a window over the page on the website is a page of its own here: its

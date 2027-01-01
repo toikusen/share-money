@@ -185,6 +185,15 @@ async function keptLedger(phone, name, who) {
   return id
 }
 const KEPT = /現在連不上。這是 \d+\/\d+ \d\d:\d\d 的資料，只能看，不能記。/
+const scrolled = phone => phone.page.evaluate(() => Math.round(window.scrollY))
+/** Scrolls down and answers with where that is */
+async function scroll(phone, y = 200) { await phone.page.evaluate(to => window.scrollTo(0, to), y); const at = await scrolled(phone); check(at > 40, `only ${at} to scroll`); return at }
+/** Somebody with a list that is longer than the screen. Answers with them and the names of their ledgers. */
+async function withManyLedgers(name) {
+  const me = await somebody(name, '週五聚餐'), names = Array.from({ length: 14 }, (_, i) => `${name}${String(i).padStart(2, '0')}`)
+  for (const ledger of names) await managed(ledger, { owner: me, other: PEOPLE.mei })
+  return { me, names }
+}
 /** The server does it, and its answer is lost. Counts how often it was asked. */
 function lose(phone, name) {
   const asked = { times: 0 }
@@ -1858,6 +1867,51 @@ const TESTS = {
     await openOffline(phone)
     await phone.page.evaluate(to => { window.location.hash = to }, `/trips/${id}`)
     await phone.page.getByText('現在連不上，還沒有載入。').waitFor()
+  },
+  async 'going back leads to where it was left, and what is opened starts at the top'(browser) {
+    const phone = await iphone(browser), { page } = phone, { me, names } = await withManyLedgers('回原位')
+    const back = async what => { await phone.swift('left', {}); await what.waitFor() }
+    const inList = page.getByRole('link', { name: names[7] }), inLedger = page.getByRole('heading', { name: '費用明細' })
+    await page.addStyleTag({ content: '[data-dock] ~ *, main { padding-bottom: 600px !important }' })
+    await signIn(phone, me)
+    await inList.waitFor()
+    const list = await scroll(phone, 400)
+    await openLedger(phone, names[7])
+    check(await scrolled(phone) === 0, 'the ledger does not start at the top')
+    const ledger = await scroll(phone, 150)
+    await page.locator('[data-settlement]').click()
+    await until('the settlement', () => phone.bar.title === '結算')
+    check(await scrolled(phone) === 0, 'the settlement does not start at the top')
+    await scroll(phone, 60)
+    await back(inLedger)
+    check(await scrolled(phone) === ledger, `the ledger is at ${await scrolled(phone)}, not ${ledger}`)
+    // After recording, the list has to be loaded again.
+    await fill(phone, '回原位的一筆'); await send(phone)
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    check(await scrolled(phone) === ledger, 'recording moved the page')
+    await back(inList)
+    await until('the list is where it was', async () => await scrolled(phone) === list)
+    await page.evaluate(() => { window.location.hash = '/settings' })
+    await page.getByRole('button', { name: '登出' }).click()
+    await signIn(phone, me)
+    await inList.waitFor()
+    check(await scrolled(phone) === 0, 'still known after signing out')
+  },
+  async 'without a connection going back leads to where it was left too, and the years stop below the line'(browser) {
+    const phone = await iphone(browser), { me, names } = await withManyLedgers('離線原位')
+    await keptLedger(phone, names[7], me)
+    await openOffline(phone)
+    const { page } = phone, inList = page.getByRole('link', { name: names[7] })
+    await inList.waitFor()
+    const list = await scroll(phone, 400)
+    const [line, year] = await page.evaluate(() => [document.querySelector('[data-kept] [role="status"]'), document.querySelector('h2')].map(e => e.getBoundingClientRect()).map(({ top, bottom }) => [top, bottom]))
+    check(line[0] === 0 && Math.abs(year[0] - line[1]) <= 1, `the line ends at ${line[1]}, the year is at ${year[0]}`)
+    await phone.shot('offline-list-scrolled')
+    await openLedger(phone, names[7])
+    check(await scrolled(phone) === 0, 'the ledger does not start at the top')
+    await phone.swift('left', {})
+    await inList.waitFor()
+    check(await scrolled(phone) === list, `the list is at ${await scrolled(phone)}, not ${list}`)
   },
 }
 

@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { noticeWords, StaleText, useDataState, useSavedUnseen } from '@/components/pwa/StaleNote'
@@ -20,8 +20,9 @@ import { Message } from './Message'
 import { NewTrip } from './NewTrip'
 import { Offline } from './OfflinePages'
 import { offline } from './offline'
+import { createPlaces } from './places'
 import { Review } from './Review'
-import { isInApp } from './routes'
+import { isInApp, type Page } from './routes'
 import { Settings } from './Settings'
 import { OPEN_WINDOW, Shell, useWindowOnTop } from './Shell'
 import { SignIn } from './SignIn'
@@ -80,14 +81,28 @@ function Notice() {
   )
 }
 
+const places = createPlaces({ history: window.history, at: () => window.scrollY, to: y => window.scrollTo(0, y) })
+// Here and not in an effect: React listens too, and by then the next page would be on the screen.
+window.addEventListener('hashchange', places.moved)
+
+/** Next to the content of a page, for as long as it is there */
+function Place() {
+  useLayoutEffect(() => places.shown(), [])
+  return null
+}
+
 function Pages({ path }: { path: string }) {
   const page = useSyncExternalStore(subscribePages, () => pageAt(path))
   const data = useDataState()
+
+  useEffect(() => { void pageRefresh.request(showLatest) }, [path])
+
+  if (!page) return data === 'fresh' ? <Message>載入中…</Message> : <Offline path={path} place={<Place key={path} />} />
+  return <><Place key={path} /><PageOf path={path} page={page} /></>
+}
+
+function PageOf({ path, page }: { path: string; page: Page }) {
   const router = useRouter()
-
-  useEffect(() => { window.scrollTo(0, 0); void pageRefresh.request(showLatest) }, [path])
-
-  if (!page) return data === 'fresh' ? <Message>載入中…</Message> : <Offline path={path} />
   const token = path.split('/')[2], me = session.getState().user
   if ('gone' in page && /^\/(join|claim)\//.test(path)) return me && wasClaimed(me, token) ? <ClaimAgain user={me} token={token} /> : <LinkGone text={page.gone} />
   if ('gone' in page) return <Message action={() => router.replace('/trips')} label="回到帳本清單">{page.gone}</Message>
@@ -151,7 +166,7 @@ class Safe extends Component<{ children: React.ReactNode }, { broken: boolean }>
   }
 }
 
-const startOver = () => window.history.replaceState('first', '', '#/trips')
+const startOver = () => { window.history.replaceState('first', '', '#/trips'); places.forget() }
 
 /** Follows the login: whose data is shown, and whose notices this phone gets. */
 function followLogin() {
@@ -159,7 +174,7 @@ function followLogin() {
   session.subscribe(() => {
     const now = session.getState(), id = session.id(), before = last
     last = now
-    if (now.user !== before.user || now.phase === 'signedOut') forgetPages()
+    if (now.user !== before.user || now.phase === 'signedOut') { forgetPages(); places.forget() }
     if (before.user && now.user !== before.user) linkAsked.forgetAll()
     // Deleted without an answer, and now the login is gone: asking to sign in again would make a new, empty account.
     if (now.phase === 'expired' && deletion.get() === 'sent') { forgetWhatWasTyped(); void session.signOut(); return }
