@@ -72,7 +72,7 @@ const OTHERS = {
   unbind_member: { data: { merged: true, restored: 1, deleted: 0, changed: [{ expense_id: 'e1', title: '壞標題' }] }, error: null },
   trip_member_bindings: { data: [{ user_id: 'bad', offline_name: '壞舊名', merged: true, can_undo: true }], error: null },
   preview_member_merge: { data: { version: 'v', choices: {}, expenses: [{ expense_id: 'e1', title: '壞標題', shares: [] }], settlements: [], expense_count: 1 }, error: null },
-  known_texts: { data: { titles: [], names: [] }, error: null },
+  known_texts: { data: { titles: [], offline: [], names: [] }, error: null },
 }
 const asked = (name: string) => { if (name.endsWith('the list of ledgers')) rows.current.trips = { data: [trip], count: 1, error: null } }
 
@@ -93,6 +93,33 @@ describe.each(READS)('%s', (name, read) => {
       expect(answer === 'refused' || 'error' in (answer as object)).toBe(true)
     }
     expect(rpc).not.toHaveBeenCalledWith('unbind_member', expect.anything())
+  })
+})
+
+describe('「綁定自」 of an offline member I reported, taken over by somebody I did not', () => {
+  const MINE = { ...LIST, blocked: [], members: ['guest'] }
+  const binding = { user_id: 'fine', offline_name: '壞舊名', merged: true, can_undo: true }
+  const other = { user_id: 'me', offline_name: '好名', merged: true, can_undo: true }
+  const owner = { trip_member_bindings: { data: [binding, other], error: null } }
+  const both: [string, () => Promise<unknown>][] = [['the app', () => loadAppMembers(TRIP)], ['the website', () => TripPage(page)]]
+  const textOf = async (read: () => Promise<unknown>) => JSON.stringify(await read(), (key, value) => (key === 'type' ? undefined : value))
+  it.each(both)('%s', async (_, read) => {
+    answers({ ...OTHERS, ...owner, my_hidden: { data: MINE, error: null }, known_texts: { data: { titles: [], offline: ['guest', 'fine'], names: ['壞舊名'] }, error: null } })
+    const text = await textOf(read)
+    expect(text).not.toContain('壞舊名')
+    expect(text).toContain('好名')
+    expect(rpc).toHaveBeenCalledWith('known_texts', { p_trip_id: TRIP, p_titles: [] })
+  })
+  it.each(both)('%s: the names cannot be read, so nothing is shown', async (_, read) => {
+    for (const known_texts of [{ data: null, error: { message: 'down' } }, { data: { titles: [], names: [] }, error: null }]) {
+      answers({ ...OTHERS, ...owner, my_hidden: { data: MINE, error: null }, known_texts })
+      await expect(read()).rejects.toBeTruthy()
+    }
+  })
+  it.each(both)('%s: who hides nothing gets them as they are, and is asked nothing more', async (_, read) => {
+    answers({ ...OTHERS, ...owner, my_hidden: { data: { ...LIST, blocked: [], members: [] }, error: null } })
+    expect(await textOf(read)).toContain(JSON.stringify([binding, other]))
+    expect(rpc).not.toHaveBeenCalledWith('known_texts', expect.anything())
   })
 })
 it('the error about a later merge does not name it', async () => {

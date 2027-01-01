@@ -47,6 +47,7 @@ const APP_WRITES: Record<keyof Writes, 'open' | 'never'> = {
   sendReport: 'open',
   blockMember: 'open',
   unblockMember: 'open',
+  showMember: 'open',
   showReported: 'open',
   originalText: 'open',
 }

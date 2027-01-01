@@ -10,6 +10,7 @@ vi.mock('@/lib/hidden', async () => {
     loadHidden: async () => nothing,
     loadBlocked: async () => ({ people: [], reported: 0 }),
     blockedInLink: async () => false,
-    hideActivity: async (_trip: string, rows: Parameters<typeof activitySeen>[1]) => activitySeen(nothing, rows, { titles: [], names: [] }),
+    hideBindings: async (_trip: string, bindings: unknown[]) => bindings,
+    hideActivity: async (_trip: string, rows: Parameters<typeof activitySeen>[1]) => activitySeen(nothing, rows, { titles: [], offline: [], names: [] }),
   }
 })

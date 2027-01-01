@@ -1,6 +1,6 @@
 import { saveAppleGrantAction } from '@/lib/actions/apple'
 import { switchAvatarAction, uploadAvatarAction } from '@/lib/actions/avatars'
-import { blockMemberAction, originalTextAction, showReportedAction, unblockMemberAction } from '@/lib/actions/blocks'
+import { blockMemberAction, originalTextAction, showMemberAction, showReportedAction, unblockMemberAction } from '@/lib/actions/blocks'
 import {
   confirmSettlementAction, createExpenseAction, createSettlementAction, deleteExpenseAction,
   rejectSettlementAction, updateExpenseAction, wasRecordedAction,
@@ -55,6 +55,7 @@ const WRITES = {
   sendReport: sendReportAction,
   blockMember: blockMemberAction,
   unblockMember: unblockMemberAction,
+  showMember: showMemberAction,
   showReported: showReportedAction,
   originalText: originalTextAction,
 }

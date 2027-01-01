@@ -71,14 +71,14 @@ export function BlockingExplained() {
   )
 }
 
-/** `reported`: this person was only reported, so it is about the name alone. */
+/** `reported`: this person was only reported, so it is about the name alone and never unblocks anybody. */
 export function UnblockButton({ userId, about, reported = false, onDone }: { userId: string; about: string; reported?: boolean; onDone?: () => void }) {
   const { run, busy, trouble, setTrouble } = useWrite()
   const label = reported ? '不再收起' : '解除封鎖'
   return (
     <div className="flex flex-col gap-2">
       <button type="button" disabled={busy} aria-label={`${label}：${about}`} className={`${buttonClass} self-start text-accent-deep hover:bg-fill`}
-        onClick={() => void run(() => write('unblockMember', userId), () => onDone?.())}>{busy ? '處理中…' : label}</button>
+        onClick={() => void run(() => write(reported ? 'showMember' : 'unblockMember', userId), () => onDone?.())}>{busy ? '處理中…' : label}</button>
       <TroubleNote trouble={trouble} onChange={setTrouble} />
     </div>
   )

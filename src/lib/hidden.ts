@@ -1,6 +1,6 @@
 import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
-import { activitySeen, hidesAnything, titlesIn, toHidden, type Hidden, type HiddenByMe, type HiddenRow } from '@/lib/utils/hide'
+import { activitySeen, HIDDEN_NAME, hidesAnything, hidesPerson, NOTHING_KNOWN, titlesIn, toHidden, toKnown, type Hidden, type HiddenByMe, type HiddenRow, type KnownTexts } from '@/lib/utils/hide'
 
 /**
  * What the caller does not want to see: whom they blocked and what they reported.
@@ -40,11 +40,21 @@ export async function blockedInLink(token: string): Promise<boolean> {
 /** Entries of the activity as the caller may see them, without the text of any note. */
 export async function hideActivity<E extends Parameters<typeof activitySeen>[1][number]>(tripId: string, rows: E[]): Promise<E[]> {
   const hidden = await loadHidden()
-  if (!hidesAnything(hidden)) return activitySeen(hidden, rows, { titles: [], names: [] })
+  if (!hidesAnything(hidden)) return activitySeen(hidden, rows, NOTHING_KNOWN)
+  return activitySeen(hidden, rows, await knownTexts(tripId, titlesIn(rows)))
+}
+
+/** 「綁定自」: who took over which offline member, as the caller may see it. */
+export async function hideBindings<B extends { user_id: string; offline_name: string }>(tripId: string, bindings: B[]): Promise<B[]> {
+  const hidden = await loadHidden()
+  if (bindings.length === 0 || !hidesAnything(hidden)) return bindings
+  const { names } = await knownTexts(tripId, [])
+  return bindings.map(b => (hidesPerson(hidden, b.user_id) || names.includes(b.offline_name) ? { ...b, offline_name: HIDDEN_NAME } : b))
+}
+
+async function knownTexts(tripId: string, titles: string[]): Promise<KnownTexts> {
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('known_texts', { p_trip_id: tripId, p_titles: titlesIn(rows) })
+  const { data, error } = await supabase.rpc('known_texts', { p_trip_id: tripId, p_titles: titles })
   if (error) throw error
-  const { titles, names } = (data ?? {}) as { titles?: unknown; names?: unknown }
-  if (!Array.isArray(titles) || !Array.isArray(names)) throw new Error('Got no titles that may be shown')
-  return activitySeen(hidden, rows, { titles, names })
+  return toKnown(data)
 }

@@ -14,8 +14,19 @@ export type HiddenByMe = { people: HiddenRow['blocked']; reported: number }
 /** `blocked`: everything they wrote goes. `reported`: a person only loses the name and the photo. */
 export type Hidden = { blocked: Set<string>; reported: Record<'members' | 'expenses' | 'trips' | 'entries', Set<string>> }
 
-/** As known_texts returns it (0040): titles that are certainly of somebody else, and names that give a hidden person away */
-export type KnownTexts = { titles: string[]; names: string[] }
+/**
+ * As known_texts returns it (0040): titles that are certainly of somebody else, the offline members
+ * whose name is hidden (by every id an entry has for them), and names that give a hidden person away
+ */
+export type KnownTexts = { titles: string[]; offline: string[]; names: string[] }
+export const NOTHING_KNOWN: KnownTexts = { titles: [], offline: [], names: [] }
+
+/** Throws for anything else than all three lists: a missing one would show what is hidden. */
+export function toKnown(answer: unknown): KnownTexts {
+  const { titles, offline, names } = (answer ?? {}) as Partial<KnownTexts>
+  if (!isIds(titles) || !isIds(offline) || !isIds(names)) throw new Error('Got no list of what may be shown')
+  return { titles, offline, names }
+}
 
 export const HIDDEN_TITLE = '已收起的費用'
 export const HIDDEN_NAME = '已收起的名字'
@@ -98,8 +109,8 @@ export function ledgerSeen<L extends { trip: unknown; members: unknown[]; expens
   }
 }
 
-type Entry = { id: string; actor_id: string; actor?: unknown; details: unknown }
-type Details = { title?: string; name?: string; old_name?: string; offline_name?: string; user_id?: string; old?: Row; new?: Row; changed?: { title: string }[] }
+type Entry = { id: string; actor_id: string; action?: string; actor?: unknown; details: unknown }
+type Details = { title?: string; offline_id?: string; name?: string; old_name?: string; offline_name?: string; user_id?: string; old?: Row; new?: Row; changed?: { title: string }[] }
 
 /** Every title in these entries, to ask known_texts about */
 export const titlesIn = (rows: { details: unknown }[]): string[] => [...new Set(rows.flatMap(row => {
@@ -123,9 +134,10 @@ export function activitySeen<E extends Entry>(hidden: Hidden, rows: E[], known: 
     const details = withoutNotes((row.details ?? {}) as Details)
     if (!any) return { ...row, details }
     const all = hidden.blocked.has(row.actor_id) || hidden.reported.entries.has(row.id)
-    const title = (text: string) => (!all && known.titles.includes(text) ? text : HIDDEN_TITLE)
-    const aboutHidden = !!details.user_id && hidesPerson(hidden, details.user_id)
-    const name = (text: string, taken = false) => (all || (taken && aboutHidden) || known.names.includes(text) ? HIDDEN_NAME : text)
+    // That of a repayment is ours
+    const title = (text: string) => ((!all && known.titles.includes(text)) || (row.action === 'settlement.deleted' && text === '還款') ? text : HIDDEN_TITLE)
+    const aboutHidden = (!!details.user_id && hidesPerson(hidden, details.user_id)) || (!!details.offline_id && known.offline.includes(details.offline_id))
+    const name = (text: string) => (all || aboutHidden || known.names.includes(text) ? HIDDEN_NAME : text)
     const diff = (part: Row | undefined) => (typeof part?.title === 'string' ? { ...part, title: title(part.title) } : part)
     const seen: Details = {
       ...details,
@@ -135,9 +147,11 @@ export function activitySeen<E extends Entry>(hidden: Hidden, rows: E[], known: 
       ...(Array.isArray(details.changed) && { changed: details.changed.map(c => ({ ...c, title: title(c.title) })) }),
       ...(typeof details.name === 'string' && { name: name(details.name) }),
       ...(typeof details.old_name === 'string' && { old_name: name(details.old_name) }),
-      ...(typeof details.offline_name === 'string' && { offline_name: name(details.offline_name, true) }),
+      ...(typeof details.offline_name === 'string' && { offline_name: name(details.offline_name) }),
     }
     const changed = JSON.stringify(seen) !== JSON.stringify(details)
+    // What the ledger was called then. The entry does not say it, so there is no original to offer.
+    if (row.action === 'trip.info_updated' && typeof details.name === 'string') seen.name = HIDDEN_NAME
     return { ...row, actor: personSeen(hidden, row.actor_id, row.actor), details: seen, ...(changed && { hidden: true }) }
   })
 }

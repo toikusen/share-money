@@ -10,7 +10,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc }) })
 vi.mock('@/lib/background', () => ({ inBackground: (task: (at: number) => unknown) => { void task(5) } }))
 vi.mock('@/lib/push', () => ({ sendPushToUsers: sendPush }))
 
-import { blockMemberAction, originalTextAction, showReportedAction, unblockMemberAction } from '@/lib/actions/blocks'
+import { blockMemberAction, originalTextAction, showMemberAction, showReportedAction, unblockMemberAction } from '@/lib/actions/blocks'
 import { mergeOfflineMemberAction, renameOfflineMemberAction } from '@/lib/actions/members'
 import { blockedInLink, loadBlocked } from '@/lib/hidden'
 import { isStandIn, nameSeen, nameToEdit, toHidden } from '@/lib/utils/hide'
@@ -41,6 +41,14 @@ describe('blocking', () => {
     answer({ unblock_member: { data: null, error: { code: 'XX000', message: 'x' } } })
     expect(await unblockMemberAction('u')).toHaveProperty('error')
   })
+})
+
+it('no longer hidden, one person: never asks to unblock them, and never calls a failure done', async () => {
+  answer({})
+  expect(await showMemberAction('u')).toEqual({ success: true })
+  expect(rpc.mock.calls).toEqual([['show_member', { p_user_id: 'u' }]])
+  answer({ show_member: { data: null, error: { code: 'XX000', message: 'x' } } })
+  expect(await showMemberAction('u')).toHaveProperty('error')
 })
 
 it('no longer hidden, all that was reported: asks for nothing but that, and never calls a failure done', async () => {

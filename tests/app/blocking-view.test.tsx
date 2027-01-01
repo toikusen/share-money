@@ -1,10 +1,15 @@
 import { renderToStaticMarkup as html } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const db = vi.hoisted(() => ({ blocked: false as boolean | Error, rpc: {} as Record<string, unknown> }))
+const db = vi.hoisted(() => ({ blocked: false as boolean | Error, rpc: {} as Record<string, unknown>, sent: [] as unknown[][], pressed: false }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {}, replace() {} }), redirect: (to: string) => { throw new Error(to) } }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/actions/members', () => ({}))
+vi.mock('@/lib/write', async original => ({ ...await original<typeof import('@/lib/write')>(), write: async (...sent: unknown[]) => { db.sent.push(sent); return { success: true } } }))
+vi.mock('@/lib/use-write', async original => {
+  const real = await original<typeof import('@/lib/use-write')>()
+  return { ...real, useWrite: () => (db.pressed ? { run: (send: () => unknown) => send(), busy: false, trouble: null, setTrouble() {} } : real.useWrite()) }
+})
 vi.mock('@/lib/hidden', () => ({ blockedInLink: async () => { if (db.blocked instanceof Error) throw db.blocked; return db.blocked } }))
 vi.mock('@/lib/supabase/server', () => ({
   getAuthUser: async () => ({ id: 'me' }),
@@ -17,7 +22,7 @@ vi.mock('@/lib/supabase/server', () => ({
 import ClaimPage from '@/app/(auth)/claim/[token]/page'
 import JoinPage from '@/app/(auth)/join/[token]/page'
 import { AboutMember } from '@/components/blocks/AboutMember'
-import { BlockingExplained, HiddenThings, ShowingExplained } from '@/components/blocks/Blocking'
+import { BlockingExplained, HiddenThings, ShowingExplained, UnblockButton } from '@/components/blocks/Blocking'
 import { ExpenseDetailModal } from '@/components/expenses/ExpenseDetailModal'
 import { ActivityTimeline, type ActivityRow } from '@/components/trips/ActivityTimeline'
 import { TripSettingsForms } from '@/components/trips/TripSettings'
@@ -33,6 +38,12 @@ describe('a member', () => {
     expect(about({ hidden: true })).toMatch(/看原文.*不再收起.*封鎖這位成員/)
     expect(about({ hidden: true, blocked: true })).toMatch(/看原文.*解除封鎖/); expect(about({ hidden: true, blocked: true })).not.toMatch(/封鎖這位成員|不再收起/)
     expect(about({})).not.toContain('不再收起')
+  })
+  it('「不再收起」 never asks to unblock, as the page may be from before they were blocked', () => {
+    const press = (reported: boolean) => (UnblockButton({ userId: 'u', about: 'x', reported }).props.children[0] as React.ReactElement<{ onClick: () => void }>).props.onClick()
+    db.pressed = true
+    try { press(true); press(false) } finally { db.pressed = false }
+    expect(db.sent).toEqual([['showMember', 'u'], ['unblockMember', 'u']])
   })
   it('is told before what happens, the notices too', () => expect(html(<BlockingExplained />)).toMatch(/金額不會變.*不能再加入.*通知，都不會顯示名字和內容.*檢舉/))
 })

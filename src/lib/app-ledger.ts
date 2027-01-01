@@ -1,5 +1,5 @@
 import { fetchForeignRates } from '@/lib/actions/trips'
-import { blockedInLink, hideActivity, loadBlocked, loadHidden } from '@/lib/hidden'
+import { blockedInLink, hideActivity, hideBindings, loadBlocked, loadHidden } from '@/lib/hidden'
 import { readLedger } from '@/lib/ledger'
 import { reportsFor } from '@/lib/reports'
 import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
@@ -9,7 +9,7 @@ import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import type { ActivityRow } from '@/components/trips/ActivityTimeline'
 import type { Binding } from '@/components/trips/BoundMember'
 import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
-import { HIDDEN_NAME, hidesPerson, nameSeen, tripSeen, type HiddenByMe } from '@/lib/utils/hide'
+import { nameSeen, tripSeen, type HiddenByMe } from '@/lib/utils/hide'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { peekOutcome, type JoinCandidate } from '@/lib/utils/join'
 import type { Versions } from '@/lib/utils/setting'
@@ -199,10 +199,10 @@ export async function loadAppMembers(tripId: string): Promise<AppMembers | null>
   const canManage = isCreator || members.some(m => m.id === user.id && m.is_manager)
   let bindings: Binding[] = []
   if (canManage) {
-    const [hidden, { data, error }] = await Promise.all([loadHidden(), supabase.rpc('trip_member_bindings', { p_trip_id: tripId })])
+    const { data, error } = await supabase.rpc('trip_member_bindings', { p_trip_id: tripId })
     // Without them somebody who took over an offline member would look like one who did not.
     if (error) throw error
-    bindings = (data as Binding[]).map(({ user_id, offline_name, merged, can_undo }) => ({ user_id, offline_name: hidesPerson(hidden, user_id) ? HIDDEN_NAME : offline_name, merged, can_undo }))
+    bindings = await hideBindings(tripId, (data as Binding[]).map(({ user_id, offline_name, merged, can_undo }) => ({ user_id, offline_name, merged, can_undo })))
   }
   return {
     me: user.id, trip: { id, name, created_by }, inviteUrl: `${siteUrl}/join/${token}`, canManage, members, bindings,

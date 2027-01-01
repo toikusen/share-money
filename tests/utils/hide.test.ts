@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatActivityText } from '@/lib/utils/activity'
-import { activitySeen, HIDDEN_TITLE, ledgerSeen, nameSeen, titlesIn, toHidden, tripSeen } from '@/lib/utils/hide'
+import { activitySeen, HIDDEN_TITLE, ledgerSeen, nameSeen, NOTHING_KNOWN, titlesIn, toHidden, toKnown, tripSeen } from '@/lib/utils/hide'
 import { buildSettlementView, type LedgerRecord } from '@/lib/utils/settlement-view'
 import type { ActivityEvent } from '@/types/database'
 
@@ -92,7 +92,7 @@ describe('the activity', () => {
     log('6', C, 'member.added_offline', { name: '奶奶' }),
     log('7', C, 'expense.deleted', { title: '不確定誰寫的', amount: 5, currency: 'TWD' }),
   ]
-  const known = { titles: ['丙寫的', '丙舊的'], names: ['乙的舊名'] }
+  const known = { titles: ['丙寫的', '丙舊的'], offline: [], names: ['乙的舊名'] }
   const text = (list: typeof rows) => list.map(r => formatActivityText(r as unknown as ActivityEvent, r.actor.display_name, id => nameSeen(blocksB, id, NAMES[id]), r.actor_id)).join('\n')
 
   it('every title in it is asked about', () => expect(titlesIn(rows).sort()).toEqual(['不確定誰寫的', '丙寫的', '丙舊的', '乙寫的'].sort()))
@@ -105,14 +105,53 @@ describe('the activity', () => {
     }
   })
   it('the text of a note goes to nobody, and the entry still says what happened', () => {
-    const seen = activitySeen(hides({}), rows, { titles: [], names: [] })
+    const seen = activitySeen(hides({}), rows, NOTHING_KNOWN)
     expect(JSON.stringify(seen)).not.toContain('備註全文')
     expect(text(seen)).toBe(text(rows))
     expect(text([log('8', C, 'expense.updated', { title: 'x', old: { note: '有' }, new: { note: null } })])).toContain('移除了備註')
   })
   it('a reported entry says nothing that was typed, the others stay', () => {
-    const seen = activitySeen(hides({ entries: ['6'] }), rows, { titles: titlesIn(rows), names: [] })
+    const seen = activitySeen(hides({ entries: ['6'] }), rows, { ...NOTHING_KNOWN, titles: titlesIn(rows) })
     expect(text([seen[5]])).not.toContain('奶奶')
     expect(text([seen[1]])).toContain('乙寫的')
   })
+
+  const KID = 'dddd0000-0000-4000-8000-000000000000'
+  const ofKid = (id: string) => [
+    log('k1', C, 'member.added_offline', { offline_id: id, name: '難聽甲' }),
+    log('k2', C, 'member.renamed_offline', { offline_id: id, old_name: '難聽甲', name: '難聽乙' }),
+    log('k3', C, 'member.removed_offline', { offline_id: id, name: '難聽乙' }),
+    log('k4', A, 'member.unbound', { offline_id: id, offline_name: '難聽乙', user_id: C }),
+  ]
+  const others = [log('o1', C, 'member.added_offline', { offline_id: 'eeee', name: '奶奶' }), log('o2', C, 'member.bound', { offline_name: '爺爺', user_id: C, merged: true })]
+  // Taken over, the entries have the id of the account instead: of somebody hidden, or of somebody who is not
+  it.each([['reported', hides({ members: [KID] }), KID], ['reported, then taken over', hides({ members: [KID] }), C], ['taken over by whom I blocked', blocksB, B]])('an offline member, %s: no entry says any name it had', (_, hidden, id) => {
+    const seen = activitySeen(hidden, [...ofKid(id), ...others], { ...NOTHING_KNOWN, offline: [KID, id] })
+    expect(JSON.stringify(seen)).not.toContain('難聽')
+    expect(seen.map(r => 'hidden' in r)).toEqual([true, true, true, true, false, false])
+    expect(text(seen)).toMatch(/丙名 將「已收起的名字」改名為「已收起的名字」[^]*奶奶[^]*爺爺/)
+  })
+  it('the entry of taking one over has no id of it: known by the name', () => {
+    const bound = [log('b', C, 'member.bound', { offline_name: '難聽乙', user_id: C, merged: false }), ...others]
+    const seen = activitySeen(hides({ members: [KID] }), bound, { ...NOTHING_KNOWN, offline: [KID, C], names: ['難聽乙'] })
+    expect(text(seen)).toMatch(/綁定為「已收起的名字」[^]*奶奶[^]*爺爺/)
+  })
+  it('a repayment that was deleted: its title is ours and stays, any other does not', () => {
+    const deleted = (title: string) => log('s', B, 'settlement.deleted', { title, amount: 5, currency: 'TWD', to_user: A })
+    const [ours, theirs, expense] = activitySeen(blocksB, [deleted('還款'), deleted('乙改的'), log('e', B, 'expense.deleted', { title: '還款', amount: 5, currency: 'TWD' })], NOTHING_KNOWN)
+    expect([ours, theirs, expense].map(r => (r.details as { title: string }).title)).toEqual(['還款', HIDDEN_TITLE, HIDDEN_TITLE])
+    expect(ours).not.toHaveProperty('hidden')
+  })
+  it('the name of the ledger in an entry about its settings: not sent once anything is hidden', () => {
+    const settings = [log('t', C, 'trip.info_updated', { name: '難聽的帳本' })]
+    const seen = activitySeen(hides({ trips: ['t1000000'] }), settings, NOTHING_KNOWN)
+    expect(JSON.stringify(seen)).not.toContain('難聽')
+    expect(seen[0]).not.toHaveProperty('hidden')
+    expect(activitySeen(hides({}), settings, NOTHING_KNOWN)).toEqual(settings)
+  })
+  it('who hides nothing gets every letter as it was', () => {
+    const plain = [...ofKid(KID), ...others, log('s', B, 'settlement.deleted', { title: '還款' })]
+    expect(JSON.stringify(activitySeen(hides({}), plain, NOTHING_KNOWN))).toBe(JSON.stringify(plain))
+  })
+  it.each([null, {}, { titles: [], names: [] }, { titles: [], offline: [], names: null }])('an answer without all three lists (%j): an error', answer => expect(() => toKnown(answer)).toThrow())
 })

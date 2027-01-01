@@ -84,11 +84,14 @@ export function newHiding(me = 'me') {
       return report('member', a.p_user_id)
     },
     unblock_member: a => { blocked.delete(a.p_user_id); reported.delete(`member ${a.p_user_id}`); return null },
+    show_member: a => { if (!blocked.has(a.p_user_id)) reported.delete(`member ${a.p_user_id}`); return null },
     show_reported: () => { reported.clear(); return null },
     blocked_in_link: (_, answer) => answer('trip_members').some(row => blocked.has(row.user_id)),
-    // Nobody in here took over an offline member, so there are no names from before
+    // Nobody in here took over an offline member, so there are no names from before. An account
+    // that was reported is in `offline` as well: no entry has it as one.
     known_texts: (a, answer) => ({
       titles: a.p_titles.filter(title => answer('expenses').some(row => row.title === title && (row.created_by === me || !(blocked.has(row.created_by) || reported.has(`expense ${row.id}`))))),
+      offline: ids('member'),
       names: [],
     }),
     original_text: ({ p_kind: kind, p_target_id: id }, answer) => {
