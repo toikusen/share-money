@@ -45,6 +45,7 @@ Version 9 of the CLI wants a newer Node than the website uses. The native projec
 | Settings | `Info-Trial.plist`, allows plain http on the local network | `Info.plist`, https only |
 | Signing in | e-mail and password of the trial | Apple, Google, or an e-mail and password that exist already |
 | Notices | not offered: it is not signed for them | offered |
+| Invite links | open the browser; paste them | `https://sharemoney.cc/join/…` and `/claim/…` open the app, once the website has `APPLE_SIGNIN_TEAM_ID` |
 | Server | this Mac, never the real one; `TRIAL_HOST` takes `localhost`, a `.local` name or a private address | the addresses in `wrangler.toml` |
 
 ## Google
