@@ -46,6 +46,6 @@ For as long as the phone is not connected, and for seven days at most, it still 
 
 Changing or deleting an expense, deleting, confirming or refusing a repayment, and blocking somebody leave no such form. When the app is closed right after one of these was sent and opened again at once, the server may not have it yet, and then what was there before is kept until the next time it is asked. Closed is also when iOS ends the page in the background and loads it again.
 
-A ledger with a form that never turns out to be recorded is not there without a connection: until it is sent again, or given up and the app is opened again. A repayment is only asked about where its button is. When it was recorded and nothing is left to pay, there is no button, and that ledger stays away.
+A ledger with a form that never turns out to be recorded is not there without a connection: until it is sent again, or given up and the app is opened again. Whenever a ledger is opened with a connection, the app asks whether what was sent there is recorded: 記一筆 about its expense, and `src/repayments.ts` about the repayments, which have no button any more once nothing is left to pay. It only asks, and sends nothing again. The ledger is kept the next time it is read after that. Opening the settlement right from a notice does not ask about a repayment without a button; opening the ledger does.
 
 A phone without a passcode has no protection of its files. Not checked on a device yet.

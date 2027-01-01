@@ -409,6 +409,18 @@ describe('nobody knew whether it was recorded when the app was ended', () => {
     await get(app, at(A), ledger(A))
     expect(disk.has(A)).toBe(known)
   })
+  it.each([['only that one', false], ['all of it, when that cannot be erased either', true]])('what could not be erased is not seen again once it was recorded: %s', async (_, still) => {
+    stuck.erase = true
+    const { app } = await again([EXPENSE, form('r1')])
+    expect(disk.has(A)).toBe(true)
+    stuck.erase = still
+    ;(await app.begins('wasRecorded', ['r1']))({ recorded: true })
+    // The connection is gone before it was read again, and the app is ended.
+    const expected = still ? NONE : [true, false, true]
+    expect(await seen(app)).toEqual(expected)
+    forms = new Map()
+    expect(await seen(start())).toEqual(expected)
+  })
   it.each<[string, [string, string], boolean[]]>([
     ['what is in it', [EXPENSE, '{'], [true, false, true]], ['its number', [EXPENSE, '{"id":1}'], [true, false, true]], ['nothing in it', [EXPENSE, 'null'], [true, false, true]],
     ['its ledger', ['sent:expense:me:x', form('r1')], NONE], ['whose it is', ['sent:settlement', form('r1')], NONE],

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList } from '@/components/expenses/ExpenseList'
@@ -10,6 +10,7 @@ import type { AppLedger } from '@/lib/app-ledger'
 import { CURRENCIES, isRate } from '@/lib/utils/currency'
 import type { ForeignCurrency } from '@/types/database'
 import { personIn } from './people'
+import { askAboutRepayments } from './repayments'
 
 const onResize = (changed: () => void) => { window.addEventListener('resize', changed); return () => window.removeEventListener('resize', changed) }
 /** The native bar cuts a title off that does not fit between its back button and as much room on the right. */
@@ -28,6 +29,7 @@ export function Ledger({ data, readOnly = false }: { data: AppLedger; readOnly?:
   const guests = members.filter(m => m.offline_trip_id).length
   const longName = useSyncExternalStore(onResize, () => cutOff(trip.name), () => false)
   const line = settlement?.line
+  useEffect(() => { if (!readOnly) askAboutRepayments(me, trip.id) }, [me, trip.id, readOnly])
 
   return (
     <main className="mx-auto max-w-lg px-[20px] pt-3 pb-[calc(var(--dock-height,0px)+1rem)]">
