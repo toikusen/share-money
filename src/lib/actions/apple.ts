@@ -1,7 +1,6 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { reasonOf } from '@/lib/apple'
 import { keepGrant } from '@/lib/apple-grants'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { appCaller } from '@/lib/supabase/app-caller'
@@ -12,7 +11,8 @@ import { createClient } from '@/lib/supabase/server'
  * After signing in with Apple in the app, or linking it: keeps what revoking needs
  * when the account is deleted, and takes over the name, which Apple tells only the
  * first time. The login is fine whatever comes of it, so neither is an error.
- * `kept`: deleting the account can revoke Apple's authorization.
+ * `kept`: deleting the account can revoke Apple's authorization. `again`: not kept, and not
+ * even noted, so the app has to send it once more.
  * `named`: the account had no name yet and has this one now.
  */
 export async function saveAppleGrantAction(code: string, name?: string | null) {
@@ -23,14 +23,11 @@ export async function saveAppleGrantAction(code: string, name?: string | null) {
 
   const admin = createAdminClient()
   const [kept, named] = await Promise.all([
-    keepGrant(admin, user, code).then(() => true, (err: unknown) => {
-      console.error('Nothing kept for revoking Apple', reasonOf(err))
-      return false
-    }),
+    keepGrant(admin, user, code),
     takeName(admin, user.id, name),
   ])
   if (named) revalidatePath('/', 'layout')
-  return { success: true, kept, named }
+  return { success: true, kept: kept === 'kept', named, ...(kept === 'unknown' && { again: true }) }
 }
 
 async function takeName(admin: ReturnType<typeof createAdminClient>, userId: string, name: unknown): Promise<boolean> {

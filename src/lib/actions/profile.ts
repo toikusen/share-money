@@ -100,7 +100,7 @@ const HALFWAY = { error: '帳號還在，還沒有刪除完。請再按一次「
  * removed; the profiles row stays as an anonymized tombstone so shared
  * trip ledgers keep computing and display「已刪除使用者」.
  *
- * Who signs in with Apple: its authorization is revoked before anything is
+ * Who signs in with Apple, or did: its authorization is revoked before anything is
  * deleted, and unless Apple confirms that, nothing is: `apple: 'kept'`.
  * `evenIfAppleStays`, only after the person has chosen so: deletes all the same,
  * and `appleLeft` says that they have to remove it themselves on their iPhone.
@@ -155,7 +155,7 @@ export async function deleteAccountAction(evenIfAppleStays?: boolean) {
   }
 
   // From here on none can be added (save_apple_grant), and the ones there are go with the login
-  const since = await appleSince(admin, user.id, apple)
+  const since = await appleSince(admin, (await getCaller(supabase)).user, apple.seen)
   if (since !== 'no' && !anyway) return since === 'yes' ? { ...HALFWAY, apple: 'kept' as const } : HALFWAY
 
   const { error: authError } = await admin.auth.admin.deleteUser(user.id)

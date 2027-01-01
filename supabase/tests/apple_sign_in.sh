@@ -42,6 +42,8 @@ is "no name" "$(join 11 "'{}'"; name 11)" "新成員 0011"
 is "nothing known at all" "$(join 12 NULL; name 12)" "新成員 0012"
 is "null" "$(named 13 NULL)" "新成員 0013"
 is "only spaces" "$(named 14 "E' \\t\\n '")" "新成員 0014"
+is "nothing that can be seen" "$(named 41 "U&'\\200B'") $(named 42 "U&' \\200B\\FEFF\\3164\\2060 '") $(named 43 "U&'\\202E\\00AD'")" "新成員 0041 新成員 0042 新成員 0043"
+is "something like it inside a name" "$(named 44 "U&'小\\200B安'" | wc -m | tr -d ' ') $(named 45 "'👩‍👧'")" "4 👩‍👧"
 is "an address" "$(named 15 "'u15@example.com'")" "新成員 0015"
 is "somebody else's address, with more around it" "$(named 16 "'Ann <ann@privaterelay.appleid.com>'")" "新成員 0016"
 is "an @ that is no address" "$(named 17 "'@ann 小安'") $(named 18 "'Amy@台北'")" "@ann 小安 Amy@台北"
@@ -65,6 +67,11 @@ is "nor a deleted account" "$(server "SELECT name_new_member(id(14), '小美')")
 # ---------- what is kept for Apple ----------
 server "$(save 1 s1)"; is "saved" "$(grants)" "1:s1"
 server "$(save 1 s1 "${SEALED}d")"; is "signed in again: one row, the newest" "$(grants) $(server "SELECT sealed = '${SEALED}d' FROM apple_grants")" "1:s1 t"
+missed() { server "SELECT coalesce(string_agg(sub || ':' || (missed_at IS NOT NULL), ' ' ORDER BY sub), 'none') FROM apple_grants"; }
+miss() { echo "SELECT save_apple_grant(id($1), '$2', 'app', NULL)"; }
+server "$(miss 1 s1)"; is "a newer one could not be kept: noted, and the old one stays" "$(missed) $(server "SELECT sealed = '${SEALED}d' FROM apple_grants")" "s1:true t"
+server "$(save 1 s1)"; is "kept the next time" "$(missed)" "s1:false"
+server "$(miss 2 s1)"; server "$(miss 1 s9)"; is "not for somebody else's, and nothing new appears" "$(missed)" "s1:false"
 server "$(save 2 s2)"; server "$(save 10 s2)"; is "the Apple account now belongs to somebody else" "$(grants)" "1:s1 10:s2"
 for bad in r1234.0.plain.token '' v1.short.x "v1.$(printf 'n%.0s' {1..16}).a b"; do is "refused: '${bad:0:12}'" "$(server "$(save 1 s3 "$bad")" | grep -c 'violates check')" 1; done
 is "no such account, a deleted one" "$(server "$(save 99 s3)") $(server "$(save 14 s3)") $(grants)" "SIGNED_OUT SIGNED_OUT 1:s1 10:s2"
@@ -72,25 +79,8 @@ no="permission denied for table apple_grants"
 is "nobody who is signed in reads it" "$(as anon 'SELECT * FROM apple_grants'); $(as authenticated 'SELECT * FROM apple_grants')" "$no; $no"
 is "the website only through the function" "$(server "UPDATE apple_grants SET user_id = id(2)"); $(server 'DELETE FROM apple_grants'); $(server "INSERT INTO apple_grants VALUES ('s', 'app', id(1), '$SEALED')")" "$no; $no; $no"
 is "RLS is on, without a policy, not in realtime" "$(sql -c "SELECT relrowsecurity, (SELECT count(*) FROM pg_policies WHERE tablename = 'apple_grants'), (SELECT count(*) FROM pg_publication_tables WHERE tablename = 'apple_grants') FROM pg_class WHERE relname = 'apple_grants'")" "t|0|0"
-may() { sql -c "SELECT string_agg(proname, ' ' ORDER BY proname) FROM pg_proc WHERE proname IN ('new_member_name', 'usable_name', 'name_new_member', 'save_apple_grant', 'apple_grants_of', 'note_apple_sign_in', 'only_google_or_apple') AND has_function_privilege('$1', oid, 'EXECUTE')"; }
-is "who may call what" "$(may anon)|$(may authenticated)|$(may service_role)|$(may supabase_auth_admin)" "||apple_grants_of name_new_member save_apple_grant|only_google_or_apple"
-
-# ---------- whether that is from the last sign-in ----------
-auth() { as supabase_auth_admin "$1"; }
-apple() { auth "INSERT INTO auth.identities (provider_id, user_id, provider) VALUES ('$2', id($1), '${3:-apple}') ON CONFLICT (provider_id, provider) DO UPDATE SET identity_data = EXCLUDED.identity_data"; }
-of() { server "SELECT coalesce(string_agg(sub || ':' || coalesce(client_id, '-') || ':' || latest, ' ' ORDER BY sub), 'none') FROM apple_grants_of(id($1))"; }
-is "nobody knows when the last sign-in was: not the latest" "$(of 1)" "s1:app:false"
-join 40 "'{}'"; apple 40 a40; is "signed up, nothing kept" "$(of 40)" "a40:-:false"
-server "$(save 40 a40)"; is "kept after it" "$(of 40)" "a40:app:true"
-apple 40 a40; is "signed in again, and the app never asked to keep it" "$(of 40)" "a40:app:false"
-server "$(save 40 a40)"; is "kept this time" "$(of 40)" "a40:app:true"
-apple 40 g40 google; apple 40 g40 google; is "Google has nothing to do with it" "$(of 40)" "a40:app:true"
-apple 40 b40; is "a second Apple account" "$(of 40)" "a40:app:true b40:-:false"
-is "only their own" "$(of 12)" none
-no="permission denied for table apple_sign_ins"
-is "read by nobody, also not by the website" "$(as anon 'SELECT * FROM apple_sign_ins'); $(as authenticated 'SELECT * FROM apple_sign_ins'); $(server 'SELECT * FROM apple_sign_ins')" "$no; $no; $no"
-is "RLS is on there too, without a policy" "$(sql -c "SELECT relrowsecurity, (SELECT count(*) FROM pg_policies WHERE tablename = 'apple_sign_ins') FROM pg_class WHERE relname = 'apple_sign_ins'")" "t|0"
-sql -c "DELETE FROM auth.users WHERE id = id(40)"; is "goes with the login" "$(sql -c "SELECT count(*) FROM apple_sign_ins") $(grants)" "0 1:s1 10:s2"
+may() { sql -c "SELECT string_agg(proname, ' ' ORDER BY proname) FROM pg_proc WHERE proname IN ('new_member_name', 'usable_name', 'name_new_member', 'save_apple_grant', 'only_google_or_apple') AND has_function_privilege('$1', oid, 'EXECUTE')"; }
+is "who may call what" "$(may anon)|$(may authenticated)|$(may service_role)|$(may supabase_auth_admin)" "||name_new_member save_apple_grant|only_google_or_apple"
 
 # ---------- accounts that go ----------
 sql -c "UPDATE profiles SET deleted_at = now() WHERE id = id(10)"; is "stopped halfway: still there" "$(grants)" "1:s1 10:s2"
@@ -113,8 +103,7 @@ is "says what to do instead" "$(as supabase_auth_admin "SELECT only_google_or_ap
 # ---------- rollback ----------
 sql -1 -f "$DOWN"; schema >"$OUT/down"
 is "rollback: everything is back" "$(diff <(sed 's/,$//' "$OUT/before") <(sed 's/,$//' "$OUT/down") | grep -c '^<' || true)" 0
-is "what stays" "$(diff "$OUT/before" "$OUT/down" | grep '^>' | grep -oE 'CREATE (TABLE|FUNCTION|TRIGGER|INDEX|POLICY) [a-z_.]+' | tr '\n' ' ')$(grants)" "CREATE FUNCTION public.note_apple_sign_in CREATE FUNCTION public.only_google_or_apple CREATE TABLE public.apple_grants CREATE TABLE public.apple_sign_ins CREATE INDEX apple_grants_user_idx CREATE INDEX apple_sign_ins_user_idx CREATE TRIGGER on_apple_sign_in 1:s1 16:s6"
-is "signing in with Apple is still noted" "$(join 31 "'{}'"; apple 31 a31; sql -c "SELECT count(*) FROM apple_sign_ins")" 1
+is "what stays" "$(diff "$OUT/before" "$OUT/down" | grep '^>' | grep -oE 'CREATE (TABLE|FUNCTION|TRIGGER|INDEX|POLICY) [a-z_.]+' | tr '\n' ' ')$(grants)" "CREATE FUNCTION public.only_google_or_apple CREATE TABLE public.apple_grants CREATE INDEX apple_grants_user_idx 1:s1 16:s6"
 is "signing up and deleting work" "$(join 30 "'{}'"; name 30) $(by '"google"') $(sql -c "DELETE FROM auth.users WHERE id = id(16)"; grants)" "u30@example.com {} 1:s1"
 sql -1 -f "$DOWN" 2>/dev/null; sql -1 -f "$UP" 2>/dev/null; schema >"$OUT/up2"
 is "rolled back twice, applied once more" "$(cmp "$OUT/up" "$OUT/up2" && echo same) $(grants)" "same 1:s1"

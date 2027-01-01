@@ -5,15 +5,12 @@
 -- asking Apple: who used it has to remove the app on their iPhone themselves.
 -- Names given in the meantime stay.
 --
--- These stay, out of reach of everybody who is signed in:
+-- Two things stay, both out of reach of everybody who is signed in:
 --   apple_grants            without it nobody's Apple authorization can be revoked any more
---   apple_sign_ins          when they last signed in, written by a trigger on auth.identities:
---                           without it a grant that is too old would pass for the newest
 --   only_google_or_apple()  while it is chosen in the dashboard (Authentication > Hooks),
 --                           nobody could sign up without it
 -- To remove them as well: switch the hook off in the dashboard first, then
 --   DROP FUNCTION only_google_or_apple(jsonb); DROP TABLE apple_grants;
---   DROP TRIGGER on_apple_sign_in ON auth.identities; DROP FUNCTION note_apple_sign_in(); DROP TABLE apple_sign_ins;
 SET lock_timeout = '5s';
 
 -- As in 0031
@@ -36,7 +33,6 @@ BEGIN
 END;
 $$;
 
-DROP FUNCTION IF EXISTS apple_grants_of(uuid);
 DROP FUNCTION IF EXISTS save_apple_grant(uuid, text, text, text);
 DROP FUNCTION IF EXISTS name_new_member(uuid, text);
 DROP FUNCTION IF EXISTS usable_name(text);
