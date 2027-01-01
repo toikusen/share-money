@@ -60,7 +60,8 @@ is "a ledger: new, renamed" "$(field 1 "SELECT create_trip('幹你娘', NULL, NU
 is "a name: my own, straight to the table, an offline member's" "$(field 1 "SELECT save_profile_name(id(52), (SELECT setting_versions FROM profiles WHERE id = id(1)), '{}', id(1), '婊子')") $(field 1 "UPDATE profiles SET display_name = '婊子' WHERE id = id(1)") $(field 1 "SELECT add_offline_member($T, '婊子')")" "TEXT_REFUSED:name TEXT_REFUSED:name TEXT_REFUSED:name"
 is "the message is for people" "$(by 1 "SELECT add_offline_member($T, '婊子')")" "名稱裡有不適合的文字，這次沒有存。請換個寫法。"
 is "nothing was written" "$(sql -c "SELECT count(*) FROM expenses"; sql -c "SELECT count(*) FROM write_requests")" $'1\n0'
-join 20 "'幹你娘'"; join 21 "'fuck'"; join 22 "'小美'"; sql -c "INSERT INTO auth.users (id, email) VALUES (id(23), 'u23@example.com')"
+# A sign-up that is refused has no name below
+join 20 "'幹你娘'" || true; join 21 "'fuck'" || true; join 22 "'小美'"; sql -c "INSERT INTO auth.users (id, email) VALUES (id(23), 'u23@example.com')"
 is "signing up works all the same" "$(name 20) $(name 21) $(name 22) $(name 23)" "新成員 0020 新成員 0021 小美 新成員 0023"
 sql -c "ALTER FUNCTION is_objectionable(text) RENAME TO away"; join 24 "'小華'"; sql -c "ALTER FUNCTION away(text) RENAME TO is_objectionable"
 is "also when the check is broken" "$(name 24)" "新成員 0024"
