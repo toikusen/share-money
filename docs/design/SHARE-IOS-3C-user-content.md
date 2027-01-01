@@ -66,7 +66,7 @@ All with `psql` as the owner of the database, against a backup first. **Every sc
 2. `remove_content.sql` without a mode, read the list, then `mode=apply`.
 3. Suspending, when needed: remove the content **first**, as the script takes the name, photo and bank account for good. Then `suspend_account.sql`, check, apply.
 4. When the tokens have expired (`jwt_expiry`; an hour locally, look it up in the dashboard): `mode=verify`. Anything listed: step 2 again for it. A removed expense that was changed again shows up in there.
-5. `reports.sql` with `mode=close`.
+5. `reports.sql` with `close=<report>`.
 
 **A suspended person asks for their account to be deleted** (they cannot get in): make sure by email that it is them, from the address of the account. Who used Apple has to remove the app under iPhone Settings, their name, Sign in with Apple first. Keep a note of why they were suspended; deleting the login in the dashboard (Authentication, Users) makes it possible to sign up again with the same Google or Apple account. The ledgers stay as they are. Delete their open reports' snapshots only when those are closed.
 
