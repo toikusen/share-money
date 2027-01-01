@@ -15,8 +15,18 @@ function writeIn(body: BodyInit | null | undefined): { name: string; args: unkno
   if (!(body instanceof FormData)) return { name: '', args: [] }
   try {
     const args: unknown = JSON.parse(String(body.get('$args')))
-    return { name: String(body.get('$name')), args: Array.isArray(args) ? args : [] }
+    // The form comes last, as for the server (api/write/route.ts).
+    return { name: String(body.get('$name')), args: [...(Array.isArray(args) ? args : []), ...(body.has('$form') ? [Object.fromEntries(body)] : [])] }
   } catch { return { name: String(body.get('$name')), args: [] } }
+}
+
+/** What the server said, or null when lib/write.ts cannot tell either whether it was recorded */
+async function replyIn(response: Response): Promise<object | null> {
+  if (response.status === 413) return { error: 'too large' }
+  try {
+    const result: unknown = response.ok ? (await response.clone().json())?.result : null
+    return typeof result === 'object' ? result : null
+  } catch { return null }
 }
 
 const stopped = (signal?: AbortSignal | null) => new Promise<never>((_, fail) => {
@@ -37,7 +47,12 @@ export async function siteFetch(path: string, init: RequestInit): Promise<Respon
   writeBegins()
   // What is kept and shown without a connection must not say 你要付 once this may have arrived.
   const ends = await keeping.begins(name, args)
-  try { return await ask(path, init) } finally { ends(); forgetOtherPages() }
+  let reply: object | null = null
+  try {
+    const response = await ask(path, init)
+    reply = await replyIn(response)
+    return response
+  } finally { ends(reply); forgetOtherPages() }
 }
 
 async function ask(path: string, init: RequestInit): Promise<Response> {

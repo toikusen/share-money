@@ -231,7 +231,7 @@ describe('an answer with another mark', () => {
     const app = await filled(), ticket = app.asks()
     const ends = await app.begins('createExpense', [{ tripId: A }])
     await app.answered(at(B), ledger(B, { hiddenMark: 'm2' }), ticket)
-    ends()
+    ends({ success: true })
     expect(disk.size).toBe(0)
   })
   it('that was asked for earlier and comes late is not kept, and nothing from before it either', async () => {
@@ -263,7 +263,7 @@ describe('an answer that comes late', () => {
     const ends = await app.begins(name, [{ tripId: A }])
     const during = app.asks()
     await app.answered(at(A), ledger(A), before)
-    ends()
+    ends({ success: true })
     await app.answered(at(A), ledger(A), during)
     await app.answered(at(A), ledger(A), before)
     expect(disk.has(A)).toBe(false)
@@ -284,6 +284,63 @@ describe('an answer that comes late', () => {
     deleting = true
     await get(app, '/trips', list())
     expect(disk.size).toBe(0)
+  })
+})
+
+describe('nobody knows whether it was recorded', () => {
+  const sent = { requestId: 'r1', tripId: A }
+  /** Sent and not answered; then the server is asked and may still say what was there before. */
+  async function unanswered(name = 'createSettlement', args: unknown[] = [sent], reply: object | null = null) {
+    const app = await filled()
+    ;(await app.begins(name, args))(reply)
+    await get(app, '/trips', list()); await get(app, at(A), ledger(A)); await get(app, at(B), ledger(B))
+    return app
+  }
+  it.each<[string, object | null]>([['no answer', null], ['unsure', { error: 'x', unsure: true }]])('that ledger is not kept, the others are, also after the app was ended: %s', async (_, reply) => {
+    await unanswered('createSettlement', [sent], reply)
+    expect(await seen(start())).toEqual([true, false, true])
+  })
+  it.each<[string, unknown[]]>([['confirmSettlement', ['s1', A]], ['blockMember', ['r1', A, 'x']]])('nothing is kept when it may have changed any: %s', async (name, args) => {
+    await unanswered(name, args)
+    expect(await seen(start())).toEqual(NONE)
+  })
+  it.each<[string, string, unknown[], object | null, boolean]>([
+    ['it was recorded', 'wasRecorded', ['r1'], { recorded: true }, true],
+    ['the same again worked', 'createSettlement', [sent], { success: true }, true],
+    ['the same again, and it had been recorded before it was changed', 'createSettlement', [sent], { error: 'x', changed: true }, true],
+    ['it was not recorded yet', 'wasRecorded', ['r1'], { recorded: false }, false],
+    ['that cannot be told', 'wasRecorded', ['r1'], { error: 'x', access: 'unknown' }, false],
+    ['nobody answers that', 'wasRecorded', ['r1'], null, false],
+    ['the same again was refused', 'createSettlement', [sent], { error: 'x' }, false],
+    ['another one worked', 'createSettlement', [{ ...sent, requestId: 'r2' }], { success: true }, false],
+    ['another one was recorded', 'wasRecorded', ['r2'], { recorded: true }, false],
+  ])('until it turns out: %s', async (_, name, args, reply, known) => {
+    const app = await unanswered()
+    const ends = await app.begins(name, args), early = app.asks()
+    ends(reply)
+    await app.answered(at(A), ledger(A), early)
+    expect(disk.has(A)).toBe(false)
+    await get(app, at(A), ledger(A))
+    expect(disk.has(A)).toBe(known)
+  })
+  it('a form that is sent again is known by the number in it, and one without by all of it', async () => {
+    const app = await unanswered('createTrip', [{ request_id: 'f1', name: 'x' }])
+    ;(await app.begins('deleteExpense', ['e1', A, 1]))(null)
+    ;(await app.begins('createTrip', [{ request_id: 'f2', name: 'x' }]))({ tripId: B })
+    await get(app, '/trips', list())
+    expect(disk.size).toBe(0)
+    ;(await app.begins('createTrip', [{ request_id: 'f1', name: 'x' }]))({ tripId: B })
+    await get(app, '/trips', list()); await get(app, at(A), ledger(A))
+    expect([...disk.keys()]).toEqual(['trips'])
+    ;(await app.begins('deleteExpense', ['e1', A, 1]))({ success: true })
+    await get(app, at(A), ledger(A))
+    expect(disk.has(A)).toBe(true)
+  })
+  it('it was refused: nothing was recorded', async () => {
+    const app = await filled()
+    ;(await app.begins('createSettlement', [sent]))({ error: 'x' })
+    await get(app, at(A), ledger(A))
+    expect(disk.has(A)).toBe(true)
   })
 })
 

@@ -35,6 +35,18 @@ const ONE_LEDGER = new Map<string, (args: unknown[]) => unknown>([
   ['deleteExpense' satisfies keyof Writes, ([, trip]) => trip],
 ])
 
+/** The same however often one filled-in form is sent (lib/submission.ts). What has no number is told by what was sent. */
+function numberOf(name: string, args: unknown[]): string {
+  if (name === 'wasRecorded') return String(args[0])
+  const numbers = args.map(arg => arg as { requestId?: unknown; request_id?: unknown } | null).map(arg => arg?.requestId ?? arg?.request_id)
+  return String(numbers.find(Boolean) ?? `${name} ${JSON.stringify(args)}`)
+}
+/** An answer after which nobody knows whether it was recorded, as in lib/write.ts */
+const isUnsure = (reply: object | null) => reply === null || ('unsure' in reply && reply.unsure === true)
+/** Whether the server now has what was sent with this number, perhaps since an earlier time. Refusing it again says nothing about that time. */
+const isRecorded = (name: string, reply: object | null) =>
+  reply !== null && (name === 'wasRecorded' ? 'recorded' in reply && reply.recorded === true : !isUnsure(reply) && (!('error' in reply) || 'changed' in reply))
+
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const idIn = (value: unknown): string | null => (typeof value === 'string' && ID.test(value.toLowerCase()) ? value.toLowerCase() : null)
 /** The file for what comes from `source` (routes.ts); null = never kept */
@@ -54,6 +66,8 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
   let orders = 0
   /** How many writes that change something have no answer yet */
   let sending = 0
+  /** Sent without a certain answer, by number, and the ledger it may still change; null = it may be any. What the server says about that one may be from before. */
+  const unsure = new Map<string, string | null>()
   /** Under way: what has to go */
   let removing = 0
   /** What is there is known. Then these three say it. */
@@ -74,7 +88,8 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
 
   const me = () => { const { phase, user } = session.getState(); return phase === 'signedIn' && session.id() !== null ? user : null }
   const expired = (at: number) => at > now() || now() - at > KEPT_FOR_MS
-  const maybeKept = (ticket: Ticket) => ticket.round === round && sending === 0 && ticket.user !== null && ticket.user === me() && !deleting()
+  const mayStillChange = (name: string) => [...unsure.values()].some(ledger => ledger === null || ledger === name)
+  const maybeKept = (name: string, ticket: Ticket) => !mayStillChange(name) && ticket.round === round && sending === 0 && ticket.user !== null && ticket.user === me() && !deleting()
 
   /** What a file says, as far as it alone can tell; null = it does not count */
   function counted(raw: string | undefined): Kept | null {
@@ -137,7 +152,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
   })
 
   async function store(name: string, result: Record<string, unknown>, ticket: Ticket, its: string) {
-    if (!maybeKept(ticket) || !surveyed || (kept.get(name)?.order ?? -1) > ticket.order) return
+    if (!maybeKept(name, ticket) || !surveyed || (kept.get(name)?.order ?? -1) > ticket.order) return
     const file: Kept = { v: VERSION, user: ticket.user!, epoch: epoch!, mark: its, at: ticket.at, result }
     const written = await worked(files.write(name, JSON.stringify(file)))
     if (!surveyed) return
@@ -177,7 +192,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
       await survey()
       if (ticket.user !== me()) return
       const its = typeof result.hiddenMark === 'string' && result.hiddenMark ? result.hiddenMark : null
-      let valid = maybeKept(ticket)
+      let valid = maybeKept(name, ticket)
       if (!its || !surveyed || (mark !== null && its !== mark)) {
         // Something was hidden or shown again elsewhere, or that cannot be told: everything from before goes, whatever else this answer is good for.
         const late = ticket.order < marked
@@ -186,7 +201,7 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
         if (!its || late) return
         ticket = { ...ticket, round }
         await survey()
-        valid &&= maybeKept(ticket)
+        valid &&= maybeKept(name, ticket)
       }
       if (!valid || !surveyed) return
       // Somebody else's answer may have been first, after the files were cleared
@@ -204,12 +219,24 @@ export function createKeeping({ files, epochs, doubt, session, deleting, now = D
       if (ticket.user === me() && (kept.get(name)?.order ?? -1) < ticket.order) await remove(name)
     },
 
-    /** Wait for it before something is sent: what it changes is not there any more then. Call what it resolves to once the answer is here, or none comes. */
-    async begins(name: string, args: unknown[]): Promise<() => void> {
-      if (HARMLESS.has(name)) return () => {}
+    /**
+     * Wait for it before something is sent: what it changes is not there any more then.
+     * Call what it resolves to with the answer, or with null when none came: without a
+     * certain one that ledger is not kept until it turns out to be recorded, or the app is ended.
+     */
+    async begins(name: string, args: unknown[]): Promise<(reply: object | null) => void> {
+      const number = numberOf(name, args)
+      const settle = (reply: object | null) => { if (isRecorded(name, reply) && unsure.delete(number)) round++ }
+      if (HARMLESS.has(name)) return settle
+      const ledger = idIn(ONE_LEDGER.get(name)?.(args))
       sending++
-      await within(LIMIT_MS, remove(idIn(ONE_LEDGER.get(name)?.(args)) ?? undefined), undefined)
-      return () => { sending--; round++ }
+      await within(LIMIT_MS, remove(ledger ?? undefined), undefined)
+      return reply => {
+        sending--
+        round++
+        if (isUnsure(reply)) unsure.set(number, ledger)
+        else settle(reply)
+      }
     },
 
     /** Everything is asked once more after the files were read: that takes time, and somebody else may be signed in by then. */

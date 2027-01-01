@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // What the pages show and what is remembered of a deletion, with the login and the network as stand-ins.
-const { session, network, disk } = vi.hoisted(() => ({
+const { session, network, disk, app } = vi.hoisted(() => ({
+  /** Opens the app again: only what is on the disk is left of before */
+  app: { open: () => {} },
   disk: new Map<string, string>(),
   session: { user: 'me', answer: 'token' as string | { access: string } },
   network: vi.fn<(url: string, init: RequestInit) => Promise<Response>>(),
@@ -10,11 +12,14 @@ vi.mock('@app/boot', async () => {
   const { createKeeping } = await import('../src/keeping')
   const login = { getState: () => ({ phase: 'signedIn' as const, user: session.user }), id: () => 's1', subscribe: () => () => {}, token: async () => session.answer }
   let epoch: string | undefined, doubted = false
-  return { session: login, keeping: createKeeping({
+  const open = () => createKeeping({
     session: login, deleting: () => kept.has('deletion'),
     files: { names: async () => [...disk.keys()], read: async name => disk.get(name), write: async (name, value) => { disk.set(name, value) }, erase: async name => { if (name) disk.delete(name); else disk.clear() } },
     epochs: { read: async () => epoch, write: async value => { epoch = value } }, doubt: { get: () => doubted, set: on => { doubted = on } },
-  }) }
+  })
+  let keeping = open()
+  app.open = () => { keeping = open() }
+  return { session: login, get keeping() { return keeping } }
 })
 
 const kept = new Map<string, string>()
@@ -23,6 +28,7 @@ vi.stubGlobal('window', { location: { hash: '#/settings' } })
 vi.stubGlobal('__SITE__', 'https://site.test')
 vi.stubGlobal('fetch', network)
 
+import { keeping } from '../src/boot'
 import { deletion } from '../src/deletion'
 import { offline } from '../src/offline'
 import { appUpdate, checkKept, forgetPages, pageAt, showLatest } from '../src/stand-ins/app-update'
@@ -43,7 +49,7 @@ function later() {
   return { answer: new Promise<Response>(done => { come = done }), come }
 }
 
-beforeEach(() => { kept.clear(); forgetPages(); session.user = 'me'; session.answer = 'token'; network.mockReset() })
+beforeEach(() => { kept.clear(); disk.clear(); app.open(); forgetPages(); session.user = 'me'; session.answer = 'token'; network.mockReset() })
 
 describe('whose data is shown', () => {
   it('that of whoever is signed in', async () => {
@@ -134,6 +140,27 @@ describe('what is kept for without a connection', () => {
     network.mockImplementation(async () => { expect(names()).toEqual(left); throw new TypeError('no answer') })
     await expect(send(name, ...args)).rejects.toThrow('no answer')
     expect(names()).toEqual(left)
+  })
+  const offlineAgain = async () => { app.open(); return Promise.all(['/trips', `/trips/${A}`, `/trips/${A}/balance`, `/trips/${B}`].map(async path => (await keeping.open(path)) !== null)) }
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['no answer in time', () => Promise.reject(new DOMException('Given up', 'AbortError'))], ['a broken answer', () => new Response('<html>', { status: 502 })],
+    ['half an answer', () => new Response('{"result":')], ['the server cannot tell', () => answer({ error: 'x', unsure: true })],
+  ])('sent, then %s: what the server says right after may be from before, and is not there without a connection', async (_, reply) => {
+    await go(`/trips/${A}`)
+    network.mockImplementation(async (url, init) => (init.method === 'POST' ? reply() : site(url)))
+    await send('createSettlement', { requestId: 'r1', tripId: A }).catch(() => {})
+    for (const path of [`/trips/${A}`, '/trips', `/trips/${B}`]) await go(path)
+    await vi.waitFor(() => expect(names()).toEqual([B, 'trips']))
+    expect(await offlineAgain()).toEqual([true, false, false, true])
+  })
+  it('once the server says that it was recorded, what it says from then on is', async () => {
+    network.mockRejectedValueOnce(new TypeError('no answer'))
+    await send('createSettlement', { requestId: 'r1', tripId: A }).catch(() => {})
+    network.mockImplementation(async (url, init) => (init.method === 'POST' ? answer({ recorded: true }) : site(url)))
+    expect(await (await send('wasRecorded', 'r1')).json()).toEqual({ result: { recorded: true } })
+    await go(`/trips/${A}`)
+    await vi.waitFor(() => expect(names()).toEqual([A, B, 'trips']))
+    expect(await offlineAgain()).toEqual([true, true, true, true])
   })
   it('a ledger that the server does not find goes', async () => {
     network.mockResolvedValue(answer({ error: 'gone' }, 404))
