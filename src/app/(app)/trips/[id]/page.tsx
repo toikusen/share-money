@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation'
 import { AddExpenseModal } from '@/components/expenses/AddExpenseModal'
 import { ExpenseList, type ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import { loadTripPhotos } from '@/lib/avatars'
+import { loadHidden } from '@/lib/hidden'
+import { HIDDEN_NAME, hidesPerson } from '@/lib/utils/hide'
 import { readLedger } from '@/lib/ledger'
 import { SettlementLineText } from '@/components/balance/SettlementLineText'
 import { RateWarning } from '@/components/balance/RateWarning'
@@ -11,6 +13,7 @@ import { TripMembers } from '@/components/trips/TripMembers'
 import { fetchForeignRates } from '@/lib/actions/trips'
 import type { Versions } from '@/lib/utils/setting'
 import type { ForeignCurrency, Trip } from '@/types/database'
+import type { Binding } from '@/components/trips/BoundMember'
 import { TripSettings } from '@/components/trips/TripSettings'
 import { getRequestSiteUrl } from '@/lib/site-url'
 import { CURRENCIES, isRate } from '@/lib/utils/currency'
@@ -60,9 +63,11 @@ export default async function TripPage({ params }: { params: Promise<{ id: strin
   const isCreator = trip.created_by === user!.id
   /** Merges, unbinds, claim links and photos of 臨時成員; the RPCs refuse everyone else */
   const canManage = isCreator || members.some(m => m.id === user!.id && m.is_manager)
-  const { data: bindings } = canManage
+  const hidden = await loadHidden()
+  const { data: taken } = canManage
     ? await supabase.rpc('trip_member_bindings', { p_trip_id: id })
     : { data: null }
+  const bindings = (taken as Binding[] | null)?.map(b => (hidesPerson(hidden, b.user_id) ? { ...b, offline_name: HIDDEN_NAME } : b))
 
   // The one line about me comes from the same view the balance page shows.
   // Unreadable amounts must not turn into a wrong one, or into 已結清.

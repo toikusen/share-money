@@ -1,4 +1,6 @@
+import { loadHidden } from '@/lib/hidden'
 import type { createClient } from '@/lib/supabase/server'
+import { hidesPerson } from '@/lib/utils/hide'
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>
 
@@ -11,14 +13,15 @@ export const photoSrc = (userId: string, { google_url, version }: AvatarRow): st
 
 /**
  * Photo address by user id, for the members of a trip who have one. Photos are
- * a nicety: when they can't be read everyone gets a letter avatar.
+ * a nicety: when they can't be read everyone gets a letter avatar. Who the caller
+ * does not want to see has none; not knowing who that is, is an error.
  */
 export async function loadTripPhotos(supabase: SupabaseClient, tripId: string): Promise<Record<string, string>> {
-  const { data, error } = await supabase.rpc('get_trip_avatars', { p_trip_id: tripId })
+  const [hidden, { data, error }] = await Promise.all([loadHidden(), supabase.rpc('get_trip_avatars', { p_trip_id: tripId })])
   if (error) console.error('Failed to load member photos', { tripId, error })
   const rows = (data ?? []) as (AvatarRow & { user_id: string })[]
   return Object.fromEntries(rows.flatMap(row => {
     const src = photoSrc(row.user_id, row)
-    return src ? [[row.user_id, src]] : []
+    return src && !hidesPerson(hidden, row.user_id) ? [[row.user_id, src]] : []
   }))
 }

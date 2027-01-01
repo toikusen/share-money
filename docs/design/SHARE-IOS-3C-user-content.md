@@ -79,7 +79,7 @@ All with `psql` as the owner of the database, against a backup first. **Every sc
 - Offline members can be named by anybody in the ledger: the report does not know who did it. The activity does.
 - The ban is written to `auth.users.banned_until`, which the Auth server reads. To be verified with the real one, as is that it refuses the old token.
 
-# PR 2 (rules only, nothing of it is in PR 1)
+# PR 2 (nothing of it is in PR 1)
 
 **Blocking replaces what the blocker sees, and limits who may join. Nothing else.** The data that `buildSettlementView` gets is as long as before.
 
@@ -93,3 +93,9 @@ All with `psql` as the owner of the database, against a backup first. **Every sc
 - **The creator deletes their account**: their blocks go, by a trigger on `deleted_at`. The profile stays, so a foreign key would not do it.
 - **The list cannot be read**: an error that can be tried again. Never as if nobody was blocked, and never fewer entries.
 - **After reporting**: hidden from the reporter with the same layer.
+
+Where it is: `supabase/migrations/0040_blocking.sql`; what is replaced in `src/lib/utils/hide.ts`, who it is asked for in `src/lib/hidden.ts`, and `readLedger` replaces it for every screen and answer made from a whole ledger. 0040 goes live before the website and the app, which show no ledger without it. Back: website first, then `supabase/rollback/0040_blocking.sql`.
+
+- A title in the activity counts as somebody else's when somebody who is not blocked made an expense with it, or renamed one to it, in the same ledger. Everything else is hidden once the reader blocked or reported anything.
+- Reporting a person hides only their name and photo. Unblocking lifts that as well; the report stays with whoever handles it.
+- Limit: 90 days after a report is closed its quotes are deleted. What a reported expense was called before, or the title of one that is deleted, can then be read in the activity again.

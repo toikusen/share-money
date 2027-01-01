@@ -1,3 +1,5 @@
+import { loadHidden } from '@/lib/hidden'
+import { tripSeen } from '@/lib/utils/hide'
 import { createClient, getAuthUser } from '@/lib/supabase/server'
 import { ForgetLedgerView } from '@/components/expenses/ForgetLedgerView'
 import { TripList } from '@/components/trips/TripList'
@@ -11,7 +13,8 @@ export default async function TripsPage() {
   if (!user) redirect('/login')
 
   // Single round trip: trips joined through my membership, in parallel with the badge count
-  const [pendingCount, { data: trips, error: tripsError }] = await Promise.all([
+  const [hidden, pendingCount, { data: rows, error: tripsError }] = await Promise.all([
+    loadHidden(),
     getPendingSettlementCount(),
     supabase
       .from('trips')
@@ -25,6 +28,7 @@ export default async function TripsPage() {
     console.error('Failed to load trips', tripsError)
     throw new Error('無法載入帳本')
   }
+  const trips = rows?.map(trip => tripSeen(hidden, trip))
 
   return (
     <main className="max-w-lg mx-auto px-[20px] pt-6 pb-10">

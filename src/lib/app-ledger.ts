@@ -1,4 +1,5 @@
 import { fetchForeignRates } from '@/lib/actions/trips'
+import { hideActivity, loadHidden } from '@/lib/hidden'
 import { readLedger } from '@/lib/ledger'
 import { reportsFor } from '@/lib/reports'
 import { getPendingSettlementCount, getPendingSettlements, type PendingSettlement } from '@/lib/reviews'
@@ -8,6 +9,7 @@ import type { ExpenseDisplayRow } from '@/components/expenses/ExpenseList'
 import type { ActivityRow } from '@/components/trips/ActivityTimeline'
 import type { Binding } from '@/components/trips/BoundMember'
 import { FOREIGN_CURRENCIES } from '@/lib/utils/currency'
+import { HIDDEN_NAME, hidesPerson, nameSeen, tripSeen } from '@/lib/utils/hide'
 import { needsRate } from '@/lib/utils/daily-spend'
 import { peekOutcome, type JoinCandidate } from '@/lib/utils/join'
 import type { Versions } from '@/lib/utils/setting'
@@ -92,7 +94,7 @@ function allRows<Row>(what: string, rows: Row[] | null, count: number | null | u
 export async function loadAppTrips(): Promise<AppTrips> {
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
-  const [pending, { data, error, count }, profile] = await Promise.all([getPendingSettlementCount(), supabase
+  const [hidden, pending, { data, error, count }, profile] = await Promise.all([loadHidden(), getPendingSettlementCount(), supabase
     .from('trips')
     .select(`${TRIP}, mine:trip_members!inner(user_id), members:trip_members(count)`, { count: 'exact' })
     .eq('mine.user_id', user.id)
@@ -104,7 +106,7 @@ export async function loadAppTrips(): Promise<AppTrips> {
   rows.forEach(row => { delete row.mine })
   // Only for the reminder to choose a name: the list works without it
   const name = (profile.data as { display_name?: string }[] | null)?.[0]?.display_name ?? null
-  return { me: user.id, name, pending, trips: rows }
+  return { me: user.id, name, pending, trips: rows.map(row => tripSeen(hidden, row)) }
 }
 
 /** Repayments waiting for the caller, and nobody else's. */
@@ -119,8 +121,9 @@ export async function loadAppActivity(tripId: string): Promise<AppActivity | nul
   if (!UUID.test(tripId)) return null
   const [supabase, user] = await Promise.all([createClient(), getAuthUser()])
   if (!user) throw new Error('Nobody is signed in')
-  const [trip, members, logs] = await Promise.all([
-    supabase.from('trips').select('id, name').eq('id', tripId).maybeSingle(),
+  const [hidden, trip, members, logs] = await Promise.all([
+    loadHidden(),
+    supabase.from('trips').select('id, name, created_by').eq('id', tripId).maybeSingle(),
     supabase.from('trip_members').select('user_id, profiles(display_name)', { count: 'exact' }).eq('trip_id', tripId),
     supabase.from('activity_logs').select('id, action, details, created_at, actor_id, actor:profiles!actor_id(display_name)')
       .eq('trip_id', tripId).order('created_at', { ascending: false }).limit(50),
@@ -132,9 +135,9 @@ export async function loadAppActivity(tripId: string): Promise<AppActivity | nul
   if (!trip.data || !people.some(m => m.user_id === user.id)) return null
   return {
     me: user.id,
-    trip: trip.data,
-    names: Object.fromEntries(people.flatMap(m => (m.profiles ? [[m.user_id, m.profiles.display_name]] : []))),
-    rows: (logs.data ?? []) as unknown as ActivityRow[],
+    trip: { id: trip.data.id, name: tripSeen(hidden, trip.data).name },
+    names: Object.fromEntries(people.flatMap(m => (m.profiles ? [[m.user_id, nameSeen(hidden, m.user_id, m.profiles.display_name)]] : []))),
+    rows: await hideActivity(tripId, (logs.data ?? []) as unknown as ActivityRow[]),
   }
 }
 
@@ -194,10 +197,10 @@ export async function loadAppMembers(tripId: string): Promise<AppMembers | null>
   const canManage = isCreator || members.some(m => m.id === user.id && m.is_manager)
   let bindings: Binding[] = []
   if (canManage) {
-    const { data, error } = await supabase.rpc('trip_member_bindings', { p_trip_id: tripId })
+    const [hidden, { data, error }] = await Promise.all([loadHidden(), supabase.rpc('trip_member_bindings', { p_trip_id: tripId })])
     // Without them somebody who took over an offline member would look like one who did not.
     if (error) throw error
-    bindings = (data as Binding[]).map(({ user_id, offline_name, merged, can_undo }) => ({ user_id, offline_name, merged, can_undo }))
+    bindings = (data as Binding[]).map(({ user_id, offline_name, merged, can_undo }) => ({ user_id, offline_name: hidesPerson(hidden, user_id) ? HIDDEN_NAME : offline_name, merged, can_undo }))
   }
   return {
     me: user.id, trip: { id, name, created_by }, inviteUrl: `${siteUrl}/join/${token}`, canManage, members, bindings,
