@@ -8,6 +8,6 @@ export default defineConfig({
     globals: true,
   },
   resolve: {
-    alias: { '@': path.resolve(__dirname, './src') },
+    alias: { '@': path.resolve(__dirname, './src'), '@app': path.resolve(__dirname, './ios-app/src') },
   },
 })

@@ -740,6 +740,23 @@ const TESTS = {
     await phone.shot('maybe-deleted')
     check(await page.getByText('登入已經失效').count() === 0 && !phone.keychain.has('login'), 'asked to sign in again')
   },
+  async 'an account not deleted because the login had ended: says so, and nothing is forgotten'(browser) {
+    const phone = await iphone(browser), me = await somebody('小未刪', '週五聚餐'), { page } = phone
+    server.settings.seconds = 62
+    await signIn(phone, me)
+    await openSettings(phone)
+    server.settings.seconds = 3600
+    await page.evaluate(() => localStorage.setItem('sent:trip:x', '{}'))
+    await sql(`DELETE FROM auth.sessions WHERE user_id = '${me.id}';`)
+    const asked = lose(phone, 'deleteAccount')
+    await quiet(2_500)
+    await page.getByRole('button', { name: '刪除帳號' }).click()
+    await page.getByRole('button', { name: '確認永久刪除' }).click()
+    await page.getByText('登入已經失效', { exact: true }).waitFor()
+    check(await page.getByText('帳號可能已經刪除').count() === 0 && asked.times === 0 && await exists(me), `sent ${asked.times} times`)
+    check(await page.evaluate(() => localStorage.getItem('sent:trip:x')) === '{}', 'a form was forgotten')
+    await page.getByText('帳號沒有刪除').waitFor()
+  },
   async 'an account deleted halfway: only the rest of it can be done'(browser) {
     const phone = await iphone(browser), me = await somebody('小半', '週五聚餐'), { page } = phone
     await sql(`UPDATE profiles SET display_name = '已刪除使用者', deleted_at = now() WHERE id = :'id';`, me)

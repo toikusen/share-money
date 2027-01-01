@@ -1,4 +1,5 @@
 import { session } from '@app/boot'
+import { deletion } from '@app/deletion'
 import { forgetOtherPages } from './app-update'
 import { NO_ANSWER, SIGN_IN } from '@/lib/utils/access'
 
@@ -18,7 +19,8 @@ const stopped = (signal?: AbortSignal | null) => new Promise<never>((_, fail) =>
  * that is over nothing is sent any more.
  */
 export async function siteFetch(path: string, init: RequestInit): Promise<Response> {
-  try { return await ask(path, init) } finally { if (init.method === 'POST') forgetOtherPages() }
+  if (init.method !== 'POST') return ask(path, init)
+  try { return await ask(path, init) } finally { forgetOtherPages() }
 }
 
 async function ask(path: string, init: RequestInit): Promise<Response> {
@@ -27,6 +29,8 @@ async function ask(path: string, init: RequestInit): Promise<Response> {
   const mine = session.id()
   const send = async (token: string) => {
     if (init.signal?.aborted) throw new DOMException('Given up', 'AbortError')
+    // From here on nobody knows. Not earlier: without a token nothing was sent, and the account is still there.
+    if (init.body instanceof FormData && init.body.get('$name') === 'deleteAccount') deletion.set('sent')
     return fetch(__SITE__ + path, { ...init, credentials: 'omit', headers: { ...init.headers, authorization: `Bearer ${token}` } })
   }
   const token = await Promise.race([session.token(undefined, mine), stopped(init.signal)])

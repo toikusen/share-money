@@ -55,13 +55,16 @@ function Part({ title, children }: { title: string; children: React.ReactNode })
   )
 }
 
-/** Before it is sent, the phone remembers that it was: without an answer nobody can sign in to find out. */
+/** Right before it is sent, the phone remembers that it was (site-fetch.ts): without an answer nobody can sign in to find out. */
 async function deleteAccount() {
   const before = deletion.get()
-  deletion.set('sent')
   const reply = await write('deleteAccount')
-  if ('error' in reply && !('unsure' in reply && reply.unsure) && !before) deletion.set(null)
-  return reply
+  if (!('error' in reply) || ('unsure' in reply && reply.unsure) || before) return reply
+  // Not sent, or refused
+  deletion.set(null)
+  const access = 'access' in reply ? reply.access : null
+  if (access === 'login') return { error: '登入已經失效，帳號沒有刪除。請重新登入後再刪除。' }
+  return access === 'unknown' ? { error: '現在連不上，帳號沒有刪除。請稍後再試一次。' } : reply
 }
 /** `mine`: the login it was for. By the time of the answer somebody else may have signed in. */
 function deleted(mine: string | null) {
