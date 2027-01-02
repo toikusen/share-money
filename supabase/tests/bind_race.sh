@@ -26,6 +26,19 @@ DO $$ DECLARE t text; BEGIN
     EXECUTE format('CREATE TRIGGER test_pause BEFORE INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION test_pause()', t);
   END LOOP;
 END $$;
+-- Returns once another connection waits for a lock this one holds. After 60 s it
+-- returns anyway: nobody came, and the case then fails on what it expects.
+-- Reads pg_locks, not pg_stat_activity, which stays the same within a transaction.
+-- p_case is only there to be seen in the query text, by which one() finds it.
+CREATE FUNCTION wait_until_blocking(p_case text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE give_up timestamptz := clock_timestamp() + interval '60 s';
+BEGIN
+  WHILE clock_timestamp() < give_up AND NOT EXISTS (
+    SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
+  ) LOOP
+    PERFORM pg_sleep(0.1);
+  END LOOP;
+END $$;
 CREATE TABLE race (name text PRIMARY KEY, trip uuid, inv uuid, mom uuid, tok uuid, mom_exp uuid, me_exp uuid, shared uuid, prev jsonb);
 -- a = creator, b = member, c / d = not members yet
 CREATE FUNCTION who(p_case text, p text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -130,9 +143,10 @@ add "undo-then-undo"       a "$UNMERGE" activity_logs  a "$UNMERGE" - NOT_BOUND
 add "undo-after-update"    a "$EDIT"    activity_logs  a "$UNMERGE" - '="changed": [{'
 add "undo-after-rawdelete" a "$RAWDEL"  expense_splits a "$UNMERGE" - '="deleted": 1'
 # deadlock-*: one direct DELETE of many rows, highest id first, against our
-# lowest first. It holds the trip's last expense when we start, then wants the
-# first. We give up (timeouts below), unchanged, with a code that says to retry.
-MANYDEL='BEGIN; DELETE FROM expenses WHERE id = (SELECT greatest(me_exp, mom_exp, shared) FROM race WHERE name = :c); SELECT pg_sleep(1), :c; DELETE FROM expenses WHERE trip_id = (SELECT trip FROM race WHERE name = :c); COMMIT'
+# lowest first. It holds the trip's last expense when we start, and wants the
+# first once we wait for that one. We give up (timeouts below), unchanged, with
+# a code that says to retry.
+MANYDEL='BEGIN; DELETE FROM expenses WHERE id = (SELECT greatest(me_exp, mom_exp, shared) FROM race WHERE name = :c); SELECT wait_until_blocking(:c); DELETE FROM expenses WHERE trip_id = (SELECT trip FROM race WHERE name = :c); COMMIT'
 add "deadlock-merge"      a "$MANYDEL" "" a "$MERGE"   - TRY_AGAIN
 add "deadlock-undo"       a "$MANYDEL" "" a "$UNMERGE" - TRY_AGAIN
 # unbind: the account must not keep writing after it was removed
@@ -176,7 +190,10 @@ add "boundm-release-then-gone"    b "$UNBIND"   activity_logs a "$(gone a)" - -
 
 run() { # file, case, who, pause, sql
   { echo "SELECT act('$2', '$3');"; [[ -n "$4" ]] && echo "SELECT set_config('test.pause', '$4', false);"
-    [[ $2 == deadlock-* ]] && echo "SET deadlock_timeout = '$([[ $1 == *.1 ]] && echo 20s || echo 2s)';"
+    # Each looks for a deadlock once, this long after it starts to wait. The first
+    # starts just after the second, so the second looks late enough to find it
+    # there, and the first much later, so that it is not the one to give up.
+    [[ $2 == deadlock-* ]] && echo "SET deadlock_timeout = '$([[ $1 == *.1 ]] && echo 45s || echo 15s)';"
     local quoted="'$2'"; echo "${5//:c/$quoted};"; } | psql -Atq >"$1" 2>&1 || true
 }
 one() {
@@ -200,8 +217,12 @@ SQL
     psql -q -v ON_ERROR_STOP=1 -c "SELECT act('$name', 'a')" -c "${MERGE//:c/'$name'}" >/dev/null
   fi
   run "$OUT/$name.1" "$name" "$w1" "$pause" "$q1" & local p=$!
-  # start the second one once the first is really asleep inside its RPC
-  for _ in $(seq 40); do
+  # start the second one once the first is really asleep inside its RPC; after
+  # the last try it starts anyway. deadlock-*: keep looking while the first runs,
+  # as the second proves nothing if it gets to the rows before the first
+  local tries=40; [[ $name == deadlock-* ]] && tries=400
+  for _ in $(seq "$tries"); do
+    [[ $name == deadlock-* ]] && ! kill -0 "$p" 2>/dev/null && break
     [[ "$(psql -Atc "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%''$name''%'")" == 1 ]] && break
     [[ $name == bound-confirmall* ]] && { sleep 0.5; break; }
     sleep 0.1

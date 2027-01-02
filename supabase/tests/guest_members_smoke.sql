@@ -186,9 +186,9 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM profiles WHERE id = (SELECT id FROM smoke_ids WHERE key = 'gran')) THEN
     RAISE EXCEPTION 'FAIL: carol cannot read her own trip''s guest';
   END IF;
-  -- real profiles stay readable (unchanged from 0001)
-  IF NOT EXISTS (SELECT 1 FROM profiles WHERE id = 'a0000000-0000-4000-8000-000000000001') THEN
-    RAISE EXCEPTION 'FAIL: real profile hidden';
+  -- nor an account she shares no trip with (0041)
+  IF EXISTS (SELECT 1 FROM profiles WHERE id = 'a0000000-0000-4000-8000-000000000001') THEN
+    RAISE EXCEPTION 'FAIL: F5 non-member can read a member''s profile';
   END IF;
 END $$;
 

@@ -344,8 +344,8 @@ CREATE TABLE member_bindings (          -- 綁定紀錄；用來做唯一性檢�
 
 - 對使用者的名稱改成「臨時成員」（程式識別字仍是 offline member）。
 - **刪除臨時成員改成任何帳本成員都可以**（原本只有建立者，3.4、5.1）。理由：owner 12-18 要求「已加入的成員可以新增、改名、刪除」，和 tabi 的旅伴一致（tabi `015_guest_members.sql`）。有帳目時仍然拒絕（`MEMBER_HAS_EXPENSES:<n>`）。
-- **`profiles_select` 收緊**：臨時成員的 profile 只有同一個帳本的成員讀得到；真人 profile 照舊（5.3 的已知限制因此解除一半，見下）。
-  - 已綁定後留下的佔位 profile（`offline_trip_id` 已清空）和刪帳本後的孤兒佔位 profile 仍是 `USING (true)` 可讀，只要知道 uuid；這些列已經沒有帳目指向它們。
+- **`profiles_select` 收緊**：臨時成員的 profile 只有同一個帳本的成員讀得到；真人 profile 照舊（5.3 的已知限制因此解除一半，見下）。0041 起真人也一樣：只有同一個帳本的人，和帳本裡還留著他付的費用或操作紀錄的人，才讀得到。
+  - 已綁定後留下的佔位 profile（`offline_trip_id` 已清空）和刪帳本後的孤兒佔位 profile 仍是 `USING (true)` 可讀，只要知道 uuid；這些列已經沒有帳目指向它們。0041 起讀不到了。
 - `is_offline_member` 改成 SECURITY DEFINER，結果不受呼叫者能讀到哪些 profile 影響。
 - 綁定流程不變（專屬連結，建立者產生）。tabi 讓本人自己選「這是我」就能綁定；這裡涉及金額，沒有照做，理由見 4.1 方案 1 的安全性那一列。**（2026-12-28 已改變，見第 11 節）**
 - 測試：`supabase/tests/guest_members_smoke.sql`；本機沒有 Docker 時用 `supabase/tests/run_local.sh` 跑所有 smoke。
