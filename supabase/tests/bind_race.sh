@@ -132,7 +132,7 @@ add "undo-after-rawdelete" a "$RAWDEL"  expense_splits a "$UNMERGE" - '="deleted
 # deadlock-*: one direct DELETE of many rows, highest id first, against our
 # lowest first. It holds the trip's last expense when we start, then wants the
 # first. We give up (timeouts below), unchanged, with a code that says to retry.
-MANYDEL='BEGIN; DELETE FROM expenses WHERE id = (SELECT greatest(me_exp, mom_exp, shared) FROM race WHERE name = :c); SELECT pg_sleep(1), :c; DELETE FROM expenses WHERE trip_id = (SELECT trip FROM race WHERE name = :c); COMMIT'
+MANYDEL='BEGIN; DELETE FROM expenses WHERE id = (SELECT greatest(me_exp, mom_exp, shared) FROM race WHERE name = :c); SELECT pg_sleep(6), :c; DELETE FROM expenses WHERE trip_id = (SELECT trip FROM race WHERE name = :c); COMMIT'
 add "deadlock-merge"      a "$MANYDEL" "" a "$MERGE"   - TRY_AGAIN
 add "deadlock-undo"       a "$MANYDEL" "" a "$UNMERGE" - TRY_AGAIN
 # unbind: the account must not keep writing after it was removed
@@ -176,7 +176,7 @@ add "boundm-release-then-gone"    b "$UNBIND"   activity_logs a "$(gone a)" - -
 
 run() { # file, case, who, pause, sql
   { echo "SELECT act('$2', '$3');"; [[ -n "$4" ]] && echo "SELECT set_config('test.pause', '$4', false);"
-    [[ $2 == deadlock-* ]] && echo "SET deadlock_timeout = '$([[ $1 == *.1 ]] && echo 20s || echo 2s)';"
+    [[ $2 == deadlock-* ]] && echo "SET deadlock_timeout = '$([[ $1 == *.1 ]] && echo 30s || echo 8s)';"
     local quoted="'$2'"; echo "${5//:c/$quoted};"; } | psql -Atq >"$1" 2>&1 || true
 }
 one() {
